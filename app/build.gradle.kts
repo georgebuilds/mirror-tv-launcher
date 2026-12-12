@@ -1,0 +1,25 @@
+plugins { id("com.android.application") }
+
+android {
+    namespace = "com.georgebuilds.tvhome.pilot"
+    compileSdk = 37
+    buildToolsVersion = "36.0.0"
+    defaultConfig {
+        applicationId = "com.georgebuilds.tvhome.pilot"
+        minSdk = 26
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.1-dev"
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+    }
+}
+dependencies { implementation(project(":core")) }

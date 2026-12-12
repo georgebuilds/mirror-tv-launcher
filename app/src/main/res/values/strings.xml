@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">TV Home Pilot</string>
+    <string name="device_settings">Device settings</string>
+    <string name="unavailable">This app is unavailable.</string>
+</resources>
