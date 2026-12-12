@@ -13,3 +13,14 @@ On an Android development machine, run as the developer who owns the checkout an
 The installable development APK is `app/build/outputs/apk/debug/app-debug.apk`. The optimized release build is unsigned. To try it on a disposable Android TV emulator, install the debug APK and open **TV Home Pilot** from Apps. Opening it this way preserves the emulator’s default Home screen.
 
 See the [pilot design and provenance](docs/knowledge/pilot.md). Project collaborators can send [private pilot feedback](https://github.com/georgebuilds/tv-home-pilot/issues). Include the TV model, OS version, and the remote sequence that produced the behavior.
+
+## Test with a TV remote
+
+The private Pilot workflow runs the Settings and app-return journeys on API 26 and 36 Android TV emulators. To reproduce with a physical TV on API 26 or later, build both debug APKs with `./gradlew :app:assembleDebug :test-fixture:assembleDebug`.
+
+1. Enable debugging in the TV's developer options. For a TV with Wireless debugging, open **Pair device with pairing code**, run `adb pair TV_IP:PAIRING_PORT`, and enter the code shown on the TV. If it does not connect automatically, use `adb connect TV_IP:DEBUG_PORT` with the separate address on the Wireless debugging screen. For a model that supports USB debugging, plug it into the development machine with a data cable and approve the debugging prompt. Confirm `adb devices -l` lists the TV as `device`.
+2. Install the APKs with `adb install -r app/build/outputs/apk/debug/app-debug.apk` and `adb install -r test-fixture/build/outputs/apk/debug/test-fixture-debug.apk`. Use `adb -s SERIAL` for each command if more than one device is attached.
+3. Open **TV Home Pilot** from the TV's Apps screen. For a fresh launch, use `adb shell am force-stop com.georgebuilds.tvhome.pilot` first. Confirm the focus highlight starts on **Device settings**. Press Center to open system settings, then Back once to return.
+4. Press Down until **TV Pilot Return Fixture** is highlighted. Press Center and confirm the screen reads **TV Pilot Return Fixture is open**. Press Back once and verify the fixture row is highlighted in TV Home Pilot before touching another navigation key.
+
+For the automated journey with one attached English-language TV emulator, run `./scripts/test-tv-settings.sh` before installing the fixture, then run `python3 scripts/test-tv-app-return.py` from the repository root.

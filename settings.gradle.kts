@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "tv-home-pilot"
-include(":app", ":core")
+include(":app", ":core", ":test-fixture")

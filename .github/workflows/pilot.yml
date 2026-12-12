@@ -14,7 +14,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Test, lint and assemble the pilot
-        run: ./gradlew :core:check :app:lintDebug :app:assembleDebug :app:assembleRelease
+        run: ./gradlew :core:check :app:lintDebug :app:assembleDebug :app:assembleRelease :test-fixture:assembleDebug
       - name: Verify knowledge
         run: |
           curl --fail --silent --show-error --location https://github.com/georgebuilds/knopher/releases/download/v0.2.1/knopher_0.2.1_linux_amd64.tar.gz -o "$RUNNER_TEMP/knopher.tar.gz"
@@ -39,8 +39,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Build the debug APK with the runner's Android SDK
-        run: ./gradlew :app:assembleDebug
+      - name: Build both debug APKs with the runner's Android SDK
+        run: ./gradlew :app:assembleDebug :test-fixture:assembleDebug
       - name: Reclaim space from unused preinstalled native toolchains
         run: |
           sudo rm -rf -- "${ANDROID_HOME:?}/ndk"
@@ -53,4 +53,4 @@ jobs:
           target: android-tv
           arch: ${{ matrix.arch }}
           profile: tv_1080p
-          script: ./scripts/test-tv-settings.sh
+          script: ./scripts/test-tv-settings.sh && python3 scripts/test-tv-app-return.py
