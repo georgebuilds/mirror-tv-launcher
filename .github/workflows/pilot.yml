@@ -47,10 +47,5 @@ jobs:
           df -h "$HOME"
       - name: Enable the hosted runner's emulator accelerator
         run: sudo chmod a+rw /dev/kvm
-      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
-        with:
-          api-level: ${{ matrix.api }}
-          target: android-tv
-          arch: ${{ matrix.arch }}
-          profile: tv_1080p
-          script: ./scripts/test-tv-settings.sh && python3 scripts/test-tv-app-return.py
+      - name: Run both journeys on Android TV
+        run: sh scripts/run-tv-emulator.sh ${{ matrix.api }} ${{ matrix.arch }}
