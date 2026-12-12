@@ -1,6 +1,8 @@
 #!/bin/sh
 # Start a fresh TV image on the private CI runner.
 set -eu
+sdk=${ANDROID_HOME:?}
+export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$PATH"
 image="system-images;android-$1;android-tv;$2"
 avd=tv-home-pilot-ci
 export ANDROID_SERIAL=emulator-5554
@@ -11,7 +13,7 @@ printf 'no\n' | avdmanager create avd --force -n "$avd" --package "$image" --dev
 
 log=$(mktemp)
 adb start-server
-"${ANDROID_HOME:?}/emulator/emulator" -avd "$avd" -port 5554 -cores 2 \
+"$sdk/emulator/emulator" -avd "$avd" -port 5554 -cores 2 \
     -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim >"$log" 2>&1 &
 emulator_pid=$!
 cleanup() {
