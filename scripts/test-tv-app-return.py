@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 PILOT = "com.georgebuilds.tvhome.pilot"
 FIXTURE = "com.georgebuilds.tvhome.fixture"
 FIXTURE_ROW = "TV Pilot Return Fixture"
+FIXTURE_SCREEN = "TV Pilot Return Fixture is open"
 SETTINGS_ROW = "Device settings"
 DUMP = "/data/local/tmp/tvhome-app-return.xml"
 
@@ -42,14 +43,18 @@ def wait_for(read, matches, description):
     raise AssertionError(f"Expected {description}. Last observation: {observed!r}")
 
 
-def selected_row():
+def window_nodes():
     try:
         adb("shell", "rm", "-f", DUMP)
         adb("shell", "uiautomator", "dump", DUMP)
         window = ET.fromstring(adb("exec-out", "cat", DUMP))
     except (ET.ParseError, subprocess.CalledProcessError):
-        return None
-    for node in window.iter("node"):
+        return ()
+    return window.iter("node")
+
+
+def selected_row():
+    for node in window_nodes():
         if (node.get("package"), node.get("class"), node.get("focused")) != (
             PILOT, "android.widget.ListView", "true"
         ):
@@ -60,6 +65,14 @@ def selected_row():
         if len(rows) == 1:
             return rows[0]
     return None
+
+
+def fixture_has_input_focus():
+    if not any(node.get("package") == FIXTURE and node.get("text") == FIXTURE_SCREEN
+               for node in window_nodes()):
+        return False
+    return any("mCurrentFocus=" in line and f"{FIXTURE}/" in line
+               for line in adb("shell", "dumpsys", "window").splitlines())
 
 
 def main():
@@ -88,7 +101,8 @@ def main():
 
     press("KEYCODE_DPAD_CENTER")
     foreground = wait_for(resumed_activity, lambda value: value == fixture_activity, fixture_activity)
-    print(f"API {api}: Center resumed {foreground}.")
+    wait_for(fixture_has_input_focus, bool, "the rendered fixture screen with window input focus")
+    print(f"API {api}: Center resumed {foreground}; its screen was rendered and its window had input focus.")
 
     press("KEYCODE_BACK")
     foreground = wait_for(resumed_activity, lambda value: value == pilot_activity, pilot_activity)
