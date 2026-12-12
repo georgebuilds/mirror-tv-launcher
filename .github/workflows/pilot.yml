@@ -41,6 +41,10 @@ jobs:
           java-version: '21'
       - name: Build the debug APK with the runner's Android SDK
         run: ./gradlew :app:assembleDebug
+      - name: Reclaim space from unused preinstalled native toolchains
+        run: |
+          sudo rm -rf -- "${ANDROID_HOME:?}/ndk"
+          df -h "$HOME"
       - name: Enable the hosted runner's emulator accelerator
         run: sudo chmod a+rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d

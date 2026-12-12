@@ -31,10 +31,17 @@ wait_for_package() {
 
 settings=$(adb shell cmd package resolve-activity --brief -a android.settings.SETTINGS |
     tr -d '\r' | tail -1 | cut -d/ -f1)
+case "$settings" in
+    ''|*' '*|"$pkg") echo "Cannot identify the TV settings package: $settings" >&2; exit 1 ;;
+esac
+api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 wait_for_package "$pkg"
 wait_for_row
+echo "API $api: TV Home Pilot is foreground with the Device settings row."
 adb shell input keyevent KEYCODE_DPAD_CENTER
 wait_for_package "$settings"
+echo "API $api: D-pad Center opened $settings."
 adb shell input keyevent KEYCODE_BACK
 wait_for_package "$pkg"
 wait_for_row
+echo "API $api: Back returned to $pkg with the Device settings row."
