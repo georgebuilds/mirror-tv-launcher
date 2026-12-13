@@ -225,14 +225,14 @@ def profiles():
 
     push_profile(content)
     preview("15-before-catalog-change", full_preview)
-    tv.adb("shell", "pm", "disable-user", "--user", "0", ID_B)
+    tv.adb("uninstall", tv.FIXTURE)
     try:
         applies()
         profile_case("16-refreshed-preview", lambda s: any(ID_B in t and f"2. {B}" not in t for t in s["visible"]))
         tv.press("KEYCODE_BACK")
         assert applied == pull("shared_prefs/layout.xml")
     finally:
-        tv.adb("shell", "pm", "enable", ID_B)
+        tv.adb("install", "test-fixture/build/outputs/apk/debug/test-fixture-debug.apk")
 
     restart()
     profiles_menu()
