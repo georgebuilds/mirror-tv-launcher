@@ -21,6 +21,14 @@ class LayoutProfileRegressionTest {
     private val b = "example.tv/example.tv.Second"
     private val daylight = HomeAppearance(HomeTheme.WARM_PAPER, HomeLayout.LIST)
 
+    @Test fun cacheAgeUsesReceiptTimeAndRejectsClockRollback() {
+        val now = 2 * HomePanels.MAX_AGE_MS
+        assertTrue(HomePanels.usable(now, now))
+        assertTrue(HomePanels.usable(now - HomePanels.MAX_AGE_MS + 1, now))
+        assertFalse(HomePanels.usable(now - HomePanels.MAX_AGE_MS, now))
+        assertFalse(HomePanels.usable(now + 1, now))
+    }
+
     @Test fun restrictsLanAuthorityAndPanelPayloads() {
         for (url in listOf("http://10.0.2.2/a", "https://172.31.255.1:8443/a/b", "http://192.168.2.1/")) {
             assertEquals(url, PanelJson.source(url))

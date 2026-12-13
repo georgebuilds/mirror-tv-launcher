@@ -20,6 +20,8 @@ internal class HomePanels(
 ) {
     companion object {
         const val MAX_AGE_MS = 30 * 60_000L
+        fun usable(saved: Long, now: Long): Boolean = saved in (now - MAX_AGE_MS + 1)..now
+
         private val client by lazy {
             OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
                 .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
@@ -34,32 +36,36 @@ internal class HomePanels(
     @Volatile private var closed = false
 
     fun start() {
-        for (panel in scope.profile.panels) workers.scheduleWithFixedDelay({
-            if (!closed) refresh(panel)
-        }, 0, panel.refreshSeconds.toLong(), TimeUnit.SECONDS)
+        for (panel in scope.profile.panels) {
+            var initial = true
+            workers.scheduleWithFixedDelay({
+                if (!closed) refresh(panel, initial)
+                initial = false
+            }, 0, panel.refreshSeconds.toLong(), TimeUnit.SECONDS)
+        }
     }
 
     private fun publish(panel: HookPanel, content: PanelContent?) = ui.post {
         if (closed) return@post
         expirations.remove(panel.id)?.let(ui::removeCallbacks)
-        val age = content?.let { System.currentTimeMillis() - it.saved }
-        if (age == null || age !in 0 until MAX_AGE_MS) {
+        val now = System.currentTimeMillis()
+        if (content == null || !usable(content.saved, now)) {
             render(panel, null)
         } else {
             render(panel, content)
             val expire = Runnable { render(panel, null) }
             expirations[panel.id] = expire
-            ui.postDelayed(expire, MAX_AGE_MS - age)
+            ui.postDelayed(expire, MAX_AGE_MS - (now - content.saved))
         }
     }
 
-    private fun refresh(panel: HookPanel) {
+    private fun refresh(panel: HookPanel, initial: Boolean) {
         val cached = runCatching {
-            store.cached(scope, panel.id)?.takeIf { System.currentTimeMillis() - it.saved in 0 until MAX_AGE_MS }?.let {
+            store.cached(scope, panel.id)?.takeIf { usable(it.saved, System.currentTimeMillis()) }?.let {
                 PanelContent(PanelJson.feed(panel.template, it.json.toByteArray()), it.saved, true)
             }
         }.getOrNull()
-        if (cached != null) publish(panel, cached)
+        if (initial && cached != null) publish(panel, cached)
         val result = runCatching {
             val request = Request.Builder().url(PanelJson.source(panel.source)).get().build()
             val call = client.newCall(request)

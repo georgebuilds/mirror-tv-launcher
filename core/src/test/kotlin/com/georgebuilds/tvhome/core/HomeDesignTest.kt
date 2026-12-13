@@ -54,6 +54,23 @@ class HomeDesignTest {
         assertEquals(5, list.move(6, UP))
     }
 
+    @Test fun v3CarriesPanelContractAndLegacyImportClearsIt() {
+        val panel = HookPanel("office", "Office", PanelTemplate.AGENDA, "http://10.1.2.3/agenda", 90)
+        val appearance = HomeAppearance(railPosition = RailPosition.RIGHT)
+        val proposed = ProfileImport(emptyList(), appearance, listOf(panel)).propose(HomeProfile(), listOf("app"))
+        val stored = proposed.panels.single()
+        assertEquals("right", proposed.appearance.railPosition.value)
+        assertEquals("office", stored.id)
+        assertEquals("Office", stored.title)
+        assertEquals("agenda", stored.template.value)
+        assertEquals("http://10.1.2.3/agenda", stored.source)
+        assertEquals(90, stored.refreshSeconds)
+        assertEquals("chips", PanelTemplate.CHIPS.value)
+        val legacy = ProfileImport(emptyList(), null).propose(proposed, listOf("app"))
+        assertEquals("left", legacy.appearance.railPosition.value)
+        assertEquals(emptyList(), legacy.panels)
+    }
+
     @Test fun versionOneReordersWithoutChangingAppearanceOrAddingUnavailableIds() {
         val appearance = HomeAppearance(HomeTheme.WARM_PAPER, HomeLayout.LIST)
         val active = HomeProfile(listOf("a", "temporarily-unavailable", "b"), appearance)

@@ -117,6 +117,9 @@ def run(server):
     review({"version": 2, "order": []}, "remove-panels", "Remove LAN panels")
     layout.applies()
     layout.restart()
+    after_removal = list(server.requests)
+    time.sleep(32)
+    assert server.requests == after_removal
     assert "Sample planning session" not in str(layout.snapshot())
     layout.profiles_menu()
     exported = layout.export()
