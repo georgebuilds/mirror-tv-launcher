@@ -2,6 +2,11 @@ package com.georgebuilds.tvhome.pilot
 
 import android.util.JsonReader
 import android.util.JsonToken
+import com.georgebuilds.tvhome.core.HomeAppearance
+import com.georgebuilds.tvhome.core.HomeLayout
+import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.ProfileImport
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -14,14 +19,30 @@ internal object LayoutProfile {
         val parts = id.split('/')
         return parts.size == 2 && parts.all { part ->
             part.split('.').all { segment ->
-                segment.isNotEmpty() && segment.codePoints().allMatch(Character::isJavaIdentifierPart)
+                segment.isNotEmpty() && Character.isJavaIdentifierStart(segment.codePointAt(0)) &&
+                    segment.codePoints().allMatch { Character.isJavaIdentifierPart(it) && !Character.isIdentifierIgnorable(it) }
             }
         }
     }
 
-    fun encode(apps: List<Target>): ByteArray {
-        val profile = JSONObject().put("version", 1).put("order", JSONArray(apps.map { it.key }))
-        return (profile.toString(2) + "\n").toByteArray(Charsets.UTF_8)
+    fun document(profile: HomeProfile): JSONObject = JSONObject()
+        .put("version", 2)
+        .put("order", JSONArray(profile.order))
+        .put("theme", profile.appearance.theme.value)
+        .put("layout", profile.appearance.layout.value)
+
+    fun encode(profile: HomeProfile): ByteArray =
+        (document(profile).toString(2) + "\n").toByteArray(Charsets.UTF_8)
+
+    fun readStored(document: JSONObject): HomeProfile {
+        val order = document.getJSONArray("order")
+        return HomeProfile(
+            List(order.length(), order::getString),
+            HomeAppearance(
+                HomeTheme.entries.first { it.value == document.getString("theme") },
+                HomeLayout.entries.first { it.value == document.getString("layout") },
+            ),
+        )
     }
 
     // Android JsonReader accepts some invalid escapes even in strict mode.
@@ -44,7 +65,7 @@ internal object LayoutProfile {
         }
     }
 
-    fun read(stream: InputStream): List<String> {
+    fun read(stream: InputStream): ProfileImport {
         val bytes = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         while (true) {
@@ -56,21 +77,25 @@ internal object LayoutProfile {
         val source = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
         checkStrings(source)
         val ids = linkedSetOf<String>()
-        var version = false
-        var order = false
+        var version = 0
+        var theme: HomeTheme? = null
+        var layout: HomeLayout? = null
+        val fields = mutableSetOf<String>()
         JsonReader(source.reader()).use { reader ->
             reader.beginObject()
             while (reader.hasNext()) {
-                when (reader.nextName()) {
+                val field = reader.nextName()
+                require(fields.add(field)) { "Duplicate profile field: $field." }
+                when (field) {
                     "version" -> {
-                        require(!version && reader.peek() == JsonToken.NUMBER && reader.nextString() == "1") {
-                            "Expected profile version 1."
+                        require(reader.peek() == JsonToken.NUMBER) { "Expected profile version 1 or 2." }
+                        version = when (reader.nextString()) {
+                            "1" -> 1
+                            "2" -> 2
+                            else -> throw IllegalArgumentException("Expected profile version 1 or 2.")
                         }
-                        version = true
                     }
                     "order" -> {
-                        require(!order) { "Duplicate order field." }
-                        order = true
                         reader.beginArray()
                         while (reader.hasNext()) {
                             require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
@@ -79,39 +104,27 @@ internal object LayoutProfile {
                         }
                         reader.endArray()
                     }
+                    "theme" -> {
+                        require(reader.peek() == JsonToken.STRING) { "Expected a theme name." }
+                        val value = reader.nextString()
+                        theme = HomeTheme.entries.firstOrNull { it.value == value }
+                            ?: throw IllegalArgumentException("Unknown theme.")
+                    }
+                    "layout" -> {
+                        require(reader.peek() == JsonToken.STRING) { "Expected a layout name." }
+                        val value = reader.nextString()
+                        layout = HomeLayout.entries.firstOrNull { it.value == value }
+                            ?: throw IllegalArgumentException("Unknown layout.")
+                    }
                     else -> throw IllegalArgumentException("Unexpected profile field.")
                 }
             }
             reader.endObject()
-            require(version && order && reader.peek() == JsonToken.END_DOCUMENT) { "Incomplete profile." }
+            require(version != 0 && "order" in fields && reader.peek() == JsonToken.END_DOCUMENT) { "Incomplete profile." }
         }
-        return ids.toList()
-    }
-}
-
-internal data class Preview(val before: List<Target>, val after: List<Target>, val missing: List<String>) {
-    companion object {
-        fun build(current: List<Target>, ids: List<String>): Preview {
-            val catalog = current.associateBy { it.key }
-            val included = ids.toHashSet()
-            return Preview(current, ids.mapNotNull(catalog::get) + current.filter { it.key !in included },
-                ids.filter { it !in catalog })
-        }
-    }
-
-    fun description(): String {
-        val ranks = before.mapIndexed { index, app -> app.key to index + 1 }.toMap()
-        val duplicateLabels = before.groupingBy { it.label }.eachCount()
-        return buildString {
-            appendLine("Proposed order")
-            after.forEachIndexed { index, app ->
-                append("${index + 1}. ${app.label}")
-                if (duplicateLabels[app.label] != 1) append(" (${app.key})")
-                if (ranks[app.key] != index + 1) append("  (was ${ranks[app.key]})")
-                appendLine()
-            }
-            if (after.isEmpty()) appendLine("No TV apps installed.")
-            if (missing.isNotEmpty()) append("\nUnavailable, skipped:\n" + missing.joinToString("\n"))
-        }.trimEnd()
+        require(version != 1 || (theme == null && layout == null)) { "Version 1 accepts app order only." }
+        val appearance = if (version == 1) null
+            else HomeAppearance(theme ?: HomeTheme.SPRUCE_NIGHT, layout ?: HomeLayout.GRID)
+        return ProfileImport(ids.toList(), appearance)
     }
 }

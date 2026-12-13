@@ -1,0 +1,61 @@
+package com.georgebuilds.tvhome.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import com.georgebuilds.tvhome.core.HomeDirection.*
+
+class HomeDesignTest {
+    @Test fun railStaysReachableAndRemembersTheApp() {
+        val grid = HomeNavigation(8, HomeLayout.GRID)
+        assertEquals(HomeNavigation.SETTINGS, grid.step(3, 3, LEFT))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.PROFILE, 3, UP))
+        assertEquals(HomeNavigation.PROFILE, grid.step(HomeNavigation.SETTINGS, 3, DOWN))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.SETTINGS, 3, LEFT))
+        assertEquals(0, grid.step(HomeNavigation.PROFILE, -1, RIGHT))
+        assertEquals(4, grid.step(HomeNavigation.SETTINGS, 4, RIGHT))
+        assertEquals(7, grid.step(HomeNavigation.PROFILE, 20, RIGHT))
+        assertEquals(HomeNavigation.PROFILE, HomeNavigation(0, HomeLayout.GRID).step(HomeNavigation.PROFILE, 0, RIGHT))
+    }
+
+    @Test fun gridChangesPagesAndClampsShortRows() {
+        val grid = HomeNavigation(8, HomeLayout.GRID)
+        assertEquals(1, grid.step(2, 2, LEFT))
+        assertEquals(0, grid.move(0, LEFT))
+        assertEquals(1, grid.move(0, RIGHT))
+        assertEquals(2, grid.move(2, RIGHT))
+        assertEquals(7, grid.move(7, RIGHT))
+        assertEquals(0, grid.move(0, UP))
+        assertEquals(3, grid.move(6, UP))
+        assertEquals(6, grid.move(3, DOWN))
+        assertEquals(7, grid.move(5, DOWN))
+        assertEquals(7, grid.move(7, DOWN))
+        assertEquals(-1, grid.move(-1, DOWN))
+        assertEquals(8, grid.move(8, UP))
+    }
+
+    @Test fun listUsesTheSameRailWithoutWrapping() {
+        val list = HomeNavigation(9, HomeLayout.LIST)
+        assertEquals(6, list.step(5, 5, DOWN))
+        assertEquals(HomeNavigation.SETTINGS, list.step(5, 5, LEFT))
+        assertEquals(5, list.step(5, 5, RIGHT))
+        assertEquals(5, list.move(6, UP))
+    }
+
+    @Test fun versionOneReordersWithoutChangingAppearanceOrAddingUnavailableIds() {
+        val appearance = HomeAppearance(HomeTheme.WARM_PAPER, HomeLayout.LIST)
+        val active = HomeProfile(listOf("a", "temporarily-unavailable", "b"), appearance)
+        val result = ProfileImport(listOf("missing", "b"), null).propose(active, listOf("a", "b", "new"))
+        assertEquals(HomeProfile(listOf("b", "temporarily-unavailable", "a", "new"), appearance), result)
+    }
+
+    @Test fun versionTwoChangesAppearanceAndKeepsRequestedUnavailableIds() {
+        val active = HomeProfile(listOf("a", "dormant", "restore"))
+        val result = ProfileImport(listOf("restore", "future", "b"), HomeAppearance(HomeTheme.WARM_PAPER))
+            .propose(active, listOf("a", "b", "c"))
+        assertEquals(listOf("restore", "dormant", "future", "b", "a", "c"), result.order)
+        assertEquals("warm-paper", result.appearance.theme.value)
+        assertEquals("grid", result.appearance.layout.value)
+        assertEquals("spruce-night", active.appearance.theme.value)
+        assertEquals("list", HomeLayout.LIST.value)
+    }
+}

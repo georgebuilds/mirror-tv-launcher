@@ -1,17 +1,17 @@
 ---
 type: architecture
-title: "Private launcher pilot"
+title: "Mirror TV Launcher architecture"
 tags: [android-tv, navigation, provenance]
 ---
 
-# Private launcher pilot
+# Mirror TV Launcher architecture
 
-The first journey starts on the TV’s launchable apps list. The remote opens an app, and returning selects the same component even if its position changes. If the app disappears, select the nearest valid row. Device settings is available on an otherwise empty catalog. The prototype uses a platform ListView so that the first hardware trial measures the platform’s built-in focus handling.
+Mirror's native Home shows installed TV apps in a grid or list alongside permanent Device settings and Layout profile controls. Home starts with Device settings available while it loads the catalog. The remote opens an app, and returning selects the same component even if its position changed. If the app disappears, Mirror selects the nearest valid slot. The original pilot used a platform ListView for the first hardware trial.
 
-The app queries the TV launcher category on a background thread and updates the list on the UI thread. A Kotlin/JVM module resolves a saved selection against a list of stable identifiers. The application ID is specific to this private pilot.
+The launcher reads app labels, artwork, and layout state on a background thread. It refreshes on return and when installed apps change. A move keeps its draft until Save or Cancel, then refreshes the catalog. An OK press follows the selected component across a refresh. The Kotlin/JVM module handles focus anchors, navigation, and layout proposals. Android supplies the catalog, artwork, file picker, and application-private profile store. The application ID stays `com.georgebuilds.tvhome.pilot` so test installs can update with their layout intact.
 
-The pilot code, labels and drawable sources were authored for this repository using the Android SDK. Merlin and the planning worker inspected Hush v1.54 (commit `08ec0f45db8c37bc731a0a186bec0f6c44f6ece6`) to understand existing TV launcher behavior. George chose an independent implementation on 2026-12-12. Hush is a comparison target. Its history, sources, artwork and documentation are outside this checkout. The Gradle wrapper was generated with Gradle 9.5.0. A public software license, product name and distribution channel are pending.
+The source, labels, and drawable resources were authored for this repository using the Android SDK. Merlin and the planning worker inspected Hush v1.54 (commit `08ec0f45db8c37bc731a0a186bec0f6c44f6ece6`) to understand existing TV launcher behavior. George chose an independent implementation on 2026-12-12. Hush is a comparison target. Its history, sources, artwork and documentation are outside this checkout. The Gradle wrapper was generated with Gradle 9.5.0. Mirror and its repository are private. Public licensing and distribution are pending.
 
-The original `test-fixture` module is a separate debug APK with a platform Activity, a static screen and a local banner drawable. Its Leanback launcher entry lets the pilot discover it alongside installed TV apps. The pilot has no dependency on the fixture. CI runs the existing Settings smoke test before installing the fixture, then confirms that Down moves focus off Settings onto the fixture and Center opens its screen. The test waits for input focus before sending one Back. The fixture finishes its own Activity in response to Back, and the test checks that the pilot resumes with the fixture selected in its focused ListView. The journey uses real Android key events and observes foreground activities, window focus and accessibility hierarchy on API 26 and 36 TV images.
+The `test-fixture` module is a separate debug APK with a platform Activity, a static screen, and a local banner drawable. CI exercises Device settings before installing it, then navigates to the fixture using the D-pad. It waits for actual window focus before sending Back and observes the resumed Activity and selected tile in the accessibility hierarchy. The API 26 and 36 TV runs also exercise moving, profile review and recovery, and the Android instrumentation tests.
 
-Hold OK on an app until its name appears in the move instructions. Release OK, then press Up or Down to move that app one row. Back restores the order from the start of the gesture and highlights the same component. A fresh OK saves the new order in the pilot's private preferences. Device settings stays first. A short OK opens the selected row and Back from the fixture restores its selection. Leaving the pilot during a move discards the draft.
+See [offline layout profiles](layout-profile.md) for the versioned file format, transfer, and Undo.

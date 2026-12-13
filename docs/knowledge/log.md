@@ -3,6 +3,7 @@
 ## 2026-12-13
 
 - Named the private launcher Mirror TV Launcher and documented its worktree hooks. Existing Android installs retain the same application ID.
+- Added the native grid and list, a permanent Settings rail, and [offline v2 profiles](layout-profile.md) with v1 compatibility, full-screen preview and complete Undo.
 
 - 2026-12-12. Started the private Android TV pilot with TV app discovery, settings access and selection restoration.
 - 2026-12-12. Added an original TV fixture and a separate emulator journey covering TV app discovery, D-pad launch and focus restoration on Back.

@@ -11,4 +11,5 @@ local.properties
 .env
 .notes/
 orca.yaml
+__pycache__/
 .worktreeinclude

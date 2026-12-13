@@ -53,18 +53,80 @@ def window_nodes():
     return window.iter("node")
 
 
+def home_tiles():
+    return [node for node in window_nodes()
+            if node.get("package") == PILOT and node.get("focusable") == "true"
+            and node.get("content-desc")]
+
+
 def selected_row():
-    for node in window_nodes():
-        if (node.get("package"), node.get("class"), node.get("focused")) != (
-            PILOT, "android.widget.ListView", "true"
-        ):
-            continue
-        # ListView owns input focus and exposes its active D-pad row as selected.
-        rows = [row.get("text") for row in node.iter("node")
-                if row.get("selected") == "true" and row.get("text")]
-        if len(rows) == 1:
-            return rows[0]
-    return None
+    return next((node.get("content-desc") for node in home_tiles()
+                 if node.get("focused") == "true"), None)
+
+
+def home_snapshot():
+    tiles = home_tiles()
+    labels = [node.get("content-desc") for node in tiles]
+    selected = next((node.get("content-desc") for node in tiles if node.get("focused") == "true"), None)
+    return labels, selected
+
+
+def seek_home_tile(target, columns=3):
+    controls = (SETTINGS_ROW, "Layout profile")
+    labels, selected = wait_for(home_snapshot, lambda state: state[1] is not None, "focused Home tile")
+    if selected == target:
+        return
+
+    def send(key, count):
+        if count:
+            adb("shell", "input", "keyevent", *([f"KEYCODE_DPAD_{key}"] * count))
+
+    if target in controls:
+        if selected not in controls:
+            apps = [label for label in labels if label not in controls]
+            send("LEFT", apps.index(selected) % columns + 1)
+            wait_for(selected_row, lambda value: value == SETTINGS_ROW, "Device settings focus")
+        if target != SETTINGS_ROW:
+            press("KEYCODE_DPAD_DOWN")
+        elif selected == "Layout profile":
+            press("KEYCODE_DPAD_UP")
+        wait_for(selected_row, lambda value: value == target, target)
+        return
+
+    if selected in controls:
+        wait_for(home_snapshot, lambda state: any(label not in controls for label in state[0]), "installed apps")
+        press("KEYCODE_DPAD_RIGHT")
+
+    def focused_app():
+        labels, selected = wait_for(home_snapshot, lambda state: state[1] not in (*controls, None), "app focus")
+        return [label for label in labels if label not in controls], selected
+
+    apps, selected = focused_app()
+    send("LEFT", apps.index(selected) % columns)
+    apps, selected = focused_app()
+    # Scan to the first page without relying on an installed app's name.
+    for _ in range(100):
+        press("KEYCODE_DPAD_UP")
+        new_apps, new_selected = focused_app()
+        if (apps, selected) == (new_apps, new_selected):
+            break
+        apps, selected = new_apps, new_selected
+
+    for _ in range(100):
+        apps, selected = focused_app()
+        current_row = apps.index(selected) // columns
+        if target in apps:
+            goal = apps.index(target)
+            delta = goal // columns - current_row
+            send("DOWN" if delta >= 0 else "UP", abs(delta))
+            send("RIGHT", goal % columns)
+            wait_for(selected_row, lambda value: value == target, target)
+            return
+        send("DOWN", (len(apps) - 1) // columns - current_row + 1)
+        next_apps, _ = focused_app()
+        if next_apps == apps:
+            break
+    raise AssertionError(f"Could not reach {target!r} with the D-pad.")
 
 
 def fixture_has_input_focus():
@@ -86,18 +148,10 @@ def main():
     fixture_activity = f"{FIXTURE}/.FixtureScreen"
     foreground = wait_for(resumed_activity, lambda value: value == pilot_activity, pilot_activity)
     row = wait_for(selected_row, lambda value: value == SETTINGS_ROW, SETTINGS_ROW)
-    print(f"API {api}: initial foreground {foreground}; focused ListView selected {row!r}.")
-
-    for count in range(1, 31):
-        press("KEYCODE_DPAD_DOWN")
-        previous = row
-        row = wait_for(selected_row, lambda value: value and value != previous,
-                       f"a different selected row after Down #{count} from {previous!r}")
-        if row == FIXTURE_ROW:
-            break
-    else:
-        raise AssertionError(f"Fixture row was not reached in 30 Down presses. Last row: {row!r}")
-    print(f"API {api}: {count} Down press(es) moved selection to {row!r} in the focused ListView.")
+    print(f"API {api}: {foreground} focused {row!r}.")
+    seek_home_tile(FIXTURE_ROW)
+    row = FIXTURE_ROW
+    print(f"API {api}: remote navigation reached {row!r}.")
 
     press("KEYCODE_DPAD_CENTER")
     foreground = wait_for(resumed_activity, lambda value: value == fixture_activity, fixture_activity)
@@ -111,7 +165,7 @@ def main():
     confirmed_row = selected_row()
     if confirmed_row != row or resumed_activity() != pilot_activity:
         raise AssertionError(f"Selection did not persist after return. Observed row: {confirmed_row!r}")
-    print(f"API {api}: one Back resumed {foreground}; focused ListView selected {confirmed_row!r}"
+    print(f"API {api}: one Back resumed {foreground}; focused {confirmed_row!r}"
           " in two dumps without further navigation.")
 
 
