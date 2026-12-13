@@ -6,7 +6,7 @@ tags: [android-tv, remote, profiles]
 
 # Offline TV layout profiles
 
-Open TV Home Pilot from Apps. Device settings stays at the top and **Layout profile** stays below the installed apps. An export records the same order you saved with the remote. The pilot uses local Android files and has no network permission.
+Open Mirror from Apps. Device settings stays at the top and **Layout profile** stays below the installed apps. An export records the same order you saved with the remote. The pilot uses local Android files and has no network permission.
 
 ## Transfer and edit
 

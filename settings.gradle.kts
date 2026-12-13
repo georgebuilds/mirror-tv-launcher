@@ -5,5 +5,5 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories { google(); mavenCentral() }
 }
-rootProject.name = "tv-home-pilot"
+rootProject.name = "mirror-tv-launcher"
 include(":app", ":core", ":test-fixture")

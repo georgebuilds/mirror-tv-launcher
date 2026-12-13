@@ -37,7 +37,7 @@ esac
 api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 wait_for_package "$pkg"
 wait_for_row
-echo "API $api: TV Home Pilot is foreground with the Device settings row."
+echo "API $api: Mirror is foreground with the Device settings row."
 adb shell input keyevent KEYCODE_DPAD_CENTER
 wait_for_package "$settings"
 echo "API $api: D-pad Center opened $settings."

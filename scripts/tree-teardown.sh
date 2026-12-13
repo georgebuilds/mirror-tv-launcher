@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
-root=$(git rev-parse --show-toplevel)
+
+root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
-rm -rf -- app/build core/build build .gradle .kotlin
+rm -rf -- app/build core/build test-fixture/build build .gradle .kotlin
