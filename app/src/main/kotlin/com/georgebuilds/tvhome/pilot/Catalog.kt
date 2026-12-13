@@ -25,7 +25,7 @@ internal fun Context.readApps(artwork: Boolean = false): List<Target> {
             val component = ComponentName(item.activityInfo.packageName, item.activityInfo.name)
             val launch = Intent(query).setComponent(component)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-            val label = item.loadLabel(manager)?.toString()?.takeIf(String::isNotBlank) ?: component.packageName
+            val label = item.loadLabel(manager).toString().takeIf(String::isNotBlank) ?: component.packageName
             val banner = if (artwork) runCatching { item.activityInfo.loadBanner(manager) }.getOrNull() else null
             val icon = if (artwork && banner == null) {
                 runCatching { item.loadIcon(manager) }.getOrNull()?.takeUnless { it.constantState == defaultIcon }

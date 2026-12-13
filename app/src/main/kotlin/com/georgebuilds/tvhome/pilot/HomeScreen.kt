@@ -21,6 +21,7 @@ import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.ProfileImport
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.function.IntConsumer
 
 class HomeScreen : Activity() {
     private lateinit var home: HomeView
@@ -67,8 +68,8 @@ class HomeScreen : Activity() {
         )
         lastApp = savedInstanceState?.getInt("lastApp") ?: 0
         home = HomeView(this).apply {
-            onFocus = ::remember
-            onActivate = { index -> if (beforeMove == null && !saving) activate(index) }
+            onFocus = IntConsumer(::remember)
+            onActivate = IntConsumer { index -> if (beforeMove == null && !saving) activate(index) }
         }
         setContentView(home)
         show(HomeNavigation.SETTINGS)

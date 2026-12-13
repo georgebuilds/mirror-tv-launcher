@@ -15,6 +15,7 @@ import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeTheme
+import java.util.function.IntConsumer
 
 /** One TV surface for Home and the read-only profile preview. */
 internal class HomeView(context: Context) : LinearLayout(context) {
@@ -42,8 +43,8 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private var focus = HomeNavigation.SETTINGS
     private var moving = false
     private var rebuilding = false
-    var onFocus: (Int) -> Unit = {}
-    var onActivate: (Int) -> Unit = {}
+    var onFocus = IntConsumer {}
+    var onActivate = IntConsumer {}
     val focusedIndex get() = focus
 
     init {
@@ -94,12 +95,12 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             }, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         } else {
             val isBanner = target.banner != null
-            val size = if (isBanner) LayoutParams.MATCH_PARENT else dp(46)
+            val drawableSize = if (isBanner) LayoutParams.MATCH_PARENT else dp(46)
             surface.addView(ImageView(context).apply {
                 setImageDrawable(drawable)
                 scaleType = if (isBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+            }, FrameLayout.LayoutParams(drawableSize, drawableSize, Gravity.CENTER))
         }
     }
 
@@ -129,13 +130,13 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus && !rebuilding) {
                     focus = index
-                    onFocus(index)
+                    onFocus.accept(index)
                     decorate()
                 }
             }
             setOnClickListener {
                 requestFocus()
-                onActivate(index)
+                onActivate.accept(index)
             }
         }
         tiles[index] = Tile(card, labelView)
