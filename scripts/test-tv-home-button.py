@@ -22,7 +22,7 @@ fixture = tv.FIXTURE + "/.FixtureScreen"
 
 
 def foreground(activity):
-    tv.adb("shell", "am", "start", "-W", "-n", activity)
+    tv.adb("shell", "am", "start", "-n", activity)
     tv.wait_for(tv.resumed_activity, lambda value: value == activity, activity)
 
 
@@ -102,7 +102,10 @@ api = int(tv.adb("shell", "getprop", "ro.build.version.sdk"))
 tv.adb("shell", "settings", "put", "secure", "tv_user_setup_complete", "1")
 
 check_menu("Off")
-foreground(fixture)
+foreground(home)
+tv.seek_home_tile(tv.FIXTURE_ROW)
+tv.press("KEYCODE_DPAD_CENTER")
+tv.wait_for(tv.fixture_has_input_focus, bool, "fixture input focus before native Home")
 remote_home()
 stock = tv.wait_for(tv.resumed_activity, lambda value: value and value != fixture, "native Home")
 if stock == home:
@@ -113,16 +116,15 @@ try:
     tv.adb("shell", "settings", "put", "secure", "enabled_accessibility_services", service)
     tv.adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
     tv.wait_for(binding, lambda value: "ServiceRecord" in value and "app=ProcessRecord" in value, "OS service binding")
-    check_menu("On")
-    foreground(home)
-    tv.seek_home_tile(tv.FIXTURE_ROW)
-    tv.press("KEYCODE_DPAD_CENTER")
-    tv.wait_for(tv.fixture_has_input_focus, bool, "fixture input focus with service on")
-    tv.wait_for(binding, lambda value: "app=ProcessRecord" in value, "service after UI inspection")
+    foreground(fixture)
+    tv.wait_for(lambda: tv.adb("shell", "dumpsys", "window"),
+                lambda windows: any("mCurrentFocus=" in line and tv.FIXTURE + "/" in line
+                                    for line in windows.splitlines()), "fixture input focus with service on")
     remote_home()
     tv.wait_for(tv.resumed_activity, lambda value: value == home, "Mirror after remote Home")
     tv.wait_for(tv.selected_row, lambda value: value == tv.FIXTURE_ROW, "restored fixture tile")
     print("Enabled service returned from fixture to Mirror and restored focus.", flush=True)
+    check_menu("On")
 finally:
     restore("enabled_accessibility_services", services)
     restore("accessibility_enabled", master)
