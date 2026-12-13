@@ -109,6 +109,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         val labelView = text(if (control) 16f else 18f, bold = true).apply {
             text = label
             maxLines = 2
+            if (!compact && !control) minLines = 2
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(8), dp(4), dp(8), dp(4))
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
