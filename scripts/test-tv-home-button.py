@@ -101,6 +101,7 @@ try:
     tv.seek_home_tile(tv.FIXTURE_ROW)
     tv.press("KEYCODE_DPAD_CENTER")
     tv.wait_for(tv.fixture_has_input_focus, bool, "fixture input focus with service on")
+    tv.wait_for(binding, lambda value: "app=ProcessRecord" in value, "service after UI inspection")
     remote_home(code)
     tv.wait_for(tv.resumed_activity, lambda value: value == home, "Mirror after remote Home")
     tv.wait_for(tv.selected_row, lambda value: value == tv.FIXTURE_ROW, "restored fixture tile")

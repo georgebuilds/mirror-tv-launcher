@@ -1,19 +1,16 @@
 package com.georgebuilds.tvhome.pilot
 
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.provider.Settings
-import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 
 internal fun distributionSettings(activity: Activity): Pair<String, () -> Unit>? {
     val service = ComponentName(activity, HomeButtonService::class.java)
-    val manager = activity.getSystemService(AccessibilityManager::class.java)
-    val enabled = manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-        .any { ComponentName.unflattenFromString(it.id) == service }
+    val enabled = Settings.Secure.getString(activity.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        .orEmpty().split(':').any { ComponentName.unflattenFromString(it) == service }
     val label = activity.getString(if (enabled) R.string.home_button_on else R.string.home_button_off)
     return label to {
         try {
