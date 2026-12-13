@@ -132,6 +132,8 @@ class HomeScreen : Activity() {
         resetPress()
     }
 
+    // API 26-32 deliver Back here. Newer versions use the callback registered in move mode.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         if (original != null) finishMove(false) else super.onBackPressed()
