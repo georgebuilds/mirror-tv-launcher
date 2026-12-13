@@ -35,6 +35,11 @@ def observe(name, predicate):
     return state
 
 
+def capture(name):
+    with (EVIDENCE / (name + ".png")).open("wb") as image:
+        subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=image, check=True, timeout=30)
+
+
 def seek(label):
     previous = None
     for _ in range(80):
@@ -105,6 +110,7 @@ def reorder():
     tv.wait_for(tv.resumed_activity, lambda a: a == PILOT_ACTIVITY, "legacy file applied")
     tv.seek_home_tile(A)
     observe("01-before", lambda s: order(s, A, B) and s[1] == [A])
+    capture("mirror-spruce-grid")
     hold_and_release("02-held")
     observe("03-released", move_mode)
     tv.press("KEYCODE_DPAD_RIGHT")
@@ -211,6 +217,7 @@ def profiles():
     profile_case("see-on-home-focused", lambda s: [t.lower() for t in s["focused"]] == ["see on home"])
     tv.press("KEYCODE_DPAD_CENTER")
     profile_case("full-home-preview", lambda s: any("Preview only." in t for t in s["visible"]))
+    capture("mirror-warm-paper-preview")
     tv.press("KEYCODE_DPAD_CENTER")
     profile_case("preview-blocks-launch", lambda s: any("Preview only." in t for t in s["visible"]))
     assert saved == pull("shared_prefs/layout.xml")
@@ -227,6 +234,7 @@ def profiles():
     restart()
     tv.seek_home_tile(B, columns=1)
     observe("14-applied", lambda s: order(s, A, B) and s[1] == [B])
+    capture("mirror-warm-paper-list")
     profiles_menu()
     after = export()
     assert after["order"] == [ID_A, ID_B, missing] + [i for i in ids if i not in (ID_A, ID_B)]
