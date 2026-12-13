@@ -17,6 +17,8 @@ fixtures = Path("docs/knowledge/fixtures")
 
 
 class Feed(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def do_GET(self):
         self.server.requests.append(self.path)
         assert self.path in ("/agenda.json", "/chips.json")
@@ -25,6 +27,7 @@ class Feed(BaseHTTPRequestHandler):
         if mode == "slow" and self.path == "/agenda.json":
             start = time.monotonic()
             self.send_response(200)
+            self.send_header("Connection", "close")
             self.end_headers()
             try:
                 for _ in range(120):
@@ -99,7 +102,8 @@ def run(server):
     tv.press("KEYCODE_BACK")
     layout.observe("cached-invalid-feeds", lambda s: s[1] == [layout.A] and
                    sum("Cached" in line for line in s[0]) == 2)
-    tv.wait_for(lambda: len(server.requests), lambda count: count >= len(requests) + 2, "both invalid feeds received")
+    tv.wait_for(lambda: set(server.requests[len(requests):]), lambda paths: paths == {"/agenda.json", "/chips.json"},
+                "both invalid feeds received")
     layout.observe("cached-after-refresh", lambda s: s[1] == [layout.A] and
                    sum("Cached" in line for line in s[0]) == 2 and
                    "Sample planning session" in s[0] and any("Demo sensor" in line for line in s[0]))

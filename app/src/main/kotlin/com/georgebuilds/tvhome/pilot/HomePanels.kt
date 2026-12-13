@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import com.georgebuilds.tvhome.core.HookPanel
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.Proxy
@@ -24,6 +25,8 @@ internal class HomePanels(
 
         private val client by lazy {
             OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
+                // Sparse polls and resumed sessions should open a fresh LAN connection.
+                .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
                 .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
                 .callTimeout(5, TimeUnit.SECONDS).build()
         }
