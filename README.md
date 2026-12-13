@@ -27,6 +27,8 @@ scripts:
   archive: ./scripts/tree-teardown.sh
 ```
 
+Add `orca.yaml` on its own line in the local `.worktreeinclude` so Orca copies it into new worktrees.
+
 ## Test with a TV remote
 
 The private Pilot workflow runs the Settings and app-return journeys on API 26 and 36 Android TV emulators. To reproduce with a physical TV on API 26 or later, build both debug APKs with `./gradlew :app:assembleDebug :test-fixture:assembleDebug`.
