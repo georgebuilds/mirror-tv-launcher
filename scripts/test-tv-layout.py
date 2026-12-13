@@ -247,8 +247,11 @@ def profiles():
     tv.adb("uninstall", tv.FIXTURE)
     try:
         applies()
-        profile_case("16-refreshed-preview", lambda s: "Apps or profile changed. Review again." in s["visible"]
-                     and any(f"1. {A}" in t and f"2. {B}" not in t for t in s["visible"]))
+        profile_case("16-refreshed-preview", lambda s:
+                     "Apps or profile changed. Review again." in s["visible"]
+                     and [t.lower() for t in s["focused"]] == ["cancel"]
+                     and any(ID_A in t and ID_B in t for t in s["visible"])
+                     and all(A not in t and B not in t for t in s["visible"]))
         tv.press("KEYCODE_BACK")
         assert applied == pull("shared_prefs/layout.xml")
     finally:
