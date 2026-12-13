@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- PanelJson accepts only private IPv4 literals before constructing a GET. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

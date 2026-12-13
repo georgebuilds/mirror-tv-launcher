@@ -17,6 +17,19 @@ class HomeDesignTest {
         assertEquals(HomeNavigation.PROFILE, HomeNavigation(0, HomeLayout.GRID).step(HomeNavigation.PROFILE, 0, RIGHT))
     }
 
+    @Test fun rightRailFollowsActualAppEdges() {
+        val grid = HomeNavigation(8, HomeLayout.GRID, RailPosition.RIGHT)
+        assertEquals(1, grid.step(0, 0, RIGHT))
+        assertEquals(2, grid.step(1, 1, RIGHT))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(2, 2, RIGHT))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(7, 7, RIGHT))
+        assertEquals(7, grid.step(HomeNavigation.PROFILE, 7, LEFT))
+        assertEquals(7, grid.move(7, RIGHT))
+        val list = HomeNavigation(4, HomeLayout.LIST, RailPosition.RIGHT)
+        assertEquals(HomeNavigation.SETTINGS, list.step(2, 2, RIGHT))
+        assertEquals(2, list.step(HomeNavigation.SETTINGS, 2, LEFT))
+    }
+
     @Test fun gridChangesPagesAndClampsShortRows() {
         val grid = HomeNavigation(8, HomeLayout.GRID)
         assertEquals(1, grid.step(2, 2, LEFT))
@@ -39,6 +52,23 @@ class HomeDesignTest {
         assertEquals(HomeNavigation.SETTINGS, list.step(5, 5, LEFT))
         assertEquals(5, list.step(5, 5, RIGHT))
         assertEquals(5, list.move(6, UP))
+    }
+
+    @Test fun v3CarriesPanelContractAndLegacyImportClearsIt() {
+        val panel = HookPanel("office", "Office", PanelTemplate.AGENDA, "http://10.1.2.3/agenda", 90)
+        val appearance = HomeAppearance(railPosition = RailPosition.RIGHT)
+        val proposed = ProfileImport(emptyList(), appearance, listOf(panel)).propose(HomeProfile(), listOf("app"))
+        val stored = proposed.panels.single()
+        assertEquals("right", proposed.appearance.railPosition.value)
+        assertEquals("office", stored.id)
+        assertEquals("Office", stored.title)
+        assertEquals("agenda", stored.template.value)
+        assertEquals("http://10.1.2.3/agenda", stored.source)
+        assertEquals(90, stored.refreshSeconds)
+        assertEquals("chips", PanelTemplate.CHIPS.value)
+        val legacy = ProfileImport(emptyList(), null).propose(proposed, listOf("app"))
+        assertEquals("left", legacy.appearance.railPosition.value)
+        assertEquals(emptyList(), legacy.panels)
     }
 
     @Test fun versionOneReordersWithoutChangingAppearanceOrAddingUnavailableIds() {

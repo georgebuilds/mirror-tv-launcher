@@ -15,6 +15,8 @@ import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.HookPanel
+import com.georgebuilds.tvhome.core.RailPosition
 import java.util.function.IntConsumer
 
 /** One TV surface for Home and the read-only profile preview. */
@@ -37,6 +39,9 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private val body = LinearLayout(context)
     private val controlRail = LinearLayout(context).apply { orientation = VERTICAL }
     private val appArea = LinearLayout(context).apply { orientation = VERTICAL }
+    private val panelRow = LinearLayout(context)
+    private val panelBodies = mutableMapOf<String, LinearLayout>()
+    private val panelContent = mutableMapOf<String, PanelContent?>()
     private val counter = text(15f).apply { gravity = Gravity.END }
     private val tiles = mutableMapOf<Int, Tile>()
     private var palette = palette(HomeTheme.SPRUCE_NIGHT)
@@ -51,8 +56,8 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         orientation = VERTICAL
         addView(title)
         addView(hint)
-        body.addView(controlRail, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(22) })
-        body.addView(appArea, LayoutParams(0, LayoutParams.MATCH_PARENT, 3f))
+        body.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        addView(panelRow)
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
         addView(counter)
     }
@@ -153,6 +158,77 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         }
     }
 
+    fun clearPanels() {
+        panelContent.clear()
+        panelBodies.values.forEach { it.removeAllViews() }
+    }
+
+    fun updatePanel(panel: HookPanel, content: PanelContent?) {
+        panelContent[panel.id] = content
+        panelBodies[panel.id]?.let { renderItems(it, content) }
+    }
+
+    private fun panelLabel(value: String, size: Float = 16f, bold: Boolean = false) = text(size, bold).apply {
+        text = value
+        setTextColor(palette.text)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    private fun renderItems(body: LinearLayout, content: PanelContent?) {
+        body.removeAllViews()
+        if (content == null) {
+            body.addView(panelLabel("Unavailable"))
+            return
+        }
+        if (content.stale) {
+            val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(content.saved))
+            body.addView(panelLabel("Cached · $time"))
+        }
+        if (content.items.isEmpty()) body.addView(panelLabel("No items"))
+        for (item in content.items) {
+            when (item) {
+                is PanelItem.Agenda -> body.addView(LinearLayout(context).apply {
+                    addView(panelLabel(item.time, bold = true))
+                    addView(panelLabel(item.title), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = dp(8)
+                        marginEnd = dp(8)
+                    })
+                    addView(panelLabel(item.status))
+                })
+                is PanelItem.Chip -> {
+                    val mark = when (item.tone) {
+                        "attention" -> "  !"
+                        "good" -> "  ✓"
+                        else -> ""
+                    }
+                    body.addView(panelLabel("${item.label}   ${item.value}$mark").apply {
+                        background = surface(palette.art)
+                        setPadding(dp(8), 0, dp(8), 0)
+                    }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
+                }
+            }
+        }
+    }
+
+    private fun showPanels(panels: List<HookPanel>, preview: Boolean) {
+        panelRow.removeAllViews()
+        panelBodies.clear()
+        for (panel in panels) {
+            val body = LinearLayout(context).apply { orientation = VERTICAL }
+            panelBodies[panel.id] = body
+            if (preview) body.addView(panelLabel("Preview · ${panel.template.value}"))
+            else renderItems(body, panelContent[panel.id])
+            panelRow.addView(LinearLayout(context).apply {
+                orientation = VERTICAL
+                background = surface(palette.surface)
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                addView(panelLabel(panel.title, 18f, bold = true))
+                addView(body)
+            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
+        }
+    }
+
     fun show(
         apps: List<Target>,
         appearance: HomeAppearance,
@@ -161,6 +237,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         isMoving: Boolean,
         message: String,
         preview: Boolean = false,
+        panels: List<HookPanel> = emptyList(),
     ) {
         rebuilding = true
         focus = selected
@@ -177,6 +254,15 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             R.string.home_pages, page + 1, (apps.size + HomeNavigation.PAGE_SIZE - 1) / HomeNavigation.PAGE_SIZE,
         )
         listOf(title, hint, counter).forEach { it.setTextColor(palette.text) }
+        showPanels(panels, preview)
+        body.removeAllViews()
+        val left = appearance.railPosition == RailPosition.LEFT
+        val railParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+            if (left) rightMargin = dp(22) else leftMargin = dp(22)
+        }
+        if (left) body.addView(controlRail, railParams)
+        body.addView(appArea, LayoutParams(0, LayoutParams.MATCH_PARENT, 3f))
+        if (!left) body.addView(controlRail, railParams)
         tiles.clear()
         controlRail.removeAllViews()
         appArea.removeAllViews()

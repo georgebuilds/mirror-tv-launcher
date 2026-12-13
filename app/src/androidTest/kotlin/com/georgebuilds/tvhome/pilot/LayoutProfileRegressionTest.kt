@@ -21,11 +21,59 @@ class LayoutProfileRegressionTest {
     private val b = "example.tv/example.tv.Second"
     private val daylight = HomeAppearance(HomeTheme.WARM_PAPER, HomeLayout.LIST)
 
+    @Test fun cacheAgeUsesReceiptTimeAndRejectsClockRollback() {
+        val now = 2 * HomePanels.MAX_AGE_MS
+        assertTrue(HomePanels.usable(now, now))
+        assertTrue(HomePanels.usable(now - HomePanels.MAX_AGE_MS + 1, now))
+        assertFalse(HomePanels.usable(now - HomePanels.MAX_AGE_MS, now))
+        assertFalse(HomePanels.usable(now + 1, now))
+    }
+
+    @Test fun restrictsLanAuthorityAndPanelPayloads() {
+        for (url in listOf("http://10.0.2.2/a", "https://172.31.255.1:8443/a/b", "http://192.168.2.1/")) {
+            assertEquals(url, PanelJson.source(url))
+        }
+        for (authority in listOf("8.8.8.8", "127.0.0.1", "169.254.1.1", "172.32.1.1",
+            "10.0.0.01", "server.local", "user@10.0.2.2", "[::1]", "10.0.2.2:65536")) {
+            assertTrue(runCatching { PanelJson.source("http://$authority/test") }.isFailure)
+        }
+        for (path in listOf("/?secret=hidden", "/#token", "/../admin", "/%2f")) {
+            assertTrue(runCatching { PanelJson.source("http://10.0.2.2$path") }.isFailure)
+        }
+        val template = com.georgebuilds.tvhome.core.PanelTemplate.CHIPS
+        val chip = """{"label":"Sample","value":"Ready"}"""
+        for (items in listOf("[$chip,$chip,$chip,$chip]",
+            """[{"label":"a","value":"b","tone":"remote"}]""",
+            """[{"label":"a","value":"b","headers":{}}]""",
+            """[{"label":"a","label":"b","value":"c"}]""",
+            """[{"label":"a","value":"bad\u0001"}]""")) {
+            assertTrue(runCatching { PanelJson.feed(template, """{"items":$items}""".toByteArray()) }.isFailure)
+        }
+    }
+
+    @Test fun cacheIsScopedToCommittedRevisionEvenAfterUndo() = withStore { store, _, _ ->
+        val doc = """{"version":3,"railPosition":"right","order":[],"panels":[{"id":"demo","title":"Demo","template":"chips","source":"http://10.0.2.2/chips","refreshSeconds":30}]}"""
+        val active = LayoutProfile.read(doc.byteInputStream()).propose(HomeProfile(), emptyList())
+        assertEquals(LayoutStore.Result.SAVED, store.apply(HomeProfile(), active))
+        val first = store.panelScope()
+        val feed = LayoutStore.CachedFeed(123, """{"items":[]}""")
+        store.cache(first, "demo", feed)
+        assertEquals(feed, store.cached(first, "demo"))
+        val changed = active.copy(order = listOf(a))
+        assertEquals(LayoutStore.Result.SAVED, store.apply(active, changed))
+        assertNull(store.cached(store.panelScope(), "demo"))
+        assertTrue(store.undo())
+        store.cache(first, "demo", feed)
+        assertNull(store.cached(store.panelScope(), "demo"))
+        val legacy = LayoutProfile.read("""{"version":1,"order":[]}""".byteInputStream()).propose(active, emptyList())
+        assertEquals(HomeProfile(), legacy)
+    }
+
     @Test fun malformedProfileDoesNotReachPreview() {
         val malformed = listOf(
             """{"version":1,"order":["com.example/3Player"]}""",
             """{"version":1,"order":["com.example/Activity\u0001Name"]}""",
-            """{"version":3,"order":[]}""",
+            """{"version":4,"order":[]}""",
             """{"version":2,"order":[],"theme":"unexpected"}""",
             """{"version":2,"order":[],"theme":"warm-paper","theme":"spruce-night"}""",
             """{"version":2,"order":["$a","$a"]}""",

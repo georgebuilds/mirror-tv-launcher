@@ -150,8 +150,8 @@ def profile_case(name, predicate):
     return state
 
 
-def profiles_menu():
-    tv.seek_home_tile("Layout profile")
+def profiles_menu(columns=3):
+    tv.seek_home_tile("Layout profile", columns=columns)
     tv.press("KEYCODE_DPAD_CENTER")
     profile_case("profile-menu", lambda s: s["selected"] == ["Export transfer file"])
 
@@ -196,7 +196,7 @@ def profiles():
     ids = before["order"]
     assert ids.index(ID_B) < ids.index(ID_A)
     missing = "com.example.absent/com.example.absent.Entry"
-    edited = {"version": 2, "order": [ID_A, ID_B, missing], "theme": "warm-paper", "layout": "list"}
+    edited = {"version": 3, "railPosition": "right", "order": [ID_A, ID_B, missing], "theme": "warm-paper", "layout": "list"}
     content = json.dumps(edited, indent=2)
     (EVIDENCE / "layout-edited.json").write_text(content + "\n")
     push_profile(content)
@@ -228,13 +228,14 @@ def profiles():
     tv.seek_home_tile(B, columns=1)
     observe("14-applied", lambda s: order(s, A, B) and s[1] == [B])
     capture("mirror-warm-paper-list")
-    profiles_menu()
+    profiles_menu(columns=1)
     after = export()
     assert after["order"] == [ID_A, ID_B, missing] + [i for i in ids if i not in (ID_A, ID_B)]
-    assert (after["version"], after["theme"], after["layout"]) == (2, "warm-paper", "list")
+    assert (after["version"], after["theme"], after["layout"]) == (3, "warm-paper", "list")
+    assert after["railPosition"] == "right"
     applied = pull("shared_prefs/layout.xml")
     for name, bad in [("truncated", '{"version":1,"order":['),
-                      ("version", '{"version":3,"order":[]}'),
+                      ("version", '{"version":4,"order":[]}'),
                       ("bad-escape", r'{"ver\sion":1,"order":[]}'),
                       ("duplicate", json.dumps({"version": 1, "order": [ID_A, ID_A]}))]:
         push_profile(bad)

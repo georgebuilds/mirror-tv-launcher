@@ -2,7 +2,7 @@ package com.georgebuilds.tvhome.core
 
 enum class HomeDirection { LEFT, RIGHT, UP, DOWN }
 
-class HomeNavigation(private val count: Int, private val layout: HomeLayout) {
+class HomeNavigation(private val count: Int, private val layout: HomeLayout, private val rail: RailPosition = RailPosition.LEFT) {
     companion object {
         const val SETTINGS = -2
         const val PROFILE = -1
@@ -10,14 +10,15 @@ class HomeNavigation(private val count: Int, private val layout: HomeLayout) {
     }
 
     fun step(focus: Int, lastApp: Int, direction: HomeDirection): Int {
+        val towardRail = if (rail == RailPosition.LEFT) HomeDirection.LEFT else HomeDirection.RIGHT
         if (focus < 0) return when (direction) {
             HomeDirection.UP -> SETTINGS
             HomeDirection.DOWN -> PROFILE
-            HomeDirection.RIGHT -> if (count > 0) lastApp.coerceIn(0, count - 1) else focus
-            HomeDirection.LEFT -> focus
+            towardRail -> focus
+            else -> if (count > 0) lastApp.coerceIn(0, count - 1) else focus
         }
-        return if (direction == HomeDirection.LEFT && focus % layout.columns == 0) SETTINGS
-        else move(focus, direction)
+        val next = move(focus, direction)
+        return if (next == focus && direction == towardRail) SETTINGS else next
     }
 
     fun move(index: Int, direction: HomeDirection): Int {
