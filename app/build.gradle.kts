@@ -6,6 +6,7 @@ android {
     buildToolsVersion = "36.0.0"
     defaultConfig {
         applicationId = "com.georgebuilds.tvhome.pilot"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
@@ -22,4 +23,8 @@ android {
         }
     }
 }
-dependencies { implementation(project(":core")) }
+dependencies {
+    implementation(project(":core"))
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("junit:junit:4.13.2")
+}

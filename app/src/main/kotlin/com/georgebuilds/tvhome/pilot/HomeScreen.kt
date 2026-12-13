@@ -1,6 +1,9 @@
 package com.georgebuilds.tvhome.pilot
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
@@ -32,11 +35,11 @@ class HomeScreen : Activity() {
     private var original: List<Target>? = null
     private var movingKey: String? = null
     private var pressedKey: Int? = null
-    private var pressedTarget: Target? = null
+    private var pressedTargetKey: String? = null
     private var held = false
     private val enterMove = Runnable {
-        val target = pressedTarget ?: return@Runnable
-        if (original == null && target.isApp && target == list.selectedItem) {
+        val target = list.selectedItem as? Target ?: return@Runnable
+        if (original == null && target.isApp && target.key == pressedTargetKey) {
             held = true
             original = targets
             movingKey = target.key
@@ -72,15 +75,15 @@ class HomeScreen : Activity() {
             code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && pressedKey == null) {
                 pressedKey = code
-                pressedTarget = list.selectedItem as? Target
+                pressedTargetKey = (list.selectedItem as? Target)?.key
                 held = false
                 if (original == null) list.postDelayed(enterMove, ViewConfiguration.getLongPressTimeout().toLong())
             } else if (event.action == KeyEvent.ACTION_UP && pressedKey == code) {
-                val target = pressedTarget
+                val target = (list.selectedItem as? Target)?.takeIf { it.key == pressedTargetKey }
                 val tap = !event.isCanceled && !held
                 resetPress()
                 if (tap && original != null) finishMove(true)
-                else if (tap && target != null && target == list.selectedItem) activate(target)
+                else if (tap && target != null) activate(target)
             }
             return true
         }
@@ -100,7 +103,7 @@ class HomeScreen : Activity() {
     private fun resetPress() {
         list.removeCallbacks(enterMove)
         pressedKey = null
-        pressedTarget = null
+        pressedTargetKey = null
         held = false
     }
 
@@ -113,7 +116,7 @@ class HomeScreen : Activity() {
         show(rows, FocusAnchor(movingKey, to))
     }
 
-    private fun finishMove(save: Boolean) {
+    private fun finishMove(save: Boolean, reload: Boolean = true) {
         val before = original ?: return
         val saved = save && store.save(targets.filter { it.isApp }.map { it.key })
         if (save && !saved) Toast.makeText(this, "Could not save order", Toast.LENGTH_LONG).show()
@@ -124,6 +127,7 @@ class HomeScreen : Activity() {
         unregisterBack?.invoke()
         unregisterBack = null
         resetPress()
+        if (reload) refresh()
     }
 
     // API 26-32 deliver Back here. Newer versions use the callback registered in move mode.
@@ -151,8 +155,23 @@ class HomeScreen : Activity() {
         selection.restore(rows.map { it.key })?.let(list::setSelection)
     }
 
+    private val packageChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // Keep the draft stable while moving. Finishing the gesture reads the latest catalog.
+            if (original == null) refresh()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        val changes = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        registerReceiver(packageChanges, changes)
         refresh()
     }
 
@@ -191,10 +210,11 @@ class HomeScreen : Activity() {
     }
 
     override fun onPause() {
+        unregisterReceiver(packageChanges)
         rememberSelection()
         generation++
         pending?.cancel(true)
-        finishMove(false)
+        finishMove(false, reload = false)
         resetPress()
         super.onPause()
     }

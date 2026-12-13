@@ -54,3 +54,4 @@ echo "Android TV API $1 is ready for remote input on $ANDROID_SERIAL."
 ./scripts/test-tv-settings.sh
 python3 -u scripts/test-tv-app-return.py
 python3 -u scripts/test-tv-layout.py
+./gradlew :app:connectedDebugAndroidTest
