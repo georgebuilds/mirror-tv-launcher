@@ -40,22 +40,14 @@ def capture(name):
         subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=image, check=True, timeout=30)
 
 
-def seek(label):
-    previous = None
-    for _ in range(80):
-        visible, selected = snapshot()
-        if selected == [label]:
-            return
-        if not selected or selected == previous:
-            raise AssertionError(f"Could not reach {label!r} from {selected!r}")
-        previous = selected
-        if label in visible:
-            distance = visible.index(label) - visible.index(selected[0])
-            key = "KEYCODE_DPAD_DOWN" if distance > 0 else "KEYCODE_DPAD_UP"
-            tv.adb("shell", "input", "keyevent", *([key] * abs(distance)))
-        else:
-            tv.press("KEYCODE_DPAD_DOWN")
-    raise AssertionError(f"Could not reach {label!r}")
+def seek_profile_action(label):
+    state = tv.wait_for(screen, lambda current: len(current["selected"]) == 1, "selected profile action")
+    selected = state["selected"][0]
+    distance = state["visible"].index(label) - state["visible"].index(selected)
+    if distance:
+        key = "KEYCODE_DPAD_DOWN" if distance > 0 else "KEYCODE_DPAD_UP"
+        tv.adb("shell", "input", "keyevent", *([key] * abs(distance)))
+    tv.wait_for(screen, lambda current: current["selected"] == [label], label)
 
 
 def launch_count():
@@ -165,7 +157,7 @@ def profiles_menu():
 
 
 def choose(label):
-    seek(label)
+    seek_profile_action(label)
     tv.press("KEYCODE_DPAD_CENTER")
 
 
