@@ -113,6 +113,7 @@ class ProfileScreen : Activity() {
         actions += "Preview with file picker" to { pick(false) }
         if (canUndo) actions += "Undo last import" to ::undoImport
         actions += "Reset to default layout" to { review(null) }
+        distributionSettings(this)?.let(actions::add)
         val labels = actions.map { it.first }
         list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
         list.setOnItemClickListener { _, _, position, _ -> if (!busy) actions[position].second() }

@@ -56,7 +56,10 @@ python3 -u scripts/test-tv-app-return.py
 python3 -u scripts/test-tv-layout.py
 python3 -u scripts/test-tv-panels.py
 # Exercise the APKs signed and built together, with the fixture still installed.
-adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb install -r -t app/build/outputs/apk/androidTest/foss/debug/app-foss-debug-androidTest.apk
 result=$(adb shell am instrument -w com.georgebuilds.tvhome.pilot.test/androidx.test.runner.AndroidJUnitRunner)
 printf '%s\n' "$result"
 printf '%s\n' "$result" | grep -Eq '^OK \([0-9]+ tests?\)'
+
+# Run last because exercising native Home changes the TV setup and activity stack.
+python3 -u scripts/test-tv-home-button.py

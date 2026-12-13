@@ -65,7 +65,7 @@ On the existing Cronus build account, use the original pilot debug signing key i
 ```sh
 serial='YOUR_TV_SERIAL'
 package='com.georgebuilds.tvhome.pilot'
-apk='app/build/outputs/apk/debug/app-debug.apk'
+apk='app/build/outputs/apk/foss/debug/app-foss-debug.apk'
 remote_apk=$(adb -s "$serial" shell pm path "$package" | tr -d '\r' | sed -n '1s/^package://p')
 adb -s "$serial" pull "$remote_apk" /tmp/mirror-installed.apk
 signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"

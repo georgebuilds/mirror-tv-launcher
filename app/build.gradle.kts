@@ -12,6 +12,11 @@ android {
         versionCode = 1
         versionName = "0.1-dev"
     }
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("foss") { dimension = "distribution" }
+        create("play") { dimension = "distribution" }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

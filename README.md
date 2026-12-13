@@ -7,10 +7,10 @@ Mirror is a private, offline-first Android TV launcher from George Builds. Use t
 On an Android development machine, run as the developer who owns the checkout and SDK. Use Temurin 21 and install Android SDK Platform 37.0 and Build Tools 36.0.0. Set `JAVA_HOME` and `ANDROID_HOME` to those installations. From the checkout, run:
 
 ```sh
-./gradlew :core:check :app:lintDebug :app:assembleDebug :app:assembleRelease
+./gradlew :core:check :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease
 ```
 
-The installable development APK is `app/build/outputs/apk/debug/app-debug.apk`. The optimized release build is unsigned. To try it on a disposable Android TV emulator, install the debug APK and open **Mirror** from Apps. Opening it this way preserves the emulator’s default Home screen.
+The FOSS development APK is `app/build/outputs/apk/foss/debug/app-foss-debug.apk`. Play debug builds to `app/build/outputs/apk/play/debug/app-play-debug.apk`. Both optimized release APKs are unsigned. To try it on a disposable Android TV emulator, install the debug APK and open **Mirror** from Apps. Opening it this way preserves the emulator’s default Home screen.
 
 See the [pilot design and provenance](docs/knowledge/pilot.md). Project collaborators can send [private pilot feedback](https://github.com/georgebuilds/mirror-tv-launcher/issues). Include the TV model, OS version, and the remote sequence that produced the behavior.
 
@@ -31,13 +31,44 @@ Add `orca.yaml` on its own line in the local `.worktreeinclude` so Orca copies i
 
 ## Test with a TV remote
 
-The private Pilot workflow checks Settings, app return, reorder, offline profiles, and instrumentation on API 26 and 36 Android TV emulators. To reproduce with a physical TV on API 26 or later, build both debug APKs with `./gradlew :app:assembleDebug :test-fixture:assembleDebug`.
+The private Pilot workflow checks Settings, app return, reorder, offline profiles, and instrumentation on API 26 and 36 Android TV emulators. To reproduce with a physical TV on API 26 or later, build both debug APKs with `./gradlew :app:assembleFossDebug :test-fixture:assembleDebug`.
 
 1. Enable debugging in the TV's developer options. For a TV with Wireless debugging, open **Pair device with pairing code**, run `adb pair TV_IP:PAIRING_PORT`, and enter the code shown on the TV. If it does not connect automatically, use `adb connect TV_IP:DEBUG_PORT` with the separate address on the Wireless debugging screen. For a model that supports USB debugging, plug it into the development machine with a data cable and approve the debugging prompt. Confirm `adb devices -l` lists the TV as `device`.
-2. Install the APKs with `adb install -r app/build/outputs/apk/debug/app-debug.apk` and `adb install -r test-fixture/build/outputs/apk/debug/test-fixture-debug.apk`. Use `adb -s SERIAL` for each command if more than one device is attached.
+2. Install the APKs with `adb install -r app/build/outputs/apk/foss/debug/app-foss-debug.apk` and `adb install -r test-fixture/build/outputs/apk/debug/test-fixture-debug.apk`. Use `adb -s SERIAL` for each command if more than one device is attached.
 3. Open **Mirror** from the TV's Apps screen. For a fresh launch, use `adb shell am force-stop com.georgebuilds.tvhome.pilot` first. Confirm the focus highlight starts on **Device settings**. Press Center to open system settings, then Back once to return.
 4. From Device settings press Right to enter the apps, then use the arrows to focus **TV Pilot Return Fixture**. Press Center and confirm the screen reads **TV Pilot Return Fixture is open**. Press Back once and verify the fixture tile is highlighted in Mirror before touching another navigation key.
 
 The CI runner uses `./scripts/run-tv-emulator.sh` with the Android TV API and architecture. It creates a disposable AVD, runs the remote checks, and records verification captures on the private run.
 
 Hold OK on an app, release, and use the arrows to move it within the app area. Back cancels and a fresh OK saves. **Layout profile** in the control rail exports or previews an editable JSON file. See the [offline transfer, edit and undo guide](docs/knowledge/layout-profile.md).
+
+## Known Issues and Platform Compatibility
+
+Both builds register Mirror as a native Home candidate and an app in the TV launcher. Where the firmware offers a default Home chooser or the Android HOME role, select Mirror there. Play uses native routing exclusively. FOSS adds an optional Home-button service. It starts off. From Mirror, press Down from **Device settings**, open **Layout profile**, then select **Home button override**. The row shows On or Off and opens Android Accessibility settings. Select **Mirror Home button**, read the OS prompt and turn it on. Launch an app, press physical Home once and check whether Mirror returns. To stop, turn the same service off and repeat the test. The service requests key filtering, passes other keys through and does not request window events or content. Remote key delivery depends on firmware and competing services. [Android AccessibilityService](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService) · [Android Home key](https://developer.android.com/reference/android/view/KeyEvent#KEYCODE_HOME)
+
+Android 12 (API 31) normally lets the owner enable the service in Accessibility settings. Android 13 and later can restrict accessibility for sideloaded apps. If the option exists, open Mirror's app info and choose **Allow restricted settings** after reviewing the app. Some TV builds omit the toggle. Depending on firmware and installer, a session-API store such as modern F-Droid or explicit enabling with authorized ADB access may be necessary. Mirror has no store listing. [Android restricted settings](https://support.google.com/android/answer/12623953) · [F-Droid session installer](https://f-droid.org/2026/09/24/f-droid-2.0-a-new-chapter-for-android-freedom.html)
+
+On affected Google TV builds, Home resolution has been observed with priority 2 for `com.google.android.apps.tv.launcherx`, priority 1 for `com.google.android.tungsten.setupwraith/.RecoveryActivity`, and priority 0 for third-party launchers. Check the current TV with `adb shell cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.HOME`. The priorities and packages vary by build.
+
+**Before disabling either stock package**, verify Mirror is installed with `adb shell pm path com.georgebuilds.tvhome.pilot`, start it with `adb shell am start -W -n com.georgebuilds.tvhome.pilot/.HomeScreen`, and use its remote to open Device settings. Have a recovery connection available. Disabling setupwraith can drop active Wi-Fi. Reconnect in Settings. Google Cast availability or behavior can also change. These optional user-0 commands affect native Home routing independently of the FOSS service.
+
+| Stock package | Disable for the trial | Restore |
+| --- | --- | --- |
+| Google TV launcher | `adb shell pm disable-user --user 0 com.google.android.apps.tv.launcherx` | `adb shell pm enable --user 0 com.google.android.apps.tv.launcherx` |
+| Setup recovery | `adb shell pm disable-user --user 0 com.google.android.tungsten.setupwraith` | `adb shell pm enable --user 0 com.google.android.tungsten.setupwraith` |
+
+For a signer-checked upgrade, select the intended TV in `ANDROID_SERIAL`. Build locally, pull the installed base APK and compare the certificate before installing. A matching certificate and package ID allow an in-place debug update that keeps the layout.
+
+```sh
+./scripts/tree-bootstrap.sh
+apk=app/build/outputs/apk/foss/debug/app-foss-debug.apk
+installed=$(adb shell pm path com.georgebuilds.tvhome.pilot | tr -d '\r' | sed -n '1s/^package://p')
+adb pull "$installed" mirror-installed.apk
+signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+"$signer" verify --print-certs mirror-installed.apk
+"$signer" verify --print-certs "$apk"
+# After confirming identical signer SHA-256 digests:
+adb install -r "$apk"
+```
+
+For an API 31 remote trial, leave stock packages enabled. Open the system page with `adb shell am start -a android.settings.ACCESSIBILITY_SETTINGS`, enable **Mirror Home button** using the remote, then confirm the service appears in `adb shell settings get secure enabled_accessibility_services`. Open another app from Mirror and press physical Home. Check `adb shell dumpsys activity activities` for the resumed component `com.georgebuilds.tvhome.pilot/.HomeScreen`. Disable the service on the same page, verify its entry disappears and repeat physical Home to confirm the previous native route.

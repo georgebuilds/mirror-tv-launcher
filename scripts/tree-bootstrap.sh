@@ -15,4 +15,4 @@ for cache in "$cache_root/mirror-tv-launcher" "$cache_root/tv-home-pilot"; do
 done
 
 cd "$root"
-exec ./gradlew :core:test :app:assembleDebug :test-fixture:assembleDebug
+exec ./gradlew :core:test :app:assembleFossDebug :test-fixture:assembleDebug
