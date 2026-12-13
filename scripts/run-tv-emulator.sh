@@ -1,0 +1,54 @@
+#!/bin/sh
+# Start a fresh TV image on the private CI runner.
+set -eu
+sdk=${ANDROID_HOME:?}
+export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$PATH"
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+image="system-images;android-$1;android-tv;$2"
+avd=tv-home-pilot-ci
+export ANDROID_SERIAL=emulator-5554
+
+yes | sdkmanager --licenses >/dev/null
+sdkmanager --install emulator "$image" >/dev/null
+mkdir -p "$ANDROID_AVD_HOME"
+printf 'no\n' | avdmanager create avd --force -n "$avd" --package "$image" --device tv_1080p
+
+log=$(mktemp)
+adb start-server
+"$sdk/emulator/emulator" -avd "$avd" -port 5554 -cores 2 \
+    -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim >"$log" 2>&1 &
+emulator_pid=$!
+cleanup() {
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        tail -80 "$log" >&2
+    fi
+    kill "$emulator_pid" 2>/dev/null || true
+    wait "$emulator_pid" 2>/dev/null || true
+    rm -f "$log"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+prepare_device() {
+    [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] &&
+        timeout 10 adb shell input keyevent 82 &&
+        timeout 10 adb shell settings put global window_animation_scale 0 &&
+        timeout 10 adb shell settings put global transition_animation_scale 0 &&
+        timeout 10 adb shell settings put global animator_duration_scale 0
+}
+
+# ADB can reconnect after boot_completed before the first shell command succeeds.
+deadline=$(($(date +%s) + 600))
+until prepare_device; do
+    if [ "$(date +%s)" -ge "$deadline" ] || ! kill -0 "$emulator_pid" 2>/dev/null; then
+        echo "Android TV emulator did not become ready for remote input" >&2
+        exit 1
+    fi
+    sleep 2
+done
+echo "Android TV API $1 is ready for remote input on $ANDROID_SERIAL."
+
+./scripts/test-tv-settings.sh
+python3 -u scripts/test-tv-app-return.py

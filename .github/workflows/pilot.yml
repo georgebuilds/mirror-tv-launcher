@@ -14,7 +14,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Test, lint and assemble the pilot
-        run: ./gradlew :core:check :app:lintDebug :app:assembleDebug :app:assembleRelease
+        run: ./gradlew :core:check :app:lintDebug :app:assembleDebug :app:assembleRelease :test-fixture:assembleDebug
       - name: Verify knowledge
         run: |
           curl --fail --silent --show-error --location https://github.com/georgebuilds/knopher/releases/download/v0.2.1/knopher_0.2.1_linux_amd64.tar.gz -o "$RUNNER_TEMP/knopher.tar.gz"
@@ -39,18 +39,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Build the debug APK with the runner's Android SDK
-        run: ./gradlew :app:assembleDebug
+      - name: Build both debug APKs with the runner's Android SDK
+        run: ./gradlew :app:assembleDebug :test-fixture:assembleDebug
       - name: Reclaim space from unused preinstalled native toolchains
         run: |
           sudo rm -rf -- "${ANDROID_HOME:?}/ndk"
           df -h "$HOME"
       - name: Enable the hosted runner's emulator accelerator
         run: sudo chmod a+rw /dev/kvm
-      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
-        with:
-          api-level: ${{ matrix.api }}
-          target: android-tv
-          arch: ${{ matrix.arch }}
-          profile: tv_1080p
-          script: ./scripts/test-tv-settings.sh
+      - name: Run both journeys on Android TV
+        run: sh scripts/run-tv-emulator.sh ${{ matrix.api }} ${{ matrix.arch }}
