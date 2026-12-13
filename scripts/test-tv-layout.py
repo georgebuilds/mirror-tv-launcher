@@ -203,11 +203,22 @@ def profiles():
     push_profile(content)
 
     def full_preview(s):
-        return any(f"1. {A}" in t and f"2. {B}" in t and missing in t for t in s["visible"])
+        return any(f"1. {A}" in t and f"2. {B}" in t and "warm-paper" in t for t in s["visible"])
 
     preview("11-preview", full_preview)
     assert saved == pull("shared_prefs/layout.xml")
-    tv.press("KEYCODE_DPAD_CENTER")  # Initially focused Cancel
+    tv.press("KEYCODE_DPAD_LEFT")
+    profile_case("see-on-home-focused", lambda s: [t.lower() for t in s["focused"]] == ["see on home"])
+    tv.press("KEYCODE_DPAD_CENTER")
+    profile_case("full-home-preview", lambda s: any("Preview only." in t for t in s["visible"]))
+    tv.press("KEYCODE_DPAD_CENTER")
+    profile_case("preview-blocks-launch", lambda s: any("Preview only." in t for t in s["visible"]))
+    assert saved == pull("shared_prefs/layout.xml")
+    tv.press("KEYCODE_BACK")
+    profile_case("back-to-review", lambda s: [t.lower() for t in s["focused"]] == ["see on home"])
+    tv.press("KEYCODE_DPAD_RIGHT")
+    profile_case("back-to-cancel", lambda s: [t.lower() for t in s["focused"]] == ["cancel"])
+    tv.press("KEYCODE_DPAD_CENTER")
     profile_case("12-canceled", lambda s: "Preview layout" not in s["visible"] and bool(s["selected"]))
     assert saved == pull("shared_prefs/layout.xml")
     preview("13-before-apply", full_preview)
@@ -231,11 +242,12 @@ def profiles():
         assert applied == pull("shared_prefs/layout.xml")
 
     push_profile(content)
-    preview("15-before-catalog-change", full_preview)
+    preview("15-before-catalog-change", lambda s: any(f"1. {A}" in t and f"2. {B}" in t for t in s["visible"]))
     tv.adb("uninstall", tv.FIXTURE)
     try:
         applies()
-        profile_case("16-refreshed-preview", lambda s: any(ID_B in t and f"2. {B}" not in t for t in s["visible"]))
+        profile_case("16-refreshed-preview", lambda s: "Apps or profile changed. Review again." in s["visible"]
+                     and any(f"1. {A}" in t and f"2. {B}" not in t for t in s["visible"]))
         tv.press("KEYCODE_BACK")
         assert applied == pull("shared_prefs/layout.xml")
     finally:

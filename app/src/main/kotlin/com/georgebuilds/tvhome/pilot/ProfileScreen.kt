@@ -12,8 +12,10 @@ import android.util.AtomicFile
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.ArrayAdapter
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.TextView
 import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeNavigation
@@ -44,25 +46,29 @@ class ProfileScreen : Activity() {
             current == other.current && proposed == other.proposed && unavailable == other.unavailable &&
                 before.map { it.key to it.label } == other.before.map { it.key to it.label }
 
-        fun description(): String = buildString {
+        private val ranks = before.mapIndexed { index, app -> app.key to index + 1 }.toMap()
+        private val duplicates = before.groupingBy { it.label }.eachCount()
+        val pageCount = ((after.size + unavailable.size - 1).coerceAtLeast(0) / HomeNavigation.PAGE_SIZE) + 1
+
+        fun description(page: Int): String = buildString {
             if (current.appearance != proposed.appearance) {
                 appendLine("Theme: ${proposed.appearance.theme.value}. Layout: ${proposed.appearance.layout.value}.")
                 appendLine()
             }
-            appendLine("Proposed order")
-            val ranks = before.mapIndexed { index, app -> app.key to index + 1 }.toMap()
-            val duplicates = before.groupingBy { it.label }.eachCount()
-            after.forEachIndexed { index, app ->
+            if (after.isEmpty()) appendLine("No TV apps installed.")
+            val first = page * HomeNavigation.PAGE_SIZE
+            val end = minOf(first + HomeNavigation.PAGE_SIZE, after.size + unavailable.size)
+            if (first < after.size) appendLine("Proposed order")
+            for (index in first until minOf(end, after.size)) {
+                val app = after[index]
                 append("${index + 1}. ${app.label}")
                 if (duplicates[app.label] != 1) append(" (${app.key})")
                 if (ranks[app.key] != index + 1) append("  (was ${ranks[app.key]})")
                 appendLine()
             }
-            if (after.isEmpty()) appendLine("No TV apps installed.")
-            if (unavailable.isNotEmpty()) {
-                appendLine()
+            if (end > after.size) {
                 appendLine("Unavailable:")
-                unavailable.forEach { appendLine(it) }
+                for (index in maxOf(first, after.size) until end) appendLine(unavailable[index - after.size])
             }
         }.trimEnd()
     }
@@ -202,11 +208,20 @@ class ProfileScreen : Activity() {
         return Proposal(current, proposed, before, catalog.orderedBy(proposed.order), imported?.order.orEmpty() - installed.toSet())
     }
 
-    private fun showReview(imported: ProfileImport?, candidate: Proposal, changed: Boolean = false) {
+    private fun showReview(
+        imported: ProfileImport?,
+        candidate: Proposal,
+        changed: Boolean = false,
+        saveFailed: Boolean = false,
+    ) {
         status.setText(R.string.layout_profile)
         val dialog = AlertDialog.Builder(this)
-            .setTitle(if (changed) "Apps or profile changed. Review again." else "Preview layout")
-            .setMessage(candidate.description())
+            .setTitle(when {
+                saveFailed -> "Could not save. Review and retry."
+                changed -> "Apps or profile changed. Review again."
+                else -> "Preview layout"
+            })
+            .setView(reviewBody(candidate))
             .setNegativeButton("Cancel", null)
             .setNeutralButton("See on Home", null)
             .setPositiveButton("Apply") { _, _ -> apply(imported, candidate) }
@@ -218,6 +233,46 @@ class ProfileScreen : Activity() {
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { showHome(candidate) }
     }
 
+    private fun reviewBody(candidate: Proposal): LinearLayout {
+        val message = TextView(this).apply {
+            textSize = 16f
+            accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val scroll = ScrollView(this).apply { addView(message) }
+        val padding = (24 * resources.displayMetrics.density).toInt()
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, 0, padding, 0)
+        }
+        if (candidate.pageCount == 1) {
+            message.text = candidate.description(0)
+            body.addView(scroll)
+            return body
+        }
+
+        val paging = LinearLayout(this)
+        val previous = Button(this).apply { text = "Previous page" }
+        val next = Button(this).apply { text = "Next page" }
+        var page = 0
+        fun showPage() {
+            message.text = getString(R.string.home_pages, page + 1, candidate.pageCount) +
+                "\n" + candidate.description(page)
+            scroll.scrollTo(0, 0)
+            previous.isEnabled = page > 0
+            next.isEnabled = page < candidate.pageCount - 1
+            if (page == 0 && previous.hasFocus()) next.requestFocus()
+            if (page == candidate.pageCount - 1 && next.hasFocus()) previous.requestFocus()
+        }
+        previous.setOnClickListener { page--; showPage() }
+        next.setOnClickListener { page++; showPage() }
+        paging.addView(previous)
+        paging.addView(next)
+        body.addView(paging)
+        body.addView(scroll)
+        showPage()
+        return body
+    }
+
     private fun apply(imported: ProfileImport?, candidate: Proposal) = runIo("Saving profile…", {
         val latest = proposal(imported)
         val result = if (candidate.matches(latest)) store.apply(latest.current, latest.proposed)
@@ -227,7 +282,7 @@ class ProfileScreen : Activity() {
         when (result) {
             LayoutStore.Result.SAVED -> finish()
             LayoutStore.Result.CHANGED -> reviewAfterChange(imported, latest)
-            LayoutStore.Result.FAILED -> status.text = "Could not save the imported layout."
+            LayoutStore.Result.FAILED -> showReview(imported, latest, saveFailed = true)
         }
     }
 

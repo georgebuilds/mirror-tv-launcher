@@ -21,6 +21,16 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private data class Palette(val background: Int, val surface: Int, val art: Int, val text: Int, val ring: Int)
     private data class Tile(val view: View, val label: TextView)
 
+    private class BannerFrame(context: Context) : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = minOf(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec) * 16 / 9)
+            super.onMeasure(
+                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(width * 9 / 16, MeasureSpec.EXACTLY),
+            )
+        }
+    }
+
     private val title = text(30f, bold = true)
     private val hint = text(15f)
     private val body = LinearLayout(context)
@@ -69,10 +79,13 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     }
 
     private fun art(target: Target, compact: Boolean): View = FrameLayout(context).apply {
-        setBackgroundColor(palette.art)
+        val surface = if (compact) FrameLayout(context) else BannerFrame(context)
+        val size = if (compact) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT
+        addView(surface, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+        surface.setBackgroundColor(palette.art)
         val drawable: Drawable? = if (compact) null else target.banner ?: target.icon
         if (drawable == null) {
-            addView(text(if (compact) 20f else 26f, bold = true).apply {
+            surface.addView(text(if (compact) 20f else 26f, bold = true).apply {
                 text = target.label.split(Regex("\\s+")).filter(String::isNotBlank)
                     .take(2).mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
                 setTextColor(palette.text)
@@ -82,7 +95,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         } else {
             val isBanner = target.banner != null
             val size = if (isBanner) LayoutParams.MATCH_PARENT else dp(46)
-            addView(ImageView(context).apply {
+            surface.addView(ImageView(context).apply {
                 setImageDrawable(drawable)
                 scaleType = if (isBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
