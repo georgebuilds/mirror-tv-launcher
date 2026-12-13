@@ -2,4 +2,14 @@
     <string name="app_name">Mirror</string>
     <string name="device_settings">Device settings</string>
     <string name="unavailable">This app is unavailable.</string>
+    <string name="layout_profile">Layout profile</string>
+    <string name="home_preview">Preview</string>
+    <string name="home_pages">Page %1$d of %2$d</string>
+    <string name="home_loading">Loading apps…</string>
+    <string name="home_empty">No TV apps installed.</string>
+    <string name="home_refresh_error">Could not refresh the app catalog.</string>
+    <string name="home_remote_hint">OK opens an app. Hold OK to move it.</string>
+    <string name="home_moving">Moving %1$s. Arrows move. OK saves. Back cancels.</string>
+    <string name="home_saving">Saving app order…</string>
+    <string name="home_save_error">Could not save app order.</string>
 </resources>

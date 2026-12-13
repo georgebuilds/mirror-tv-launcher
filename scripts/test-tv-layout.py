@@ -19,8 +19,10 @@ PILOT_ACTIVITY = tv.PILOT + "/.HomeScreen"
 
 def snapshot():
     nodes = list(tv.window_nodes())
-    labels = [n.get("text") for n in nodes if n.get("package") == tv.PILOT and n.get("text")]
-    focus = [n.get("text") for n in nodes if n.get("selected") == "true" and n.get("text")]
+    labels = [n.get("text") or n.get("content-desc") for n in nodes if n.get("package") == tv.PILOT
+              and (n.get("text") or n.get("content-desc"))]
+    focus = [n.get("content-desc") for n in nodes if n.get("package") == tv.PILOT
+             and n.get("focused") == "true" and n.get("content-desc")]
     return labels, focus
 
 
@@ -90,28 +92,32 @@ def hold_and_release(name):
 
 
 def move_mode(state):
-    return any(x.startswith("Move " + A) for x in state[0]) and state[1] == [A]
+    return any(x.startswith("Moving " + A) for x in state[0]) and state[1] == [A]
 
 
 def reorder():
     tv.adb("shell", "logcat", "-b", "events", "-c")
     restart()
-    seek(B)
-    tv.press("KEYCODE_DPAD_UP")
+    profiles_menu()
+    push_profile(json.dumps({"version": 1, "order": [ID_A, ID_B]}))
+    preview("legacy-order-seed", lambda s: any(f"1. {A}" in line for line in s["visible"]))
+    applies()
+    tv.wait_for(tv.resumed_activity, lambda a: a == PILOT_ACTIVITY, "legacy file applied")
+    tv.seek_home_tile(A)
     observe("01-before", lambda s: order(s, A, B) and s[1] == [A])
     hold_and_release("02-held")
     observe("03-released", move_mode)
-    tv.press("KEYCODE_DPAD_DOWN")
+    tv.press("KEYCODE_DPAD_RIGHT")
     observe("04-moved", lambda s: move_mode(s) and order(s, B, A))
     tv.press("KEYCODE_BACK")
     observe("05-cancel", lambda s: order(s, A, B) and s[1] == [A] and not move_mode(s))
     hold_and_release("06-held-again")
-    tv.press("KEYCODE_DPAD_DOWN")
+    tv.press("KEYCODE_DPAD_RIGHT")
     observe("07-before-save", lambda s: move_mode(s) and order(s, B, A))
     tv.press("KEYCODE_DPAD_CENTER")
     observe("08-saved", lambda s: order(s, B, A) and s[1] == [A] and not move_mode(s))
     restart()
-    seek(A)
+    tv.seek_home_tile(A)
     observe("09-reopened", lambda s: order(s, B, A) and s[1] == [A])
     assert launch_count() == 0
     tv.press("KEYCODE_DPAD_CENTER")
@@ -146,7 +152,7 @@ def profile_case(name, predicate):
 
 
 def profiles_menu():
-    seek("Layout profile")
+    tv.seek_home_tile("Layout profile")
     tv.press("KEYCODE_DPAD_CENTER")
     profile_case("profile-menu", lambda s: s["selected"] == ["Export transfer file"])
 
@@ -191,7 +197,7 @@ def profiles():
     ids = before["order"]
     assert ids.index(ID_B) < ids.index(ID_A)
     missing = "com.example.absent/com.example.absent.Entry"
-    edited = {"version": 1, "order": [ID_A, ID_B, missing]}
+    edited = {"version": 2, "order": [ID_A, ID_B, missing], "theme": "warm-paper", "layout": "list"}
     content = json.dumps(edited, indent=2)
     (EVIDENCE / "layout-edited.json").write_text(content + "\n")
     push_profile(content)
@@ -208,14 +214,15 @@ def profiles():
     applies()
     tv.wait_for(tv.resumed_activity, lambda a: a == PILOT_ACTIVITY, "applied layout on Home")
     restart()
-    seek(B)
+    tv.seek_home_tile(B, columns=1)
     observe("14-applied", lambda s: order(s, A, B) and s[1] == [B])
     profiles_menu()
     after = export()
-    assert after["order"] == [ID_A, ID_B] + [i for i in ids if i not in (ID_A, ID_B)]
+    assert after["order"] == [ID_A, ID_B, missing] + [i for i in ids if i not in (ID_A, ID_B)]
+    assert (after["version"], after["theme"], after["layout"]) == (2, "warm-paper", "list")
     applied = pull("shared_prefs/layout.xml")
     for name, bad in [("truncated", '{"version":1,"order":['),
-                      ("version", '{"version":2,"order":[]}'),
+                      ("version", '{"version":3,"order":[]}'),
                       ("bad-escape", r'{"ver\sion":1,"order":[]}'),
                       ("duplicate", json.dumps({"version": 1, "order": [ID_A, ID_A]}))]:
         push_profile(bad)
@@ -239,7 +246,7 @@ def profiles():
     choose("Undo last import")
     tv.wait_for(tv.resumed_activity, lambda a: a == PILOT_ACTIVITY, "restored layout on Home")
     restart()
-    seek(A)
+    tv.seek_home_tile(A)
     observe("17-undo-reopened", lambda s: order(s, B, A) and s[1] == [A])
     profiles_menu()
     assert export() == before

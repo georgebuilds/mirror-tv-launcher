@@ -1,6 +1,6 @@
 # Mirror TV Launcher
 
-Mirror is a private, offline Android TV launcher from George Builds. Use the remote to open a TV app or Device settings. Mirror remembers the selected app when the catalog changes.
+Mirror is a private, offline Android TV launcher from George Builds. Use the remote to open a TV app or Device settings. Mirror remembers the selected app when the catalog changes. [Offline layout profiles](docs/knowledge/layout-profile.md) cover the grid and list, file transfer, and Undo.
 
 ## Build and test
 
@@ -34,7 +34,7 @@ The private Pilot workflow runs the Settings and app-return journeys on API 26 a
 1. Enable debugging in the TV's developer options. For a TV with Wireless debugging, open **Pair device with pairing code**, run `adb pair TV_IP:PAIRING_PORT`, and enter the code shown on the TV. If it does not connect automatically, use `adb connect TV_IP:DEBUG_PORT` with the separate address on the Wireless debugging screen. For a model that supports USB debugging, plug it into the development machine with a data cable and approve the debugging prompt. Confirm `adb devices -l` lists the TV as `device`.
 2. Install the APKs with `adb install -r app/build/outputs/apk/debug/app-debug.apk` and `adb install -r test-fixture/build/outputs/apk/debug/test-fixture-debug.apk`. Use `adb -s SERIAL` for each command if more than one device is attached.
 3. Open **Mirror** from the TV's Apps screen. For a fresh launch, use `adb shell am force-stop com.georgebuilds.tvhome.pilot` first. Confirm the focus highlight starts on **Device settings**. Press Center to open system settings, then Back once to return.
-4. Press Down until **TV Pilot Return Fixture** is highlighted. Press Center and confirm the screen reads **TV Pilot Return Fixture is open**. Press Back once and verify the fixture row is highlighted in Mirror before touching another navigation key.
+4. From Device settings press Right to enter the apps, then use the arrows to focus **TV Pilot Return Fixture**. Press Center and confirm the screen reads **TV Pilot Return Fixture is open**. Press Back once and verify the fixture row is highlighted in Mirror before touching another navigation key.
 
 For the automated journey with one attached English-language TV emulator, run `./scripts/test-tv-settings.sh` before installing the fixture, then run `python3 scripts/test-tv-app-return.py` from the repository root.
 

@@ -8,7 +8,7 @@ adb shell am start -W -n "$pkg/.HomeScreen" >/dev/null
 wait_for_row() {
     for attempt in $(seq 1 20); do
         if adb shell uiautomator dump /data/local/tmp/tvhome-window.xml >/dev/null 2>&1 &&
-            adb shell cat /data/local/tmp/tvhome-window.xml | grep -q 'text="Device settings"'; then
+            adb shell cat /data/local/tmp/tvhome-window.xml | grep -q 'content-desc="Device settings"'; then
             return 0
         fi
         sleep 1
