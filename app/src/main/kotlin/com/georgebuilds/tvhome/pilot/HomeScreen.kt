@@ -2,7 +2,6 @@ package com.georgebuilds.tvhome.pilot
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -17,15 +16,10 @@ import android.widget.ArrayAdapter
 import android.widget.ListView
 import android.widget.Toast
 import com.georgebuilds.tvhome.core.FocusAnchor
-import java.text.Collator
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 class HomeScreen : Activity() {
-    private data class Target(val key: String, val label: String, val intent: Intent) {
-        override fun toString() = label
-    }
-
     private lateinit var list: ListView
     private var targets = emptyList<Target>()
     private var anchor = FocusAnchor(null, 0)
@@ -42,7 +36,7 @@ class HomeScreen : Activity() {
     private var held = false
     private val enterMove = Runnable {
         val target = pressedTarget ?: return@Runnable
-        if (original == null && target.key != "settings" && target == list.selectedItem) {
+        if (original == null && target.isApp && target == list.selectedItem) {
             held = true
             original = targets
             movingKey = target.key
@@ -113,7 +107,7 @@ class HomeScreen : Activity() {
     private fun move(delta: Int) {
         val from = targets.indexOfFirst { it.key == movingKey }
         val to = from + delta
-        if (to !in 1 until targets.size) return
+        if (targets.getOrNull(to)?.isApp != true) return
         val rows = targets.toMutableList()
         rows.add(to, rows.removeAt(from))
         show(rows, FocusAnchor(movingKey, to))
@@ -121,7 +115,7 @@ class HomeScreen : Activity() {
 
     private fun finishMove(save: Boolean) {
         val before = original ?: return
-        val saved = save && store.save(targets.drop(1).map { it.key })
+        val saved = save && store.save(targets.filter { it.isApp }.map { it.key })
         if (save && !saved) Toast.makeText(this, "Could not save order", Toast.LENGTH_LONG).show()
         show(if (saved) targets else before, FocusAnchor(movingKey, 1))
         original = null
@@ -181,24 +175,9 @@ class HomeScreen : Activity() {
     }
 
     private fun readTargets(): List<Target> {
-        val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-        val collator = Collator.getInstance()
-        val apps = packageManager.queryIntentActivities(query, 0)
-            .filter { it.activityInfo.packageName != packageName && it.activityInfo.exported }
-            .map {
-                val component = ComponentName(it.activityInfo.packageName, it.activityInfo.name)
-                val launch = Intent(query).setComponent(component)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-                Target(component.flattenToString(), it.loadLabel(packageManager).toString(), launch)
-            }
-            .distinctBy { it.key }
-            .sortedWith(compareBy<Target, String>(collator) { it.label }.thenBy { it.key })
-        return listOf(Target("settings", getString(R.string.device_settings), Intent(Settings.ACTION_SETTINGS))) + orderedApps(apps)
-    }
-
-    private fun orderedApps(apps: List<Target>): List<Target> {
-        val rank = store.order().withIndex().associate { it.value to it.index }
-        return apps.sortedBy { rank[it.key] ?: Int.MAX_VALUE }
+        val settings = Target("settings", getString(R.string.device_settings), Intent(Settings.ACTION_SETTINGS))
+        val profile = Target("profile", "Layout profile", Intent(this, ProfileScreen::class.java))
+        return listOf(settings) + store.sorted(readApps()) + profile
     }
 
     private fun rememberSelection() {

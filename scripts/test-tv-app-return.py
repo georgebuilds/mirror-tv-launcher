@@ -15,7 +15,7 @@ DUMP = "/data/local/tmp/tvhome-app-return.xml"
 
 
 def adb(*args):
-    return subprocess.check_output(["adb", *args], text=True, timeout=60).strip()
+    return subprocess.check_output(["adb", *args], text=True, timeout=300 if args[0] == "install" else 90).strip()
 
 
 def press(key):
