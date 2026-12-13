@@ -101,8 +101,8 @@ def run(server):
                    sum("Cached" in line for line in s[0]) == 2)
     tv.wait_for(lambda: len(server.requests), lambda count: count >= len(requests) + 2, "both invalid feeds received")
     layout.observe("cached-after-refresh", lambda s: s[1] == [layout.A] and
-                   any("Sample planning session" in line and "Cached" in line for line in s[0]) and
-                   any("Demo sensor" in line and "Cached" in line for line in s[0]))
+                   sum("Cached" in line for line in s[0]) == 2 and
+                   "Sample planning session" in s[0] and any("Demo sensor" in line for line in s[0]))
     tv.seek_home_tile(tv.SETTINGS_ROW)
     key("CENTER")
     tv.wait_for(tv.resumed_activity, lambda a: a and a != layout.PILOT_ACTIVITY, "Settings opened")
@@ -116,6 +116,7 @@ def run(server):
     layout.profiles_menu()
     review({"version": 2, "order": []}, "remove-panels", "Remove LAN panels")
     layout.applies()
+    tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "profile committed before restart")
     layout.restart()
     after_removal = list(server.requests)
     time.sleep(32)
@@ -132,6 +133,7 @@ def run(server):
     layout.profiles_menu()
     review({"version": 1, "order": []}, "legacy-removes-panels", "Remove LAN panels")
     layout.applies()
+    tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "profile committed before restart")
     layout.restart()
     (layout.EVIDENCE / "panel-get-results.json").write_text(json.dumps({
         "paths": server.requests, "trickleClosedAfterSeconds": server.closed_after

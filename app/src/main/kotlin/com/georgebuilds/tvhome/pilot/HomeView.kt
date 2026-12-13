@@ -40,7 +40,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private val controlRail = LinearLayout(context).apply { orientation = VERTICAL }
     private val appArea = LinearLayout(context).apply { orientation = VERTICAL }
     private val panelRow = LinearLayout(context)
-    private val panelLabels = mutableMapOf<String, TextView>()
+    private val panelBodies = mutableMapOf<String, LinearLayout>()
     private val panelContent = mutableMapOf<String, PanelContent?>()
     private val counter = text(15f).apply { gravity = Gravity.END }
     private val tiles = mutableMapOf<Int, Tile>()
@@ -160,50 +160,71 @@ internal class HomeView(context: Context) : LinearLayout(context) {
 
     fun clearPanels() {
         panelContent.clear()
-        panelLabels.values.forEach { it.text = "" }
+        panelBodies.values.forEach { it.removeAllViews() }
     }
 
     fun updatePanel(panel: HookPanel, content: PanelContent?) {
         panelContent[panel.id] = content
-        panelLabels[panel.id]?.text = panelText(content)
+        panelBodies[panel.id]?.let { renderItems(it, content) }
     }
 
-    private fun panelText(content: PanelContent?): String {
-        if (content == null) return "Unavailable"
-        val lines = content.items.map {
-            when (it) {
-                is PanelItem.Agenda -> "${it.time}   ${it.title} · ${it.status}"
-                is PanelItem.Chip -> "${it.label}   ${it.value}" + when (it.tone) {
-                    "attention" -> "  !"
-                    "good" -> "  ✓"
-                    else -> ""
+    private fun panelLabel(value: String, size: Float = 16f, bold: Boolean = false) = text(size, bold).apply {
+        text = value
+        setTextColor(palette.text)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    private fun renderItems(body: LinearLayout, content: PanelContent?) {
+        body.removeAllViews()
+        if (content == null) {
+            body.addView(panelLabel("Unavailable"))
+            return
+        }
+        if (content.stale) {
+            val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(content.saved))
+            body.addView(panelLabel("Cached · $time"))
+        }
+        if (content.items.isEmpty()) body.addView(panelLabel("No items"))
+        for (item in content.items) {
+            when (item) {
+                is PanelItem.Agenda -> body.addView(LinearLayout(context).apply {
+                    addView(panelLabel(item.time, bold = true))
+                    addView(panelLabel(item.title), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = dp(8)
+                        marginEnd = dp(8)
+                    })
+                    addView(panelLabel(item.status))
+                })
+                is PanelItem.Chip -> {
+                    val mark = when (item.tone) {
+                        "attention" -> "  !"
+                        "good" -> "  ✓"
+                        else -> ""
+                    }
+                    body.addView(panelLabel("${item.label}   ${item.value}$mark").apply {
+                        background = surface(palette.art)
+                        setPadding(dp(8), 0, dp(8), 0)
+                    }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
                 }
             }
-        }.ifEmpty { listOf("No items") }
-        val updated = if (content.stale) {
-            val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(content.saved))
-            "Cached · $time\n"
-        } else ""
-        return updated + lines.joinToString("\n")
+        }
     }
 
     private fun showPanels(panels: List<HookPanel>, preview: Boolean) {
         panelRow.removeAllViews()
-        panelLabels.clear()
+        panelBodies.clear()
         for (panel in panels) {
-            val label = text(16f).apply {
-                setTextColor(palette.text)
-                maxLines = 4
-                ellipsize = TextUtils.TruncateAt.END
-                text = if (preview) "Preview · ${panel.template.value}" else panelText(panelContent[panel.id])
-            }
-            panelLabels[panel.id] = label
+            val body = LinearLayout(context).apply { orientation = VERTICAL }
+            panelBodies[panel.id] = body
+            if (preview) body.addView(panelLabel("Preview · ${panel.template.value}"))
+            else renderItems(body, panelContent[panel.id])
             panelRow.addView(LinearLayout(context).apply {
                 orientation = VERTICAL
                 background = surface(palette.surface)
                 setPadding(dp(10), dp(4), dp(10), dp(4))
-                addView(text(18f, bold = true).apply { text = panel.title; setTextColor(palette.text) })
-                addView(label)
+                addView(panelLabel(panel.title, 18f, bold = true))
+                addView(body)
             }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
         }
     }
