@@ -69,12 +69,12 @@ def order(state, first, second):
 
 
 def ok_held():
-    # Linux KEY_SELECT (353) maps to Android DPAD_CENTER on the generic emulator keyboard.
-    tv.adb("emu", "event", "send", "1:353:1", "0:0:0")
+    # The TV AVD keyboard uses qwerty.kl, which maps scan code 232 to DPAD_CENTER.
+    tv.adb("emu", "event", "send", "1:232:1", "0:0:0")
 
 
 def ok_release():
-    tv.adb("emu", "event", "send", "1:353:0", "0:0:0")
+    tv.adb("emu", "event", "send", "1:232:0", "0:0:0")
 
 
 def move_mode(state):
@@ -90,7 +90,7 @@ def reorder():
     ok_held()
     try:
         observe("02-held", move_mode)
-        tv.adb("emu", "event", "send", "1:353:2", "0:0:0", "1:353:2", "0:0:0")
+        tv.adb("emu", "event", "send", "1:232:2", "0:0:0", "1:232:2", "0:0:0")
     finally:
         ok_release()
     observe("03-released", move_mode)
