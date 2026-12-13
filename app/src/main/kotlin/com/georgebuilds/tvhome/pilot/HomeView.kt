@@ -16,6 +16,7 @@ import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
+import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.RailPosition
 import java.util.function.IntConsumer
 
@@ -31,6 +32,44 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(width * 9 / 16, MeasureSpec.EXACTLY),
             )
+        }
+    }
+
+    /** Fit whole feed rows, reserving the last line for a count when space runs out. */
+    private inner class RailItems : LinearLayout(context) {
+        private val overflow = panelLabel("")
+
+        init { orientation = VERTICAL }
+
+        fun finishRows() { addView(overflow) }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            if (overflow.parent === this) {
+                val width = MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY)
+                val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                val available = MeasureSpec.getSize(heightMeasureSpec)
+                overflow.measure(width, natural)
+                var used = 0
+                var fitWithCount = 0
+                val rows = childCount - 1
+                for (index in 0 until rows) {
+                    val row = getChildAt(index)
+                    row.measure(width, natural)
+                    val params = row.layoutParams as LayoutParams
+                    used += row.measuredHeight + params.topMargin + params.bottomMargin
+                    if (used + overflow.measuredHeight <= available) fitWithCount++
+                }
+                val visible = if (used <= available) rows else fitWithCount
+                for (index in 0 until rows) {
+                    getChildAt(index).visibility = if (index < visible) VISIBLE else GONE
+                }
+                overflow.visibility = if (visible < rows) VISIBLE else GONE
+                if (visible < rows) {
+                    val label = context.getString(R.string.panel_more, rows - visible)
+                    if (overflow.text != label) overflow.text = label
+                }
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         }
     }
 
@@ -188,7 +227,13 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         if (content.items.isEmpty()) body.addView(panelLabel("No items"))
         for (item in content.items) {
             when (item) {
-                is PanelItem.Agenda -> body.addView(LinearLayout(context).apply {
+                is PanelItem.Agenda -> if (body is RailItems) {
+                    body.addView(LinearLayout(context).apply {
+                        orientation = VERTICAL
+                        addView(panelLabel(item.title, bold = true))
+                        addView(panelLabel("${item.time} · ${item.status}"))
+                    })
+                } else body.addView(LinearLayout(context).apply {
                     addView(panelLabel(item.time, bold = true))
                     addView(panelLabel(item.title), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
                         marginStart = dp(8)
@@ -209,23 +254,28 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 }
             }
         }
+        if (body is RailItems) body.finishRows()
     }
 
-    private fun showPanels(panels: List<HookPanel>, preview: Boolean) {
-        panelRow.removeAllViews()
+    private fun showPanels(panels: List<HookPanel>, preview: Boolean, inRail: Boolean) {
+        val parent = if (inRail) controlRail else panelRow
         panelBodies.clear()
         for (panel in panels) {
-            val body = LinearLayout(context).apply { orientation = VERTICAL }
+            val body = if (inRail) RailItems() else LinearLayout(context).apply { orientation = VERTICAL }
             panelBodies[panel.id] = body
             if (preview) body.addView(panelLabel("Preview · ${panel.template.value}"))
             else renderItems(body, panelContent[panel.id])
-            panelRow.addView(LinearLayout(context).apply {
+            val params = if (inRail) LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(8) }
+                else LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) }
+            parent.addView(LinearLayout(context).apply {
+                descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+                isFocusable = false
                 orientation = VERTICAL
                 background = surface(palette.surface)
                 setPadding(dp(10), dp(4), dp(10), dp(4))
                 addView(panelLabel(panel.title, 18f, bold = true))
-                addView(body)
-            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
+                if (inRail) addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)) else addView(body)
+            }, params)
         }
     }
 
@@ -254,10 +304,11 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             R.string.home_pages, page + 1, (apps.size + HomeNavigation.PAGE_SIZE - 1) / HomeNavigation.PAGE_SIZE,
         )
         listOf(title, hint, counter).forEach { it.setTextColor(palette.text) }
-        showPanels(panels, preview)
+        panelRow.removeAllViews()
+        val inRail = appearance.panelPlacement == PanelPlacement.RAIL && panels.isNotEmpty()
         body.removeAllViews()
         val left = appearance.railPosition == RailPosition.LEFT
-        val railParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+        val railParams = LayoutParams(0, LayoutParams.MATCH_PARENT, if (inRail) 1.6f else 1f).apply {
             if (left) rightMargin = dp(22) else leftMargin = dp(22)
         }
         if (left) body.addView(controlRail, railParams)
@@ -271,6 +322,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) },
         )
         controlRail.addView(addTile(HomeNavigation.PROFILE, context.getString(R.string.layout_profile), null, false))
+        showPanels(panels, preview, inRail)
         val columns = appearance.layout.columns
         val compact = appearance.layout == HomeLayout.LIST
         val first = page * HomeNavigation.PAGE_SIZE

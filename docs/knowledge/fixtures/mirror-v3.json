@@ -4,6 +4,7 @@
   "theme": "spruce-night",
   "layout": "grid",
   "railPosition": "right",
+  "panelPlacement": "rail",
   "panels": [
     {"id":"office-agenda","title":"Office agenda","template":"agenda","source":"http://192.168.50.20:8080/agenda.json","refreshSeconds":30},
     {"id":"office-status","title":"Office status","template":"chips","source":"http://192.168.50.20:8080/chips.json","refreshSeconds":60}

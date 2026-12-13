@@ -12,4 +12,5 @@
     <string name="home_moving">Moving %1$s. Arrows move. OK saves. Back cancels.</string>
     <string name="home_saving">Saving app order…</string>
     <string name="home_save_error">Could not save app order.</string>
+    <string name="panel_more">+%1$d more</string>
 </resources>

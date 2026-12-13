@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- Added opt-in placement below the menu controls on either side in [v3 layout profiles](layout-profile.md).
+
 - Split [Home routing](pilot.md) into FOSS and Play variants and documented platform-specific recovery.
 
 - Added the left/right rail and optional read-only LAN agenda and chips to [v3 profiles](layout-profile.md).

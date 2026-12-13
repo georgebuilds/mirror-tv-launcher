@@ -37,6 +37,11 @@ class Feed(BaseHTTPRequestHandler):
                 self.server.closed_after = time.monotonic() - start
             return
         body = (fixtures / self.path[1:]).read_bytes()
+        if self.path == "/agenda.json" and mode == "live":
+            agenda = json.loads(body)
+            for title in ("Sample project review", "Sample team update"):
+                agenda["items"].append(dict(agenda["items"][0], title=title))
+            body = json.dumps(agenda).encode()
         if mode == "invalid":
             body = b"[" if self.path == "/agenda.json" else b" " * 16385
         self.send_response(200 if mode != "offline" else 503)
@@ -54,10 +59,29 @@ def focus(label):
     tv.wait_for(tv.selected_row, lambda value: value == label, "focused " + label)
 
 
-def assert_right_rail():
-    bounds = {n.get("content-desc"): [int(x) for x in re.findall(r"\d+", n.get("bounds"))]
-              for n in tv.home_tiles()}
-    assert bounds[tv.SETTINGS_ROW][0] > bounds[layout.B][2], bounds
+def assert_placement(side, placement="rail"):
+    nodes = [node for node in tv.window_nodes() if node.get("package") == tv.PILOT]
+    by_label = {n.get("text") or n.get("content-desc"): n for n in nodes}
+
+    def bounds(label):
+        return [int(x) for x in re.findall(r"\d+", by_label[label].get("bounds"))]
+
+    settings, control, app = (bounds(label) for label in (tv.SETTINGS_ROW, "Layout profile", layout.B))
+    agenda, chips = (bounds(label) for label in ("Office agenda", "Office status"))
+    assert settings[3] <= control[1]
+    assert control[2] <= app[0] if side == "left" else control[0] >= app[2]
+    if placement == "rail":
+        assert control[3] <= agenda[1] < agenda[3] <= chips[1]
+        for panel in (agenda, chips):
+            assert control[0] <= panel[0] < panel[2] <= control[2]
+    else:
+        assert max(agenda[3], chips[3]) <= settings[1]
+    if placement == "rail":
+        for node in nodes:
+            if node.get("focusable") == "true":
+                x, y, _, _ = map(int, re.findall(r"\d+", node.get("bounds")))
+                assert not (control[0] <= x < control[2] and y >= control[3]), node.attrib
+    assert by_label["Office agenda"].get("focusable") == by_label["Office status"].get("focusable") == "false"
 
 
 def review(profile, name, expected):
@@ -78,7 +102,7 @@ def run(server):
     focus(layout.A)
     key("RIGHT")
     focus(layout.B)
-    assert_right_rail()
+    assert_placement("right")
     layout.capture("right-grid-preview")
     tv.press("KEYCODE_BACK")
     key("RIGHT")
@@ -89,8 +113,16 @@ def run(server):
     layout.observe("live-panels", lambda s: s[1] == ["Layout profile"] and
                    any("Sample planning session" in x for x in s[0]) and any("Demo sensor" in x for x in s[0]))
     assert set(server.requests) == {"/agenda.json", "/chips.json"}
-    assert_right_rail()
+    assert_placement("right")
+    labels, _ = layout.snapshot()
+    remaining = sum(int(m[1]) for label in labels if (m := re.fullmatch(r"\+(\d+) more", label)))
+    assert remaining + sum(label in labels for label in (
+        "Sample planning session", "Sample project review", "Sample team update")) == 3, labels
     layout.capture("right-grid-live-panels")
+    key("DOWN")
+    focus("Layout profile")
+    key("UP")
+    focus(tv.SETTINGS_ROW)
     key("LEFT")
     focus(layout.A)
     key("CENTER")
@@ -133,6 +165,45 @@ def run(server):
     layout.choose("Undo last import")
     layout.observe("undo-without-old-cache", lambda s: s[0].count("Unavailable") == 2 and
                    "Sample planning session" not in str(s))
+    assert_placement("right")
+    layout.profiles_menu()
+    left_list = dict(profile, railPosition="left", layout="list")
+    review(left_list, "left-list-review", left_list["panels"][0]["source"])
+    server.mode = "live"
+    layout.applies()
+    layout.observe("left-list-applied", lambda s: "Sample planning session" in s[0])
+    layout.restart()
+    layout.observe("left-list-restarted", lambda s: "Sample planning session" in s[0])
+    assert_placement("left")
+    key("RIGHT")
+    focus(layout.A)
+    key("DOWN")
+    focus(layout.B)
+    key("LEFT")
+    focus(tv.SETTINGS_ROW)
+    key("DOWN")
+    key("DOWN")
+    focus("Layout profile")
+    key("RIGHT")
+    focus(layout.B)
+    key("UP")
+    focus(layout.A)
+    layout.capture("left-list-live-panels")
+    layout.profiles_menu(columns=1)
+    assert layout.export()["panelPlacement"] == "rail"
+    original_v3 = left_list.copy()
+    del original_v3["panelPlacement"]
+    review(original_v3, "omitted-placement-review", "Panels: top")
+    key("LEFT")
+    key("CENTER")
+    focus(layout.A)
+    assert_placement("left", "top")
+    tv.press("KEYCODE_BACK")
+    key("RIGHT")
+    key("CENTER")
+    tv.wait_for(layout.screen, lambda s: bool(s["selected"]), "profile menu after cancel")
+    tv.press("KEYCODE_BACK")
+    focus("Layout profile")
     # Return the isolated AVD to the original layout for launcher regression instrumentation.
     layout.profiles_menu()
     review({"version": 1, "order": []}, "legacy-removes-panels", "Remove LAN panels")
