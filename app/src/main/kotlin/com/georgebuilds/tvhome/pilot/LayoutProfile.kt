@@ -14,7 +14,8 @@ internal object LayoutProfile {
         val parts = id.split('/')
         return parts.size == 2 && parts.all { part ->
             part.split('.').all { segment ->
-                segment.isNotEmpty() && segment.codePoints().allMatch(Character::isJavaIdentifierPart)
+                segment.isNotEmpty() && Character.isJavaIdentifierStart(segment.codePointAt(0)) &&
+                    segment.codePoints().allMatch { Character.isJavaIdentifierPart(it) && !Character.isIdentifierIgnorable(it) }
             }
         }
     }

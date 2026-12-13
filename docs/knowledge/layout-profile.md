@@ -50,6 +50,6 @@ PY
 adb -s "$serial" shell -T "run-as com.georgebuilds.tvhome.pilot sh -c 'cat > files/import.tmp && mv files/import.tmp files/layout-import.json'" < layout-edited.json
 ```
 
-Select **Preview transfer file**. The preview lists apps in proposed order, with their former positions beside moved apps. Unavailable components appear at the end of the preview and are skipped. Installed apps omitted from the profile follow the listed apps in their current relative order. A file error leaves the layout and any previous undo available. The reader rejects duplicate IDs, unexpected fields, unsupported versions and files larger than 512 KiB.
+Select **Preview transfer file**. The preview lists apps in proposed order, with their former positions beside moved apps. Unavailable components appear at the end of the preview and are skipped. Installed apps omitted from the profile follow the listed apps in their current relative order. A file or storage error leaves the layout and any previous undo available, even before restarting the pilot. The reader rejects duplicate IDs, unexpected fields, unsupported versions and files larger than 512 KiB.
 
 **Cancel** is selected first. Press OK or Back to close the preview and keep the current order. To accept it, select **Apply** and press OK. If the catalog changes while reviewing, review the updated preview. Open **Layout profile → Undo last import** to restore the order from just before Apply, even after restarting the pilot. A subsequent import replaces that undo. Saving a later manual reorder clears it.
