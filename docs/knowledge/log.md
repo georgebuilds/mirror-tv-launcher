@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- Added the left/right rail and optional read-only LAN agenda and chips to [v3 profiles](layout-profile.md).
+
 - Named the private launcher Mirror TV Launcher and documented its worktree hooks. Existing Android installs retain the same application ID.
 - Added the native grid and list, a permanent Settings rail, and [offline v2 profiles](layout-profile.md) with v1 compatibility, full-screen preview and complete Undo.
 

@@ -15,3 +15,5 @@ The source, labels, and drawable resources were authored for this repository usi
 The `test-fixture` module is a separate debug APK with a platform Activity, a static screen, and a local banner drawable. CI exercises Device settings before installing it, then navigates to the fixture using the D-pad. It waits for actual window focus before sending Back and observes the resumed Activity and selected tile in the accessibility hierarchy. The API 26 and 36 TV runs also exercise moving, profile review and recovery, and the Android instrumentation tests.
 
 See [offline layout profiles](layout-profile.md) for the versioned file format, transfer, and Undo.
+
+The optional LAN reader uses Square's [OkHttp](https://square.github.io/okhttp/) 5.3.2 and its [Okio](https://square.github.io/okio/) dependency under Apache License 2.0. Gradle resolves these libraries from Maven Central. The panel views, contracts and fixtures are original project code.

@@ -1,6 +1,6 @@
 # Mirror TV Launcher
 
-Mirror is a private, offline Android TV launcher from George Builds. Use the remote to open a TV app or Device settings. Mirror remembers the selected app when the catalog changes. [Offline layout profiles](docs/knowledge/layout-profile.md) cover the grid and list, file transfer, and Undo.
+Mirror is a private, offline-first Android TV launcher from George Builds. Use the remote to open a TV app or Device settings. Mirror remembers the selected app when the catalog changes. [Offline layout profiles](docs/knowledge/layout-profile.md) cover the grid and list, file transfer, Undo, and optional read-only LAN panels.
 
 ## Build and test
 
@@ -40,4 +40,4 @@ The private Pilot workflow checks Settings, app return, reorder, offline profile
 
 The CI runner uses `./scripts/run-tv-emulator.sh` with the Android TV API and architecture. It creates a disposable AVD, runs the remote checks, and records verification captures on the private run.
 
-Hold OK on an app, release, and use the arrows to move it within the app area. Back cancels and a fresh OK saves. **Layout profile** in the left rail exports or previews an editable JSON file. See the [offline transfer, edit and undo guide](docs/knowledge/layout-profile.md).
+Hold OK on an app, release, and use the arrows to move it within the app area. Back cancels and a fresh OK saves. **Layout profile** in the control rail exports or previews an editable JSON file. See the [offline transfer, edit and undo guide](docs/knowledge/layout-profile.md).

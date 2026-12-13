@@ -39,15 +39,44 @@ internal class LayoutStore(context: Context) {
         )
     }
 
+    data class PanelScope(val profile: HomeProfile, val revision: String)
+    data class CachedFeed(val saved: Long, val json: String)
+
+    fun panelScope(): PanelScope = transaction {
+        PanelScope(read().active, prefs.getString("revision", "").orEmpty())
+    }
+
+    fun cached(scope: PanelScope, id: String): CachedFeed? = transaction {
+        if (scope.revision != prefs.getString("revision", null)) return@transaction null
+        prefs.getString("panel/$id", null)?.let {
+            val doc = JSONObject(it)
+            CachedFeed(doc.getLong("saved"), doc.getString("json"))
+        }
+    }
+
+    fun cache(scope: PanelScope, id: String, feed: CachedFeed) = transaction {
+        if (scope.revision == prefs.getString("revision", null)) {
+            val doc = JSONObject().put("saved", feed.saved).put("json", feed.json)
+            prefs.edit().putString("panel/$id", doc.toString()).apply()
+        }
+    }
+
     private fun write(next: Snapshot): Boolean {
-        val old = prefs.getString(PROFILE, null)
+        val old = prefs.all.filterKeys { it == PROFILE || it == "revision" || it.startsWith("panel/") }
         val document = JSONObject().put("active", LayoutProfile.document(next.active))
         next.undo?.let { document.put("undo", LayoutProfile.document(it)) }
-        if (runCatching { prefs.edit().putString(PROFILE, document.toString()).commit() }.getOrDefault(false)) {
+        val editor = prefs.edit().putString(PROFILE, document.toString())
+            .putString("revision", java.util.UUID.randomUUID().toString())
+        old.keys.filter { it.startsWith("panel/") }.forEach(editor::remove)
+        if (runCatching { editor.commit() }.getOrDefault(false)) {
             return true
         }
         // SharedPreferences changes the process copy even if the disk write fails.
-        runCatching { prefs.edit().putString(PROFILE, old).commit() }
+        runCatching {
+            val rollback = prefs.edit().remove(PROFILE).remove("revision")
+            old.forEach { (key, value) -> rollback.putString(key, value as String) }
+            rollback.commit()
+        }
         return false
     }
 

@@ -15,14 +15,16 @@ Open **Layout profile** and export to a USB drive or other local document provid
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "order": [],
   "theme": "spruce-night",
-  "layout": "grid"
+  "layout": "grid",
+  "railPosition": "left",
+  "panels": []
 }
 ```
 
-The other theme is `warm-paper`. The other layout is `list`. In v2, omitting a visual field uses the default for that field. Fill `order` with the complete component IDs from a real export. Installed apps left out of the file follow in their current order. Unavailable v2 entries remain saved for when those apps return. Version 1 files still import app order and preserve the active appearance. Unavailable IDs in a v1 file are reported and skipped.
+The other theme is `warm-paper`. The other layout is `list`. In v2, omitting a visual field uses the default for that field. Fill `order` with the complete component IDs from a real export. Installed apps left out of the file follow in their current order. Unavailable v2 entries remain saved for when those apps return. Version 1 files import app order and preserve the active theme and layout. Unavailable IDs in a v1 file are reported and skipped.
 
 Choose **Preview with file picker** to inspect an edited file. Invalid UTF-8 or JSON, unsupported fields or values, duplicate IDs, and files over 512 KiB are rejected before review. Review the new order and appearance and any unavailable entries. **See on Home** opens a remote-navigable preview. Back returns to review. Cancel leaves the active settings and Undo untouched. Apply rechecks the app catalog and stored profile before writing.
 
@@ -43,3 +45,32 @@ adb -s "$serial" shell -T "run-as com.georgebuilds.tvhome.pilot sh -c 'cat > fil
 Choose **Preview transfer file** and review the result on the TV. Mirror keeps the active layout in application-private storage. You can remove the drive after importing. A physical trial should check remote timing, overscan, contrast, and whether that television exposes a local document picker.
 
 [TV pilot design and provenance](pilot.md)
+
+## LAN panels in v3
+
+Import the [complete v3 profile](fixtures/mirror-v3.json) and serve the [agenda response](fixtures/agenda.json) and [chips response](fixtures/chips.json) at the two paths in it. These files use synthetic data. Replace the example IPv4 address and port with the Cronus gateway's private address and port. During local review, the TV shows each title, template, GET URL and refresh interval. **See on Home** shows placeholders. Apply starts the feeds on return to Home. Android 17 and later also require the local-network permission. After denial, grant Nearby devices in Mirror's app settings or review and Apply again.
+
+Set `railPosition` to `left` or `right` for either layout. A v1, v2, or v3 file without a side uses the left rail. With a right rail, press Right from the last occupied app in a row for Device settings. Press Left from either rail control to return to the last app. V1 keeps the current theme and layout. Older imports and v3 profiles without panels disable all feeds. Undo restores the entire previous configuration after restart.
+
+Use at most two panels. Each needs a unique ID of 1–32 lowercase ASCII letters, digits or hyphens starting with a letter, a title of 1–32 UTF-16 code units, a template, a source and an integer refresh interval of 30–900 seconds. Mirror accepts canonical private IPv4 literals in 10/8, 172.16/12 and 192.168/16. Paths can use ASCII letters, digits, slashes, hyphens, periods, underscores and tildes. Use a stable address or DHCP reservation. Requests bypass proxies, reject redirects and use normal Android certificate and IP identity validation for HTTPS. HTTP carries plain LAN traffic. Both transports are unauthenticated. Cronus keeps upstream calendar, HA and media credentials server-side. URLs have no user info, query or fragment. The contract has no token, header, action, intent or media fields.
+
+Each HTTP 200 body is a UTF-8 object with exactly one `items` array, up to three entries and at most 16 KiB after decompression. Agenda requires plain `time` (12), `title` (48), and `status` (16). Chips requires `label` (24) and `value` (32). Optional `tone` accepts `neutral`, `good` or `attention`. Lengths are UTF-16 code units. Empty arrays display “No items”. Unknown fields, invalid UTF-8, control characters and unsupported templates are rejected. Future templates require a separate parser and native renderer.
+
+Each panel fetches on a background worker when Home resumes, then waits its interval after each completed attempt. Leaving Home cancels in-flight calls and scheduled polls. Each GET has a five-second total deadline. The last valid body and receipt time are stored in private, backup-disabled app preferences. Until the fresh response arrives, or if it fails, cached data shows “Cached” and the local receipt time. A 30-minute maximum age or a timestamp in the future makes the feed unavailable. Every changed Apply, reorder, Reset and Undo atomically invalidates all panel caches. Request completions from an earlier profile revision cannot populate the new cache. Removal followed by Undo fetches again.
+
+### Cronus in-place pilot update
+
+On the existing Cronus build account, use the original pilot debug signing key in its established Android user directory. Build the authorized checkout with `./scripts/tree-bootstrap.sh`. Compare the built APK certificate with the installed APK before installing. Use the existing approved ADB connection and target serial.
+
+```sh
+serial='YOUR_TV_SERIAL'
+package='com.georgebuilds.tvhome.pilot'
+apk='app/build/outputs/apk/debug/app-debug.apk'
+remote_apk=$(adb -s "$serial" shell pm path "$package" | tr -d '\r' | sed -n '1s/^package://p')
+adb -s "$serial" pull "$remote_apk" /tmp/mirror-installed.apk
+signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+"$signer" verify --print-certs /tmp/mirror-installed.apk
+"$signer" verify --print-certs "$apk"
+```
+
+After comparing the signer SHA-256 digests and confirming they match, run `adb -s "$serial" install -r "$apk"`. A mismatched signer requires rebuilding with the original key. Preserve the installed package and data. Use the debug transfer steps above to review the gateway source locally. An existing gateway should publish only the selected office's bounded display data to the authorized TV network. CI APKs use disposable keys. This change covers the reader and fixtures; gateway provisioning and physical rollout belong to Cronus.

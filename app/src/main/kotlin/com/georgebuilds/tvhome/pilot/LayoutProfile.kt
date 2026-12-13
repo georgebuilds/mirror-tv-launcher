@@ -1,5 +1,7 @@
 package com.georgebuilds.tvhome.pilot
 
+import com.georgebuilds.tvhome.core.HookPanel
+import com.georgebuilds.tvhome.core.RailPosition
 import android.util.JsonReader
 import android.util.JsonToken
 import com.georgebuilds.tvhome.core.HomeAppearance
@@ -26,10 +28,12 @@ internal object LayoutProfile {
     }
 
     fun document(profile: HomeProfile): JSONObject = JSONObject()
-        .put("version", 2)
+        .put("version", 3)
         .put("order", JSONArray(profile.order))
         .put("theme", profile.appearance.theme.value)
         .put("layout", profile.appearance.layout.value)
+        .put("railPosition", profile.appearance.railPosition.value)
+        .put("panels", JSONArray(profile.panels.map(PanelJson::document)))
 
     fun encode(profile: HomeProfile): ByteArray =
         (document(profile).toString(2) + "\n").toByteArray(Charsets.UTF_8)
@@ -41,12 +45,14 @@ internal object LayoutProfile {
             HomeAppearance(
                 HomeTheme.entries.first { it.value == document.getString("theme") },
                 HomeLayout.entries.first { it.value == document.getString("layout") },
+                RailPosition.entries.first { it.value == document.optString("railPosition", "left") },
             ),
+            document.optJSONArray("panels")?.let { JsonReader(it.toString().reader()).use(PanelJson::panels) }.orEmpty(),
         )
     }
 
     // Android JsonReader accepts some invalid escapes even in strict mode.
-    private fun checkStrings(source: String) {
+    internal fun checkStrings(source: String) {
         var quoted = false
         var i = 0
         while (i < source.length) {
@@ -80,6 +86,8 @@ internal object LayoutProfile {
         var version = 0
         var theme: HomeTheme? = null
         var layout: HomeLayout? = null
+        var rail = RailPosition.LEFT
+        var panels = emptyList<HookPanel>()
         val fields = mutableSetOf<String>()
         JsonReader(source.reader()).use { reader ->
             reader.beginObject()
@@ -88,11 +96,12 @@ internal object LayoutProfile {
                 require(fields.add(field)) { "Duplicate profile field: $field." }
                 when (field) {
                     "version" -> {
-                        require(reader.peek() == JsonToken.NUMBER) { "Expected profile version 1 or 2." }
+                        require(reader.peek() == JsonToken.NUMBER) { "Expected profile version 1, 2 or 3." }
                         version = when (reader.nextString()) {
                             "1" -> 1
                             "2" -> 2
-                            else -> throw IllegalArgumentException("Expected profile version 1 or 2.")
+                            "3" -> 3
+                            else -> throw IllegalArgumentException("Expected profile version 1, 2 or 3.")
                         }
                     }
                     "order" -> {
@@ -104,6 +113,12 @@ internal object LayoutProfile {
                         }
                         reader.endArray()
                     }
+                    "railPosition" -> {
+                        require(reader.peek() == JsonToken.STRING)
+                        val value = reader.nextString()
+                        rail = RailPosition.entries.first { it.value == value }
+                    }
+                    "panels" -> panels = PanelJson.panels(reader)
                     "theme" -> {
                         require(reader.peek() == JsonToken.STRING) { "Expected a theme name." }
                         val value = reader.nextString()
@@ -122,9 +137,10 @@ internal object LayoutProfile {
             reader.endObject()
             require(version != 0 && "order" in fields && reader.peek() == JsonToken.END_DOCUMENT) { "Incomplete profile." }
         }
+        require(version == 3 || fields.none { it == "railPosition" || it == "panels" }) { "Panels and rail position require v3." }
         require(version != 1 || (theme == null && layout == null)) { "Version 1 accepts app order only." }
         val appearance = if (version == 1) null
-            else HomeAppearance(theme ?: HomeTheme.SPRUCE_NIGHT, layout ?: HomeLayout.GRID)
-        return ProfileImport(ids.toList(), appearance)
+            else HomeAppearance(theme ?: HomeTheme.SPRUCE_NIGHT, layout ?: HomeLayout.GRID, rail)
+        return ProfileImport(ids.toList(), appearance, panels)
     }
 }

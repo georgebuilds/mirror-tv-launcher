@@ -52,9 +52,14 @@ class ProfileScreen : Activity() {
 
         fun description(page: Int): String = buildString {
             if (current.appearance != proposed.appearance) {
-                appendLine("Theme: ${proposed.appearance.theme.value}. Layout: ${proposed.appearance.layout.value}.")
+                appendLine("Theme: ${proposed.appearance.theme.value}. Layout: ${proposed.appearance.layout.value}. Rail: ${proposed.appearance.railPosition.value}.")
                 appendLine()
             }
+            for (panel in proposed.panels) {
+                appendLine("${panel.title} · ${panel.template.value} · GET every ${panel.refreshSeconds}s")
+                appendLine(panel.source)
+            }
+            if (current.panels.isNotEmpty() && proposed.panels.isEmpty()) appendLine("Remove LAN panels")
             if (after.isEmpty()) appendLine("No TV apps installed.")
             val first = page * HomeNavigation.PAGE_SIZE
             val end = minOf(first + HomeNavigation.PAGE_SIZE, after.size + unavailable.size)
@@ -169,7 +174,7 @@ class ProfileScreen : Activity() {
     private fun export(uri: Uri?) = runIo("Exporting profile…", {
         val profile = store.active()
         val ids = readApps().orderedBy(profile.order).map { it.key }
-        val bytes = LayoutProfile.encode(ProfileImport(emptyList(), null).propose(profile, ids))
+        val bytes = LayoutProfile.encode(profile.copy(order = ProfileImport(emptyList(), null).mergeOrder(profile, ids)))
         if (uri == null) {
             val file = AtomicFile(File(filesDir, "layout-export.json"))
             val stream = file.startWrite()
@@ -280,7 +285,12 @@ class ProfileScreen : Activity() {
         result to latest
     }) { (result, latest) ->
         when (result) {
-            LayoutStore.Result.SAVED -> finish()
+            LayoutStore.Result.SAVED -> {
+                if (latest.proposed.panels.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 37 &&
+                    checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(android.Manifest.permission.ACCESS_LOCAL_NETWORK), 37)
+                } else finish()
+            }
             LayoutStore.Result.CHANGED -> reviewAfterChange(imported, latest)
             LayoutStore.Result.FAILED -> showReview(imported, latest, saveFailed = true)
         }
@@ -295,13 +305,13 @@ class ProfileScreen : Activity() {
         val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
         val home = HomeView(this)
         val layout = candidate.proposed.appearance.layout
-        val nav = HomeNavigation(candidate.after.size, layout)
+        val nav = HomeNavigation(candidate.after.size, layout, candidate.proposed.appearance.railPosition)
         var lastApp = 0
         var page = 0
         fun show(index: Int) {
             if (index >= 0) page = index / HomeNavigation.PAGE_SIZE
             home.show(candidate.after, candidate.proposed.appearance, page, index, false,
-                "Preview only. Press Back to return to review.", preview = true)
+                "Preview only. Press Back to return to review.", preview = true, panels = candidate.proposed.panels)
         }
         show(if (candidate.after.isEmpty()) HomeNavigation.SETTINGS else 0)
         dialog.setContentView(home)
@@ -331,6 +341,11 @@ class ProfileScreen : Activity() {
         homeDialog = dialog
         dialog.show()
         dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 37) finish()
     }
 
     override fun onDestroy() {

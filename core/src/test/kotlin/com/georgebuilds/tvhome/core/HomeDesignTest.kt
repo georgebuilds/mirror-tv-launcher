@@ -17,6 +17,19 @@ class HomeDesignTest {
         assertEquals(HomeNavigation.PROFILE, HomeNavigation(0, HomeLayout.GRID).step(HomeNavigation.PROFILE, 0, RIGHT))
     }
 
+    @Test fun rightRailFollowsActualAppEdges() {
+        val grid = HomeNavigation(8, HomeLayout.GRID, RailPosition.RIGHT)
+        assertEquals(1, grid.step(0, 0, RIGHT))
+        assertEquals(2, grid.step(1, 1, RIGHT))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(2, 2, RIGHT))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(7, 7, RIGHT))
+        assertEquals(7, grid.step(HomeNavigation.PROFILE, 7, LEFT))
+        assertEquals(7, grid.move(7, RIGHT))
+        val list = HomeNavigation(4, HomeLayout.LIST, RailPosition.RIGHT)
+        assertEquals(HomeNavigation.SETTINGS, list.step(2, 2, RIGHT))
+        assertEquals(2, list.step(HomeNavigation.SETTINGS, 2, LEFT))
+    }
+
     @Test fun gridChangesPagesAndClampsShortRows() {
         val grid = HomeNavigation(8, HomeLayout.GRID)
         assertEquals(1, grid.step(2, 2, LEFT))

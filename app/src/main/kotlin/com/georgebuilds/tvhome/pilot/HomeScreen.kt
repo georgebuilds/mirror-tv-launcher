@@ -32,6 +32,7 @@ class HomeScreen : Activity() {
     private var resumed = false
     private var apps = emptyList<Target>()
     internal val installedComponentIds get() = apps.map { it.key }
+    private var panelSession: HomePanels? = null
     private var active = HomeProfile()
     private var anchor = FocusAnchor(SETTINGS_KEY, 0)
     private var lastApp = 0
@@ -102,11 +103,11 @@ class HomeScreen : Activity() {
             message != null -> getString(checkNotNull(message))
             else -> getString(R.string.home_remote_hint)
         }
-        home.show(apps, active.appearance, page, index, beforeMove != null, hint)
+        home.show(apps, active.appearance, page, index, beforeMove != null, hint, panels = active.panels)
     }
 
     private fun moveFocus(direction: HomeDirection) {
-        val nav = HomeNavigation(apps.size, active.appearance.layout)
+        val nav = HomeNavigation(apps.size, active.appearance.layout, active.appearance.railPosition)
         val from = home.focusedIndex
         val to = if (beforeMove != null) nav.move(from, direction) else nav.step(from, lastApp, direction)
         if (from == to) return
@@ -178,7 +179,7 @@ class HomeScreen : Activity() {
         saving = true
         show(restore())
         val expected = active
-        val result = ProfileImport(apps.map { it.key }, null).propose(expected, apps.map { it.key })
+        val result = expected.copy(order = ProfileImport(apps.map { it.key }, null).mergeOrder(expected, apps.map { it.key }))
         io.execute {
             val applied = runCatching { store.saveOrder(expected, result.order) }.getOrDefault(LayoutStore.Result.FAILED)
             runOnUiThread {
@@ -240,19 +241,35 @@ class HomeScreen : Activity() {
         val request = ++generation
         pending = io.submit {
             val result = runCatching {
-                val profile = store.active()
-                profile to readApps(artwork = true).orderedBy(profile.order)
+                val scope = store.panelScope()
+                scope to readApps(artwork = true).orderedBy(scope.profile.order)
             }
             runOnUiThread {
                 if (request != generation || !resumed || beforeMove != null || saving || isDestroyed) return@runOnUiThread
-                result.onSuccess { (profile, installed) ->
-                    active = profile
+                result.onSuccess { (scope, installed) ->
+                    active = scope.profile
+                    bindPanels(scope)
                     apps = installed
                     message = if (apps.isEmpty()) R.string.home_empty else null
                 }.onFailure { message = R.string.home_refresh_error }
                 show(restore())
             }
         }
+    }
+
+    private fun bindPanels(scope: LayoutStore.PanelScope) {
+        if (panelSession?.scope == scope) return
+        stopPanels()
+        if (scope.profile.panels.isEmpty()) return
+        if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        panelSession = HomePanels(scope, store, home::updatePanel).also { it.start() }
+    }
+
+    private fun stopPanels() {
+        panelSession?.close()
+        panelSession = null
+        home.clearPanels()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -262,6 +279,7 @@ class HomeScreen : Activity() {
 
     override fun onPause() {
         resumed = false
+        stopPanels()
         unregisterReceiver(packageChanges)
         ++generation
         pending?.cancel(true)

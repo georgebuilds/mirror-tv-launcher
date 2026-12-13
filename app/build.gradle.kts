@@ -25,6 +25,7 @@ android {
 }
 dependencies {
     implementation(project(":core"))
+    implementation("com.squareup.okhttp3:okhttp:5.3.2")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("junit:junit:4.13.2")
 }

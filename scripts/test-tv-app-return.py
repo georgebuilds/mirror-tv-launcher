@@ -74,6 +74,8 @@ def home_snapshot():
 def seek_home_tile(target, columns=3):
     controls = (SETTINGS_ROW, "Layout profile")
     labels, selected = wait_for(home_snapshot, lambda state: state[1] is not None, "focused Home tile")
+    # HomeView adds children in physical left-to-right order on both rail sides.
+    right_rail = bool(labels) and labels[0] not in controls
     if selected == target:
         return
 
@@ -84,7 +86,11 @@ def seek_home_tile(target, columns=3):
     if target in controls:
         if selected not in controls:
             apps = [label for label in labels if label not in controls]
-            send("LEFT", apps.index(selected) % columns + 1)
+            index = apps.index(selected)
+            if right_rail:
+                send("RIGHT", min(columns - index % columns, len(apps) - index))
+            else:
+                send("LEFT", index % columns + 1)
             wait_for(selected_row, lambda value: value == SETTINGS_ROW, "Device settings focus")
         if target != SETTINGS_ROW:
             press("KEYCODE_DPAD_DOWN")
@@ -94,8 +100,8 @@ def seek_home_tile(target, columns=3):
         return
 
     if selected in controls:
-        wait_for(home_snapshot, lambda state: any(label not in controls for label in state[0]), "installed apps")
-        press("KEYCODE_DPAD_RIGHT")
+        populated, _ = wait_for(home_snapshot, lambda state: any(label not in controls for label in state[0]), "installed apps")
+        press("KEYCODE_DPAD_LEFT" if populated[0] not in controls else "KEYCODE_DPAD_RIGHT")
 
     def focused_app():
         labels, selected = wait_for(home_snapshot, lambda state: state[1] not in (*controls, None), "app focus")
