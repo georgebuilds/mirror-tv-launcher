@@ -39,8 +39,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Build both debug APKs with the runner's Android SDK
-        run: ./gradlew :app:assembleDebug :test-fixture:assembleDebug
+      - name: Provision one disposable debug signing key
+        run: |
+          key_root="${ANDROID_USER_HOME:-$HOME/.android}"
+          mkdir -p "$key_root"
+          if [ ! -f "$key_root/debug.keystore" ]; then
+            keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$key_root/debug.keystore" \
+              -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
+          fi
+      - name: Build the app, instrumentation, and fixture APKs
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :test-fixture:assembleDebug
       - name: Reclaim space from unused preinstalled native toolchains
         run: |
           sudo rm -rf -- "${ANDROID_HOME:?}/ndk"
