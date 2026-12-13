@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Exercise a hardware-style Home event on one disposable CI TV image."""
 import importlib.util
+import json
 import os
+import subprocess
+import time
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("tv", Path(__file__).with_name("test-tv-app-return.py"))
@@ -42,17 +45,35 @@ def check_menu(status):
         raise AssertionError(f"Could not focus {label}")
     action = "android.settings.ACCESSIBILITY_SETTINGS"
     component = tv.adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a", action).splitlines()[-1]
-    if "/" in component:
-        tv.press("KEYCODE_DPAD_CENTER")
-        tv.wait_for(tv.resumed_activity, lambda value: value and value.startswith(component.split("/")[0] + "/"),
-                    "TV accessibility settings")
+    if "/" not in component:
+        component = "com.android.tv.settings/.system.AccessibilityActivity"
+    tv.press("KEYCODE_DPAD_CENTER")
+    tv.wait_for(tv.resumed_activity, lambda value: value and value.startswith(component.split("/")[0] + "/"),
+                "TV accessibility settings")
     print(f"Remote reached {label}; settings handler: {component}", flush=True)
 
 
-def remote_home(scan_code):
-    reply = tv.adb("emu", "event", "send", f"1:{scan_code}:1", "0:0:0", f"1:{scan_code}:0", "0:0:0")
-    if "OK" not in reply:
-        raise AssertionError(reply)
+def remote_home():
+    if api == 26:
+        # qwerty.kl maps the emulator keyboard's scan code 102 to Android HOME.
+        tv.adb("emu", "event", "send", "1:102:1", "0:0:0")
+        time.sleep(0.1)
+        tv.adb("emu", "event", "send", "1:102:0", "0:0:0")
+        return
+    # Recent images emulate a PC keyboard. Use a Linux virtual input device
+    # with Generic.kl's Home scan code so the event traverses Android's input filter.
+    commands = [
+        {"command": "register", "name": "Test TV remote", "vid": 1, "pid": 1, "bus": "usb",
+         "configuration": [{"type": "UI_SET_EVBIT", "data": ["EV_KEY"]},
+                           {"type": "UI_SET_KEYBIT", "data": ["KEY_HOMEPAGE"]}]},
+        {"command": "delay", "duration": 1500},
+        {"command": "inject", "events": [1, 172, 1, 0, 0, 0]},
+        {"command": "delay", "duration": 100},
+        {"command": "inject", "events": [1, 172, 0, 0, 0, 0]},
+        {"command": "delay", "duration": 250},
+    ]
+    script = "\n".join(json.dumps({"id": 1, **cmd}) for cmd in commands)
+    subprocess.run(["adb", "shell", "uinput", "-"], input=script, text=True, check=True, timeout=15)
 
 
 def setting(key):
@@ -75,22 +96,18 @@ master = setting("accessibility_enabled")
 if services not in ("null", ""):
     raise AssertionError("Expected a fresh image without enabled services")
 
+# A fresh TV image can report device_provisioned=1 while TV setup is incomplete.
+# WindowManager suppresses native Home until setup finishes.
+api = int(tv.adb("shell", "getprop", "ro.build.version.sdk"))
+tv.adb("shell", "settings", "put", "secure", "tv_user_setup_complete", "1")
+
 check_menu("Off")
 foreground(fixture)
-# Emulator keyboard maps Home through the guest key layout. Confirm the route
-# with the service off before reusing the same scan code with the service on.
-for code in (102, 172):
-    remote_home(code)
-    try:
-        stock = tv.wait_for(tv.resumed_activity, lambda value: value and value != fixture, "native Home")
-        break
-    except AssertionError:
-        continue
-else:
-    raise AssertionError("Neither emulator Home scan code left the fixture")
+remote_home()
+stock = tv.wait_for(tv.resumed_activity, lambda value: value and value != fixture, "native Home")
 if stock == home:
     raise AssertionError("This image already defaults to Mirror")
-print(f"Home scan code {code} with service off resumed {stock}", flush=True)
+print(f"API {api} virtual remote Home with service off resumed {stock}", flush=True)
 
 try:
     tv.adb("shell", "settings", "put", "secure", "enabled_accessibility_services", service)
@@ -102,7 +119,7 @@ try:
     tv.press("KEYCODE_DPAD_CENTER")
     tv.wait_for(tv.fixture_has_input_focus, bool, "fixture input focus with service on")
     tv.wait_for(binding, lambda value: "app=ProcessRecord" in value, "service after UI inspection")
-    remote_home(code)
+    remote_home()
     tv.wait_for(tv.resumed_activity, lambda value: value == home, "Mirror after remote Home")
     tv.wait_for(tv.selected_row, lambda value: value == tv.FIXTURE_ROW, "restored fixture tile")
     print("Enabled service returned from fixture to Mirror and restored focus.", flush=True)
@@ -112,6 +129,6 @@ finally:
 
 tv.wait_for(binding, lambda value: "ServiceRecord" not in value, "OS unbinding")
 foreground(fixture)
-remote_home(code)
+remote_home()
 tv.wait_for(tv.resumed_activity, lambda value: value == stock, "native Home after disable")
 print(f"Home after disable resumed {stock}")
