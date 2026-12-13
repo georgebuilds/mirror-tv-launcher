@@ -144,7 +144,7 @@ def fixture_has_input_focus():
 
 
 def main():
-    adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk")
+    adb("install", "-r", "app/build/outputs/apk/foss/debug/app-foss-debug.apk")
     adb("install", "-r", "test-fixture/build/outputs/apk/debug/test-fixture-debug.apk")
     adb("shell", "am", "force-stop", FIXTURE)
     adb("shell", "am", "force-stop", PILOT)

@@ -17,3 +17,7 @@ The `test-fixture` module is a separate debug APK with a platform Activity, a st
 See [offline layout profiles](layout-profile.md) for the versioned file format, transfer, and Undo.
 
 The optional LAN reader uses Square's [OkHttp](https://square.github.io/okhttp/) 5.3.2 and its [Okio](https://square.github.io/okio/) dependency under Apache License 2.0. Gradle resolves these libraries from Maven Central. The panel views, contracts and fixtures are original project code.
+
+The FOSS and Play variants share the Home activity, native intent filters, application ID and debug signing configuration. A variant menu slot supplies an optional action in Layout profile. Only FOSS packages the Home-button service, its settings action and its resources. Android owns the opt-in and unbinds the service when disabled. FOSS dogfooding uses `./scripts/tree-bootstrap.sh`; the two debug APKs cannot be installed side by side. See [platform compatibility and recovery](../../README.md#known-issues-and-platform-compatibility).
+
+The distribution flavor name describes the build boundary. The project has no approved public source license or F-Droid build metadata. The wrapper distribution checksum, AGP and Kotlin versions, SDK platform and Build Tools are pinned. An F-Droid packaging trial would still need authorized source availability and licensing, build metadata specifying the FOSS variant, and clean independent builds compared for reproducibility.

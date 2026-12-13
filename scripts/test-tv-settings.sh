@@ -2,7 +2,7 @@
 # Run on the CI runner as its runner user with one disposable Android TV emulator attached.
 set -eu
 pkg=com.georgebuilds.tvhome.pilot
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/foss/debug/app-foss-debug.apk
 adb shell am start -W -n "$pkg/.HomeScreen" >/dev/null
 
 wait_for_row() {

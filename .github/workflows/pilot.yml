@@ -14,7 +14,9 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Test, lint and assemble the pilot
-        run: ./gradlew :core:check :app:lintDebug :app:assembleDebug :app:assembleRelease :test-fixture:assembleDebug
+        run: ./gradlew :core:check :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug
+      - name: Inspect both debug APKs
+        run: python3 scripts/check-variant-apks.py
       - name: Verify knowledge
         run: |
           curl --fail --silent --show-error --location https://github.com/georgebuilds/knopher/releases/download/v0.2.1/knopher_0.2.1_linux_amd64.tar.gz -o "$RUNNER_TEMP/knopher.tar.gz"
@@ -49,7 +51,7 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
           fi
       - name: Build the app, instrumentation, and fixture APKs
-        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :test-fixture:assembleDebug
+        run: ./gradlew :app:assembleFossDebug :app:assembleFossDebugAndroidTest :test-fixture:assembleDebug
       - name: Reclaim space from unused preinstalled native toolchains
         run: |
           sudo rm -rf -- "${ANDROID_HOME:?}/ndk"

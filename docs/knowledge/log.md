@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- Split [Home routing](pilot.md) into FOSS and Play variants and documented platform-specific recovery.
+
 - Added the left/right rail and optional read-only LAN agenda and chips to [v3 profiles](layout-profile.md).
 
 - Named the private launcher Mirror TV Launcher and documented its worktree hooks. Existing Android installs retain the same application ID.
