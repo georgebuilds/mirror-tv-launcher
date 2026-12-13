@@ -24,3 +24,5 @@ The private Pilot workflow runs the Settings and app-return journeys on API 26 a
 4. Press Down until **TV Pilot Return Fixture** is highlighted. Press Center and confirm the screen reads **TV Pilot Return Fixture is open**. Press Back once and verify the fixture row is highlighted in TV Home Pilot before touching another navigation key.
 
 For the automated journey with one attached English-language TV emulator, run `./scripts/test-tv-settings.sh` before installing the fixture, then run `python3 scripts/test-tv-app-return.py` from the repository root.
+
+Hold OK on an app, release, and move it with Up or Down. Back cancels and a fresh OK saves. **Layout profile** at the bottom of the list exports or previews an editable JSON file. See the [offline transfer, edit and undo guide](docs/knowledge/layout-profile.md).
