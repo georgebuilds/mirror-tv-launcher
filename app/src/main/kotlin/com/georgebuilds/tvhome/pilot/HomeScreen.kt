@@ -6,6 +6,13 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.os.Build
+import android.view.KeyEvent
+import android.view.ViewConfiguration
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.ArrayAdapter
 import android.widget.ListView
 import android.widget.Toast
@@ -26,22 +33,126 @@ class HomeScreen : Activity() {
     private var pending: Future<*>? = null
     private var generation = 0
 
+    private val store by lazy { LayoutStore(this) }
+    private lateinit var hint: TextView
+    private var original: List<Target>? = null
+    private var movingKey: String? = null
+    private var pressedKey: Int? = null
+    private var pressedTarget: Target? = null
+    private var held = false
+    private val enterMove = Runnable {
+        val target = pressedTarget ?: return@Runnable
+        if (original == null && target.key != "settings" && target == list.selectedItem) {
+            held = true
+            original = targets
+            movingKey = target.key
+            hint.text = "Move ${target.label} with Up or Down. OK saves. Back cancels."
+            if (Build.VERSION.SDK_INT >= 33) registerMoveBack()
+        }
+    }
+    private var unregisterBack: (() -> Unit)? = null
+
+    @android.annotation.TargetApi(33)
+    private fun registerMoveBack() {
+        val callback = OnBackInvokedCallback { finishMove(false) }
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+        unregisterBack = { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         anchor = FocusAnchor(savedInstanceState?.getString("target"), savedInstanceState?.getInt("position") ?: 0)
         list = ListView(this)
-        list.setOnItemClickListener { _, _, position, _ ->
-            val target = targets[position]
-            anchor = FocusAnchor(target.key, position)
-            try {
-                startActivity(target.intent)
-            } catch (_: ActivityNotFoundException) {
-                unavailable()
-            } catch (_: SecurityException) {
-                unavailable()
+        hint = TextView(this).apply { text = "Hold OK on an app to move it." }
+        list.setOnItemClickListener { _, _, position, _ -> if (original == null) activate(targets[position]) }
+        list.setOnKeyListener { _, code, event -> handleKey(code, event) }
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(hint)
+            addView(list)
+        })
+    }
+
+    private fun handleKey(code: Int, event: KeyEvent): Boolean {
+        if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
+            code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && pressedKey == null) {
+                pressedKey = code
+                pressedTarget = list.selectedItem as? Target
+                held = false
+                if (original == null) list.postDelayed(enterMove, ViewConfiguration.getLongPressTimeout().toLong())
+            } else if (event.action == KeyEvent.ACTION_UP && pressedKey == code) {
+                val target = pressedTarget
+                val tap = !event.isCanceled && !held
+                resetPress()
+                if (tap && original != null) finishMove(true)
+                else if (tap && target != null && target == list.selectedItem) activate(target)
             }
+            return true
         }
-        setContentView(list)
+        if (original != null) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_UP -> move(-1)
+                    KeyEvent.KEYCODE_DPAD_DOWN -> move(1)
+                    else -> return code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                }
+            }
+            return code in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT
+        }
+        return false
+    }
+
+    private fun resetPress() {
+        list.removeCallbacks(enterMove)
+        pressedKey = null
+        pressedTarget = null
+        held = false
+    }
+
+    private fun move(delta: Int) {
+        val from = targets.indexOfFirst { it.key == movingKey }
+        val to = from + delta
+        if (to !in 1 until targets.size) return
+        val rows = targets.toMutableList()
+        rows.add(to, rows.removeAt(from))
+        show(rows, FocusAnchor(movingKey, to))
+    }
+
+    private fun finishMove(save: Boolean) {
+        val before = original ?: return
+        val saved = save && store.save(targets.drop(1).map { it.key })
+        if (save && !saved) Toast.makeText(this, "Could not save order", Toast.LENGTH_LONG).show()
+        show(if (saved) targets else before, FocusAnchor(movingKey, 1))
+        original = null
+        movingKey = null
+        hint.text = "Hold OK on an app to move it."
+        unregisterBack?.invoke()
+        unregisterBack = null
+        resetPress()
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        if (original != null) finishMove(false) else super.onBackPressed()
+    }
+
+    private fun activate(target: Target) {
+        anchor = FocusAnchor(target.key, targets.indexOf(target))
+        try {
+            startActivity(target.intent)
+        } catch (_: ActivityNotFoundException) {
+            unavailable()
+        } catch (_: SecurityException) {
+            unavailable()
+        }
+    }
+
+    private fun show(rows: List<Target>, selection: FocusAnchor) {
+        targets = rows
+        list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, rows)
+        list.requestFocus()
+        selection.restore(rows.map { it.key })?.let(list::setSelection)
     }
 
     override fun onResume() {
@@ -62,10 +173,7 @@ class HomeScreen : Activity() {
             runOnUiThread {
                 if (request != generation) return@runOnUiThread
                 rememberSelection()
-                targets = snapshot
-                list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, snapshot)
-                list.requestFocus()
-                anchor.restore(snapshot.map { it.key })?.let(list::setSelection)
+                if (original == null) show(snapshot, anchor)
             }
         }
     }
@@ -83,7 +191,12 @@ class HomeScreen : Activity() {
             }
             .distinctBy { it.key }
             .sortedWith(compareBy<Target, String>(collator) { it.label }.thenBy { it.key })
-        return listOf(Target("settings", getString(R.string.device_settings), Intent(Settings.ACTION_SETTINGS))) + apps
+        return listOf(Target("settings", getString(R.string.device_settings), Intent(Settings.ACTION_SETTINGS))) + orderedApps(apps)
+    }
+
+    private fun orderedApps(apps: List<Target>): List<Target> {
+        val rank = store.order().withIndex().associate { it.value to it.index }
+        return apps.sortedBy { rank[it.key] ?: Int.MAX_VALUE }
     }
 
     private fun rememberSelection() {
@@ -91,10 +204,17 @@ class HomeScreen : Activity() {
         targets.getOrNull(position)?.let { anchor = FocusAnchor(it.key, position) }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus && ::list.isInitialized) resetPress()
+    }
+
     override fun onPause() {
         rememberSelection()
         generation++
         pending?.cancel(true)
+        finishMove(false)
+        resetPress()
         super.onPause()
     }
 

@@ -5,8 +5,9 @@ sdk=${ANDROID_HOME:?}
 export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$PATH"
 export ANDROID_AVD_HOME="$HOME/.android/avd"
 image="system-images;android-$1;android-tv;$2"
-avd=tv-home-pilot-ci
-export ANDROID_SERIAL=emulator-5554
+avd=tv-home-layout-ci-api$1
+export ANDROID_SERIAL=emulator-5580
+export PILOT_TEST_AVD="$avd"
 
 yes | sdkmanager --licenses >/dev/null
 sdkmanager --install emulator "$image" >/dev/null
@@ -15,7 +16,7 @@ printf 'no\n' | avdmanager create avd --force -n "$avd" --package "$image" --dev
 
 log=$(mktemp)
 adb start-server
-"$sdk/emulator/emulator" -avd "$avd" -port 5554 -cores 2 \
+"$sdk/emulator/emulator" -avd "$avd" -port 5580 -cores 2 \
     -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim >"$log" 2>&1 &
 emulator_pid=$!
 cleanup() {
@@ -52,3 +53,4 @@ echo "Android TV API $1 is ready for remote input on $ANDROID_SERIAL."
 
 ./scripts/test-tv-settings.sh
 python3 -u scripts/test-tv-app-return.py
+python3 -u scripts/test-tv-layout.py
