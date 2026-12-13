@@ -87,8 +87,11 @@ def restore(key, previous):
         tv.adb("shell", "settings", "put", "secure", key, previous)
 
 
-def binding():
-    return tv.adb("shell", "dumpsys", "activity", "services", service)
+def service_running():
+    dump = tv.adb("shell", "dumpsys", "activity", "services", service)
+    # Android 8 also prints its last ANR record, even with a component filter.
+    # Only the starred entry under active services belongs to the live binding.
+    return any(line.lstrip().startswith("* ServiceRecord{") and service in line for line in dump.splitlines())
 
 
 services = setting("enabled_accessibility_services")
@@ -114,13 +117,13 @@ check_menu("Off")
 try:
     tv.adb("shell", "settings", "put", "secure", "enabled_accessibility_services", service)
     tv.adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
-    tv.wait_for(binding, lambda value: "ServiceRecord" in value and "app=ProcessRecord" in value, "OS service binding")
+    tv.wait_for(service_running, bool, "OS service binding")
     check_menu("On")
     foreground(home)
     tv.seek_home_tile(tv.FIXTURE_ROW)
     tv.press("KEYCODE_DPAD_CENTER")
     tv.wait_for(tv.fixture_has_input_focus, bool, "fixture input focus with service on")
-    tv.wait_for(binding, lambda value: "app=ProcessRecord" in value, "service after UI inspection")
+    tv.wait_for(service_running, bool, "service after UI inspection")
     remote_home()
     tv.wait_for(tv.resumed_activity, lambda value: value == home, "Mirror after remote Home")
     tv.wait_for(tv.selected_row, lambda value: value == tv.FIXTURE_ROW, "restored fixture tile")
@@ -129,7 +132,7 @@ finally:
     restore("enabled_accessibility_services", services)
     restore("accessibility_enabled", master)
 
-tv.wait_for(binding, lambda value: "ServiceRecord" not in value, "OS unbinding")
+tv.wait_for(service_running, lambda active: not active, "OS unbinding")
 foreground(fixture)
 remote_home()
 tv.wait_for(tv.resumed_activity, lambda value: value == stock, "native Home after disable")
