@@ -20,12 +20,13 @@ wait_for_row() {
 wait_for_package() {
     for attempt in $(seq 1 20); do
         if adb shell dumpsys activity activities |
-            grep -E 'mResumedActivity|topResumedActivity|ResumedActivity:' | grep -Fq "$1/"; then
+            grep -E 'mResumedActivity|topResumedActivity|ResumedActivity:' | grep -Fq "$1/" &&
+            adb shell dumpsys window | grep -F 'mCurrentFocus=' | grep -Fq " $1/"; then
             return 0
         fi
         sleep 1
     done
-    echo "Expected foreground package $1" >&2
+    echo "Expected $1 to be resumed with an input-focused window" >&2
     return 1
 }
 
