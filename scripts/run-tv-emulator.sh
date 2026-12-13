@@ -3,12 +3,14 @@
 set -eu
 sdk=${ANDROID_HOME:?}
 export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$PATH"
+export ANDROID_AVD_HOME="$HOME/.android/avd"
 image="system-images;android-$1;android-tv;$2"
 avd=tv-home-pilot-ci
 export ANDROID_SERIAL=emulator-5554
 
 yes | sdkmanager --licenses >/dev/null
 sdkmanager --install emulator "$image" >/dev/null
+mkdir -p "$ANDROID_AVD_HOME"
 printf 'no\n' | avdmanager create avd --force -n "$avd" --package "$image" --device tv_1080p
 
 log=$(mktemp)
