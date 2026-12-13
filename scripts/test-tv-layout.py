@@ -104,6 +104,7 @@ def reorder():
     tv.adb("shell", "logcat", "-b", "events", "-c")
     restart()
     profiles_menu()
+    export()  # Create the transfer folder through the same action used on a TV.
     push_profile(json.dumps({"version": 1, "order": [ID_A, ID_B]}))
     preview("legacy-order-seed", lambda s: any(f"1. {A}" in line for line in s["visible"]))
     applies()
