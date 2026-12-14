@@ -94,7 +94,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private var currentSetupContent: HomeSetupCardContent? = null
     private var currentSetupDeferrable = true
     private var currentLayout = HomeLayout.GRID
-    private var currentTopPanelCount = 0
+    private var currentPanelCount = 0
     private var setupDeferred = false
     private var focus = HomeNavigation.SETTINGS
     private var moving = false
@@ -119,7 +119,6 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         if (currentSetupContent != null && currentSetupDeferrable &&
             MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
-            setupCard.visibility = VISIBLE
             val availableWidth = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
             val widthSpec = MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.AT_MOST)
             val exactWidthSpec = MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.EXACTLY)
@@ -138,13 +137,16 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 headerAndFooterPx = headerAndFooter,
                 cardPx = cardHeight,
                 topPanelsPx = topPanelsHeight,
-                topPanelCount = currentTopPanelCount,
+                panelCount = currentPanelCount,
                 layout = currentLayout,
                 density = resources.displayMetrics.density,
                 fontScale = resources.configuration.fontScale,
             )
+            val desiredVisibility = if (fits) VISIBLE else GONE
+            if (setupCard.visibility != desiredVisibility) {
+                setupCard.visibility = desiredVisibility
+            }
             if (!fits) {
-                setupCard.visibility = GONE
                 if (!setupDeferred) {
                     setupDeferred = true
                     post { onSetupDeferred?.invoke() }
@@ -312,7 +314,15 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             )
         }
         setupCard.addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
-        setupCard.visibility = VISIBLE
+        val preDeferred = deferrable && currentPanelCount >= 2
+        val targetVisibility = if (preDeferred) GONE else VISIBLE
+        if (setupCard.visibility != targetVisibility) {
+            setupCard.visibility = targetVisibility
+        }
+        if (preDeferred) {
+            setupDeferred = true
+            post { onSetupDeferred?.invoke() }
+        }
     }
 
     private fun decorate() {
@@ -443,7 +453,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         counter.setTextColor(palette.secondaryText)
         panelRow.removeAllViews()
         val inRail = appearance.panelPlacement == PanelPlacement.RAIL && panels.isNotEmpty()
-        currentTopPanelCount = if (inRail) 0 else panels.size
+        currentPanelCount = panels.size
         body.removeAllViews()
         val left = appearance.railPosition == RailPosition.LEFT
         val railParams = LayoutParams(0, LayoutParams.MATCH_PARENT, if (inRail) 1.6f else 1f).apply {

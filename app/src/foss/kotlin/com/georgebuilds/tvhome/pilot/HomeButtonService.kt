@@ -78,8 +78,8 @@ class HomeButtonService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        bindingGeneration = HomeButtonBinding.onConnected()
         FossHomeSetupPrefs(this).markPreviouslyBound()
+        bindingGeneration = HomeButtonBinding.onConnected()
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {

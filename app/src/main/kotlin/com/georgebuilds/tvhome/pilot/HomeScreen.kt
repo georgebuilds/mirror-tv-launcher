@@ -86,8 +86,12 @@ class HomeScreen : Activity() {
     private var manualPromptRequested = false
     private var pendingAction = ExternalAction.NONE
     private var pendingHomeSettingsReturnCheck = false
+    private var skipMutationSeq = 0L
+    private var alternateEventSeq = 0L
     private var setupCard: HomeSetupCard = HomeSetupCard.None
     internal val activeSetupCard get() = setupCard
+    internal var completedRefreshCount = 0
+        private set
 
     private val beginMove = Runnable {
         val selected = apps.getOrNull(home.focusedIndex) ?: return@Runnable
@@ -131,6 +135,7 @@ class HomeScreen : Activity() {
         homeSettingsLaunchFailed = savedInstanceState?.getBoolean(STATE_HOME_SETTINGS_FAILED) ?: false
         alternateSettingsLaunchFailed = savedInstanceState?.getBoolean(STATE_ALT_SETTINGS_FAILED) ?: false
         manualPromptRequested = savedInstanceState?.getBoolean(STATE_MANUAL_PROMPT) ?: false
+        pendingHomeSettingsReturnCheck = savedInstanceState?.getBoolean(STATE_PENDING_HOME_SETTINGS_RETURN) ?: false
         pendingAction = savedInstanceState?.getString(STATE_PENDING_ACTION)
             ?.let { name -> ExternalAction.entries.firstOrNull { it.name == name } }
             ?: ExternalAction.NONE
@@ -163,16 +168,19 @@ class HomeScreen : Activity() {
     override fun onStart() {
         super.onStart()
         unregisterAlternateObserver?.invoke()
-        unregisterAlternateObserver = observeAlternateRoute { bound ->
-            if (isDestroyed) return@observeAlternateRoute
-            lastAlternateSnapshot = lastAlternateSnapshot.copy(
-                bound = bound,
-                previouslyBound = lastAlternateSnapshot.previouslyBound || bound,
-            )
-            if (bound) alternateTimedOut = false
-            if (resumed && beforeMove == null && !saving) {
-                updateSetupCardOnly()
-            }
+        unregisterAlternateObserver = observeAlternateRoute(::onAlternateRouteBindingChanged)
+    }
+
+    internal fun onAlternateRouteBindingChanged(bound: Boolean) {
+        if (isDestroyed) return
+        alternateEventSeq++
+        lastAlternateSnapshot = lastAlternateSnapshot.copy(
+            bound = bound,
+            previouslyBound = lastAlternateSnapshot.previouslyBound || bound,
+        )
+        if (bound) alternateTimedOut = false
+        if (resumed && beforeMove == null && !saving) {
+            updateSetupCardOnly()
         }
     }
 
@@ -534,6 +542,7 @@ class HomeScreen : Activity() {
     }
 
     private fun skipSetupPermanently() {
+        skipMutationSeq++
         setupPrefs.setHidden(true)
         hideHomeSetup = true
         manualPromptRequested = false
@@ -607,13 +616,15 @@ class HomeScreen : Activity() {
     internal fun refresh() {
         pending?.cancel(true)
         val request = ++generation
+        val skipSeqAtStart = skipMutationSeq
+        val alternateSeqAtStart = alternateEventSeq
         pending = io.submit {
             val result = runCatching {
+                val storedHidden = setupPrefs.isHidden()
                 val scope = store.panelScope()
                 val installed = readApps(artwork = true).orderedBy(scope.profile.order)
                 val homeSnapshot = homeSnapshotProvider()
                 val alternateSnapshot = alternateSnapshotProvider()
-                val storedHidden = setupPrefs.isHidden()
                 RefreshPayload(scope, installed, homeSnapshot, alternateSnapshot, storedHidden)
             }
             runOnUiThread {
@@ -623,9 +634,17 @@ class HomeScreen : Activity() {
                     bindPanels(payload.scope)
                     apps = payload.installed
                     message = if (apps.isEmpty()) R.string.home_empty else null
-                    hideHomeSetup = payload.hideHomeSetup
+                    hideHomeSetup = if (skipMutationSeq != skipSeqAtStart) hideHomeSetup else payload.hideHomeSetup
                     lastHomeSnapshot = payload.homeSnapshot
-                    lastAlternateSnapshot = payload.alternateSnapshot
+                    val mergedAlternate = if (alternateEventSeq != alternateSeqAtStart) {
+                        payload.alternateSnapshot.copy(
+                            bound = lastAlternateSnapshot.bound,
+                            previouslyBound = payload.alternateSnapshot.previouslyBound || lastAlternateSnapshot.previouslyBound,
+                        )
+                    } else {
+                        payload.alternateSnapshot
+                    }
+                    lastAlternateSnapshot = mergedAlternate
                     if (pendingHomeSettingsReturnCheck) {
                         pendingHomeSettingsReturnCheck = false
                         if (payload.homeSnapshot.resolution !is HomeResolution.Mirror) {
@@ -633,7 +652,7 @@ class HomeScreen : Activity() {
                             manualPromptRequested = false
                         }
                     }
-                    if (!payload.alternateSnapshot.enabled || payload.alternateSnapshot.bound) {
+                    if (!mergedAlternate.enabled || mergedAlternate.bound) {
                         alternateTimedOut = false
                     }
                     setupCard = computeSetupCard()
@@ -644,6 +663,7 @@ class HomeScreen : Activity() {
                 }.onFailure { message = R.string.home_refresh_error }
                 show(restore())
                 syncWaitingTimer()
+                completedRefreshCount++
             }
         }
     }
@@ -700,6 +720,7 @@ class HomeScreen : Activity() {
         outState.putBoolean(STATE_HOME_SETTINGS_FAILED, homeSettingsLaunchFailed)
         outState.putBoolean(STATE_ALT_SETTINGS_FAILED, alternateSettingsLaunchFailed)
         outState.putBoolean(STATE_MANUAL_PROMPT, manualPromptRequested)
+        outState.putBoolean(STATE_PENDING_HOME_SETTINGS_RETURN, pendingHomeSettingsReturnCheck)
         outState.putString(STATE_PENDING_ACTION, pendingAction.name)
     }
 
@@ -737,6 +758,7 @@ class HomeScreen : Activity() {
         const val STATE_HOME_SETTINGS_FAILED = "homeSettingsLaunchFailed"
         const val STATE_ALT_SETTINGS_FAILED = "alternateSettingsLaunchFailed"
         const val STATE_MANUAL_PROMPT = "manualPromptRequested"
+        const val STATE_PENDING_HOME_SETTINGS_RETURN = "pendingHomeSettingsReturnCheck"
         const val STATE_PENDING_ACTION = "pendingAction"
     }
 }

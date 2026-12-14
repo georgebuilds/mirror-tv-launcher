@@ -31,6 +31,8 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class HomeSetupRegressionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -153,22 +155,55 @@ class HomeSetupRegressionTest {
             view.show(sampleApps, HomeAppearance(), 0, 0, isMoving = false, message = "Preview", preview = true, setupContent = cardContent)
             assertEquals(View.GONE, view.findViewById<View>(R.id.home_setup_card).visibility)
 
-            // Deferred automatically when two top panels are present, kept when panels are in rail.
+            // Deferred automatically for two panels (both top-row and rail-stacked) without repeat requestLayout loops.
+            for (placement in listOf(PanelPlacement.TOP, PanelPlacement.RAIL)) {
+                view.show(
+                    apps = sampleApps,
+                    appearance = HomeAppearance(panelPlacement = placement),
+                    page = 0,
+                    selected = HomeNavigation.SETTINGS,
+                    isMoving = false,
+                    message = "Hint",
+                    panels = panels,
+                    setupContent = cardContent,
+                    setupDeferrable = true,
+                )
+                view.measure(widthSpec, heightSpec)
+                view.layout(0, 0, 1920, 1080)
+                val card = view.findViewById<View>(R.id.home_setup_card)
+                assertEquals(View.GONE, card.visibility)
+                assertFalse(view.isSetupCardVisible)
+                assertFalse(view.isLayoutRequested)
+                // Re-measuring while deferred must keep GONE and never trigger another requestLayout pass.
+                view.measure(widthSpec, heightSpec)
+                assertEquals(View.GONE, card.visibility)
+                assertFalse(view.isLayoutRequested)
+            }
+
+            // Tight vertical height also defers without flipping visibility or re-requesting layout on subsequent passes.
+            val tightHeightSpec = View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY)
             view.show(
                 apps = sampleApps,
-                appearance = HomeAppearance(panelPlacement = PanelPlacement.TOP),
+                appearance = HomeAppearance(),
                 page = 0,
                 selected = HomeNavigation.SETTINGS,
                 isMoving = false,
                 message = "Hint",
-                panels = panels,
+                panels = emptyList(),
                 setupContent = cardContent,
                 setupDeferrable = true,
             )
-            view.measure(widthSpec, heightSpec)
-            assertEquals(View.GONE, view.findViewById<View>(R.id.home_setup_card).visibility)
+            view.measure(widthSpec, tightHeightSpec)
+            view.layout(0, 0, 1920, 320)
+            val tightCard = view.findViewById<View>(R.id.home_setup_card)
+            assertEquals(View.GONE, tightCard.visibility)
             assertFalse(view.isSetupCardVisible)
+            assertFalse(view.isLayoutRequested)
+            view.measure(widthSpec, tightHeightSpec)
+            assertEquals(View.GONE, tightCard.visibility)
+            assertFalse(view.isLayoutRequested)
 
+            // One rail panel leaves full vertical room for the setup card.
             view.show(
                 apps = sampleApps,
                 appearance = HomeAppearance(panelPlacement = PanelPlacement.RAIL),
@@ -176,7 +211,7 @@ class HomeSetupRegressionTest {
                 selected = HomeNavigation.SETTINGS,
                 isMoving = false,
                 message = "Hint",
-                panels = panels,
+                panels = panels.take(1),
                 setupContent = cardContent,
                 setupDeferrable = true,
             )
@@ -257,12 +292,16 @@ class HomeSetupRegressionTest {
             // Restart honors persisted Skip.
             instrumentation.runOnMainSync { home.finish() }
             home = openHome()
+            var beforeRefresh = 0
             instrumentation.runOnMainSync {
+                beforeRefresh = home.completedRefreshCount
                 home.homeSnapshotProvider = { competing }
                 home.alternateSnapshotProvider = { AlternateRouteSnapshot() }
                 home.refresh()
             }
-            SystemClock.sleep(300)
+            waitOnUi("persisted Skip refresh did not finish") {
+                home.completedRefreshCount > beforeRefresh
+            }
             waitOnUi("persisted Skip did not stay hidden") {
                 home.activeSetupCard == HomeSetupCard.None &&
                     home.surface.focusedIndex == HomeNavigation.SETTINGS
@@ -271,15 +310,96 @@ class HomeSetupRegressionTest {
             // Mirror winner produces zero card even when hideHomeSetup is false.
             prefs.setHidden(false)
             instrumentation.runOnMainSync {
+                beforeRefresh = home.completedRefreshCount
                 home.homeSnapshotProvider = {
                     HomeSnapshot(HomeResolution.Mirror, HomeRoleState.UNAVAILABLE, homeSettingsAvailable = true)
                 }
                 home.refresh()
             }
-            SystemClock.sleep(200)
+            waitOnUi("Mirror winner refresh did not finish") {
+                home.completedRefreshCount > beforeRefresh
+            }
             waitOnUi("Mirror winner must not show setup card") {
                 home.activeSetupCard == HomeSetupCard.None &&
                     home.surface.focusedIndex == HomeNavigation.SETTINGS
+            }
+        } finally {
+            prefs.setHidden(false)
+            instrumentation.runOnMainSync { home.finish() }
+        }
+    }
+
+    @Test fun inFlightRefreshDoesNotOverwriteNewerSkipOrLiveBinding() {
+        val prefs = HomeSetupPrefs(context)
+        prefs.setHidden(false)
+        val competing = HomeSnapshot(
+            resolution = HomeResolution.Other("com.example.oem/.Home", "TV Home", higherPriorityThanMirror = true),
+            roleState = HomeRoleState.UNHELD,
+            homeSettingsAvailable = true,
+        )
+        val home = openHome()
+        try {
+            // Part 1: Live binding event arriving during an in-flight refresh must not revert to AlternateWaiting.
+            val waitingEntered = CountDownLatch(1)
+            val releaseWaiting = CountDownLatch(1)
+            var beforeRefresh = 0
+            instrumentation.runOnMainSync {
+                beforeRefresh = home.completedRefreshCount
+                home.homeSnapshotProvider = { competing }
+                home.alternateSnapshotProvider = {
+                    waitingEntered.countDown()
+                    releaseWaiting.await(10, TimeUnit.SECONDS)
+                    AlternateRouteSnapshot(supported = true, previouslyBound = false, enabled = true, bound = false)
+                }
+                home.refresh()
+            }
+            assertTrue("waiting refresh did not enter background probe", waitingEntered.await(10, TimeUnit.SECONDS))
+            instrumentation.runOnMainSync {
+                home.onAlternateRouteBindingChanged(bound = true)
+            }
+            releaseWaiting.countDown()
+            waitOnUi("in-flight binding refresh did not complete") {
+                home.completedRefreshCount > beforeRefresh
+            }
+            instrumentation.runOnMainSync {
+                assertEquals(HomeSetupCard.None, home.activeSetupCard)
+            }
+
+            // Part 2: Explicit Skip arriving during an in-flight refresh must not be overwritten by stale hideHomeSetup=false.
+            val skipEntered = CountDownLatch(1)
+            val releaseSkip = CountDownLatch(1)
+            instrumentation.runOnMainSync {
+                home.homeSnapshotProvider = { competing }
+                home.alternateSnapshotProvider = { AlternateRouteSnapshot() }
+                home.refresh()
+            }
+            waitOnUi("card did not appear before Skip race test") {
+                home.activeSetupCard is HomeSetupCard.NativeSelection
+            }
+            instrumentation.runOnMainSync {
+                beforeRefresh = home.completedRefreshCount
+                home.homeSnapshotProvider = {
+                    skipEntered.countDown()
+                    releaseSkip.await(10, TimeUnit.SECONDS)
+                    competing
+                }
+                home.refresh()
+            }
+            assertTrue("skip refresh did not enter background probe", skipEntered.await(10, TimeUnit.SECONDS))
+            pressKey(home, KeyEvent.KEYCODE_DPAD_UP)
+            pressKey(home, KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitOnUi("Skip did not gain focus during in-flight refresh") {
+                home.surface.focusedIndex == HomeNavigation.SETUP_SKIP
+            }
+            pressKey(home, KeyEvent.KEYCODE_DPAD_CENTER)
+            waitOnUi("Skip did not persist before releasing refresh") { prefs.isHidden() }
+            releaseSkip.countDown()
+            waitOnUi("in-flight skip refresh did not complete") {
+                home.completedRefreshCount > beforeRefresh
+            }
+            instrumentation.runOnMainSync {
+                assertEquals(HomeSetupCard.None, home.activeSetupCard)
+                assertTrue(prefs.isHidden())
             }
         } finally {
             prefs.setHidden(false)

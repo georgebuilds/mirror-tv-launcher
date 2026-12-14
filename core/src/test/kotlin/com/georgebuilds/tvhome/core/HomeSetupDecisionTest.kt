@@ -480,7 +480,7 @@ class HomeSetupDecisionTest {
         )
     }
 
-    @Test fun setupSpaceDefersForTwoTopPanelsOrEnlargedText() {
+    @Test fun setupSpaceDefersForTwoPanelsOrEnlargedText() {
         // Standard 960x540dp (density 2 -> 1080px, 5% vertical overscan -> 972px available).
         assertTrue(
             HomeSetupSpace.fits(
@@ -488,7 +488,7 @@ class HomeSetupDecisionTest {
                 headerAndFooterPx = 192,
                 cardPx = 220,
                 topPanelsPx = 0,
-                topPanelCount = 0,
+                panelCount = 0,
                 layout = HomeLayout.GRID,
                 density = 2f,
                 fontScale = 1f,
@@ -500,20 +500,20 @@ class HomeSetupDecisionTest {
                 headerAndFooterPx = 192,
                 cardPx = 220,
                 topPanelsPx = 0,
-                topPanelCount = 0,
+                panelCount = 1,
                 layout = HomeLayout.LIST,
                 density = 2f,
                 fontScale = 0.85f,
             ),
         )
-        // Two top panels always defer automatic setup card.
+        // Two panels (top-row or rail-stacked) always defer automatic setup card.
         assertFalse(
             HomeSetupSpace.fits(
                 availableHeightPx = 972,
                 headerAndFooterPx = 192,
                 cardPx = 220,
-                topPanelsPx = 100,
-                topPanelCount = 2,
+                topPanelsPx = 0,
+                panelCount = 2,
                 layout = HomeLayout.GRID,
                 density = 2f,
                 fontScale = 1f,
@@ -526,7 +526,7 @@ class HomeSetupDecisionTest {
                 headerAndFooterPx = 280,
                 cardPx = 320,
                 topPanelsPx = 0,
-                topPanelCount = 0,
+                panelCount = 0,
                 layout = HomeLayout.GRID,
                 density = 2f,
                 fontScale = 1.5f,

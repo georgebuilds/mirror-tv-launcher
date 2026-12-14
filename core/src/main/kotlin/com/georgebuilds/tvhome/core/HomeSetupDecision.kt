@@ -148,12 +148,12 @@ object HomeSetupSpace {
         headerAndFooterPx: Int,
         cardPx: Int,
         topPanelsPx: Int,
-        topPanelCount: Int,
+        panelCount: Int,
         layout: HomeLayout,
         density: Float,
         fontScale: Float,
     ): Boolean {
-        if (topPanelCount >= 2) return false
+        if (panelCount >= 2) return false
         val scale = if (fontScale > 1f) fontScale else 1f
         val minBodyDp = (if (layout == HomeLayout.LIST) 220f else 190f) * scale
         val remainingPx = availableHeightPx - headerAndFooterPx - cardPx - topPanelsPx

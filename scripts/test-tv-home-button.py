@@ -147,6 +147,9 @@ tv.wait_for(tv.focused_node, lambda item: item is not None and item[0] == SETUP_
 tv.press("KEYCODE_BACK")
 tv.wait_for(setup_card_ids, lambda ids: not ids, "Back dismisses card for this visit")
 tv.wait_for(tv.selected_row, lambda value: value == tv.SETTINGS_ROW, "Back restores Device settings")
+# Relaunch so the setup card is actively visible again before verifying live service bind removes it.
+restart_home()
+tv.wait_for(setup_card_ids, lambda ids: set(tv.SETUP_IDS).issubset(ids), "setup card returns after visit-only Back")
 print("Setup card D-pad navigation and visit-only Back dismissal verified.", flush=True)
 
 # Opt in while the service's system Settings page is foreground, then reopen
@@ -174,7 +177,11 @@ finally:
 
 tv.wait_for(service_running, lambda active: not active, "OS unbinding")
 restart_home()
-time.sleep(1)
+tv.wait_for(
+    tv.home_tiles,
+    lambda tiles: any(node.get("content-desc") == tv.FIXTURE_ROW for node in tiles),
+    "catalog refreshed after revocation restart",
+)
 assert not setup_card_ids(), "Revoked FOSS service must not renew automatic setup prompts"
 check_menu("Off", open_settings=False)
 foreground(fixture)
