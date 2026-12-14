@@ -1,5 +1,13 @@
 name: Pilot
-on: [push, pull_request]
+on:
+  push:
+    paths-ignore:
+      - 'landing/**'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    paths-ignore:
+      - 'landing/**'
+      - '.github/workflows/pages.yml'
 permissions:
   contents: read
 

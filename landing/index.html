@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Mirror · Offline-first Android TV launcher · George Builds</title>
+  <meta name="description" content="Mirror replaces ad-filled TV carousels with a calm, remote-first Android TV launcher written in Kotlin and platform Views. Offline by default, with four living-room themes and versioned JSON layout profiles.">
+  <meta name="author" content="George Fernandez">
+  <meta name="theme-color" content="#f8f5ed">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://georgebuilds.github.io/mirror-tv-launcher/">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://georgebuilds.github.io/mirror-tv-launcher/">
+  <meta property="og:title" content="Mirror · Offline-first Android TV launcher">
+  <meta property="og:description" content="A calm, remote-first Android TV launcher written in Kotlin and platform Views. Zero ads, zero telemetry, four themes, and portable offline JSON layout profiles.">
+  <meta property="og:site_name" content="Mirror · George Builds">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image" content="https://georgebuilds.github.io/mirror-tv-launcher/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="georgebuilds / mirror. Offline-first Android TV launcher.">
+
+  <!-- Twitter / X -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Mirror · Offline-first Android TV launcher">
+  <meta name="twitter:description" content="A calm, remote-first Android TV launcher written in Kotlin and platform Views. Zero ads, zero telemetry, four themes, and portable offline JSON layout profiles.">
+  <meta name="twitter:image" content="https://georgebuilds.github.io/mirror-tv-launcher/og.png">
+  <meta name="twitter:image:alt" content="georgebuilds / mirror. Offline-first Android TV launcher.">
+
+  <link rel="me" href="https://georgebuilds.com/">
+  <link rel="author" href="https://georgebuilds.com/">
+
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "Mirror",
+      "alternateName": "Mirror TV Launcher",
+      "url": "https://georgebuilds.github.io/mirror-tv-launcher/",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "Android TV (API 26+)",
+      "description": "Offline-first Android TV launcher written in Kotlin and Android platform Views, with predictable D-pad focus, four living-room themes, and portable version 3 JSON layout profiles.",
+      "codeRepository": "https://github.com/georgebuilds/mirror-tv-launcher",
+      "image": "https://georgebuilds.github.io/mirror-tv-launcher/og.png",
+      "creator": {
+        "@type": "Person",
+        "name": "George Fernandez",
+        "url": "https://georgebuilds.com/",
+        "sameAs": [
+          "https://github.com/georgebuilds",
+          "https://www.linkedin.com/in/georgebuilds",
+          "https://bsky.app/profile/georgebuilds.com"
+        ]
+      }
+    }
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Geist:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="https://analytics.georgebuilds.com/b.js" data-site="rm7mk7"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="product-header">
+    <div class="header-row wrap">
+      <div class="lockup">
+        <a class="publisher" href="https://georgebuilds.com/" aria-label="George Builds">
+          <span class="compact" aria-hidden="true">gb</span><span class="expanded" aria-hidden="true">georgebuilds</span>
+        </a>
+        <span class="slash" aria-hidden="true">/</span>
+        <span class="product-word">mirror<span class="period">.</span></span>
+      </div>
+      <nav class="product-nav" aria-label="Mirror navigation">
+        <a href="#themes">Themes</a>
+        <a href="#profiles">Offline profiles</a>
+        <a href="#builds">Builds &amp; install</a>
+        <a href="https://github.com/georgebuilds/mirror-tv-launcher">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="mirror-title">
+      <div>
+        <p class="overline">Offline-first Android TV launcher <span class="pilot-pill">Private pilot</span></p>
+        <h1 id="mirror-title">Your TV home screen, without the billboard<span class="period">.</span></h1>
+        <p class="lede">
+          Mirror replaces ad-filled TV carousels with a calm, remote-first launcher written in Kotlin and Android platform Views. No recommendations, no account, and no network calls unless you enable a read-only LAN panel.
+        </p>
+        <div class="actions">
+          <a class="button" href="#builds">See FOSS &amp; Play builds</a>
+          <a class="text-link" href="#profiles">Inspect the JSON layout profile ↓</a>
+        </div>
+      </div>
+
+      <figure class="tv-plate" id="themes">
+        <div class="tv-bezel">
+          <div class="tv-screen" id="tv-screen" role="region" aria-label="Interactive Mirror TV home screen preview">
+            <aside class="tv-rail" aria-label="Control rail">
+              <div>
+                <div class="tv-clock">7:54</div>
+                <div class="tv-date">MON · DEC 14</div>
+              </div>
+              <button type="button" class="tv-rail-btn" id="rail-settings" aria-pressed="false">
+                <span>Device settings</span><span aria-hidden="true">›</span>
+              </button>
+              <button type="button" class="tv-rail-btn" id="rail-profile" aria-pressed="false">
+                <span>Layout profile</span><span aria-hidden="true">›</span>
+              </button>
+              <div class="tv-lan-panel">
+                <strong><span class="tv-dot-ok" aria-hidden="true"></span>LAN · cronus</strong>
+                Plex · OK<br>Jellyfin · 0 streams
+              </div>
+            </aside>
+            <div class="tv-main">
+              <div class="tv-bar">
+                <span id="tv-status-label">LUMEN · DARK · GRID</span>
+                <span class="tv-hint">HOLD OK TO MOVE</span>
+              </div>
+              <div class="tv-grid" id="tv-grid" role="group" aria-label="TV app tiles">
+                <button type="button" class="tv-tile focused" data-tile="0" aria-pressed="true">
+                  <span class="tv-tile-badge" aria-hidden="true">JF</span>
+                  <span class="tv-tile-copy">
+                    <span class="tv-tile-name">Jellyfin</span>
+                    <span class="tv-tile-meta">Return target</span>
+                  </span>
+                </button>
+                <button type="button" class="tv-tile" data-tile="1" aria-pressed="false">
+                  <span class="tv-tile-badge" aria-hidden="true">PX</span>
+                  <span class="tv-tile-copy">
+                    <span class="tv-tile-name">Plex</span>
+                    <span class="tv-tile-meta">Local media</span>
+                  </span>
+                </button>
+                <button type="button" class="tv-tile" data-tile="2" aria-pressed="false">
+                  <span class="tv-tile-badge" aria-hidden="true">ST</span>
+                  <span class="tv-tile-copy">
+                    <span class="tv-tile-name">SmartTube</span>
+                    <span class="tv-tile-meta">Video</span>
+                  </span>
+                </button>
+                <button type="button" class="tv-tile" data-tile="3" aria-pressed="false">
+                  <span class="tv-tile-badge" aria-hidden="true">ML</span>
+                  <span class="tv-tile-copy">
+                    <span class="tv-tile-name">Moonlight</span>
+                    <span class="tv-tile-meta">Game stream</span>
+                  </span>
+                </button>
+                <button type="button" class="tv-tile" data-tile="4" aria-pressed="false">
+                  <span class="tv-tile-badge" aria-hidden="true">SP</span>
+                  <span class="tv-tile-copy">
+                    <span class="tv-tile-name">Spotify</span>
+                    <span class="tv-tile-meta">Audio</span>
+                  </span>
+                </button>
+                <button type="button" class="tv-tile" data-tile="5" aria-pressed="false">
+                  <span class="tv-tile-badge" aria-hidden="true">KT</span>
+                  <span class="tv-tile-copy">
+                    <span class="tv-tile-name">Kodi</span>
+                    <span class="tv-tile-meta">Library</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="tv-controls" aria-label="Mirror theme and layout preview controls">
+          <div class="pill-group" role="group" aria-label="Shipped themes">
+            <button type="button" data-theme="lumen" aria-pressed="true">Lumen</button>
+            <button type="button" data-theme="hearth" aria-pressed="false">Hearth</button>
+            <button type="button" data-theme="glade" aria-pressed="false">Glade</button>
+            <button type="button" data-theme="filament" aria-pressed="false">Filament</button>
+          </div>
+          <div class="pill-group" role="group" aria-label="Color mode and layout">
+            <button type="button" id="toggle-mode" aria-pressed="true">Dark</button>
+            <button type="button" id="toggle-layout" aria-pressed="false">Grid</button>
+          </div>
+        </div>
+        <p id="tv-live-status" class="sr-only" aria-live="polite"></p>
+        <figcaption class="tv-caption">
+          <span>Rendered with exact values from <code>HomePalette.kt</code></span>
+          <span>Click or use arrow keys to preview D-pad focus</span>
+        </figcaption>
+      </figure>
+    </section>
+
+    <section class="band wrap" aria-labelledby="principles-heading">
+      <div class="section-title">
+        <h2 id="principles-heading">Built for a real TV remote</h2>
+        <span class="mono-note">Android TV API 26–36 · Kotlin + platform Views</span>
+      </div>
+      <div class="grid-3">
+        <article class="card">
+          <h3>Predictable D-pad focus</h3>
+          <p>Device settings is reachable immediately while apps load. Launch any app and press Back: Mirror highlights the exact component you opened, even if the catalog changed while you were away.</p>
+          <div class="tag-row"><span class="tag">Return anchor</span><span class="tag">Hold OK to reorder</span></div>
+        </article>
+        <article class="card">
+          <h3>Offline by default</h3>
+          <p>Zero ads, zero telemetry, and zero background sync. Optional read-only LAN panels use OkHttp only when a locally applied profile explicitly configures a private IPv4 endpoint on your home network.</p>
+          <div class="tag-row"><span class="tag">Zero telemetry</span><span class="tag">Optional LAN panels</span></div>
+        </article>
+        <article class="card">
+          <h3>Four calm themes, two modes</h3>
+          <p>Switch between Lumen, Hearth, Glade, and Filament in Dark or Light mode, in either Grid or List view. Every palette is checked for living-room viewing distance and clear focus contrast.</p>
+          <div class="tag-row"><span class="tag">Lumen · Hearth</span><span class="tag">Glade · Filament</span></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="band wrap" id="profiles" aria-labelledby="profiles-heading">
+      <div class="section-title">
+        <h2 id="profiles-heading">Portable offline layout profiles</h2>
+        <span class="mono-note">Version 3 JSON · export · preview · Undo</span>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Configure once, carry across TVs</h3>
+          <p>Open <strong>Layout profile</strong> in the control rail to export your app order, theme, color mode, rail side, and optional LAN panels as a plain versioned JSON file. Preview an incoming file on Home before applying, and step back with Undo if a layout does not feel right on the couch.</p>
+          <ul>
+            <li>Component IDs keep app order intact across package updates and reinstalls.</li>
+            <li>Unavailable apps remain saved in your order without losing their slots.</li>
+            <li>No cloud backup required; transfer over local storage or ADB.</li>
+          </ul>
+        </div>
+        <div class="code-card">
+          <div class="code-card-head">
+            <span>mirror-layout-profile.json</span>
+            <span>version 3</span>
+          </div>
+          <pre class="code-block" aria-label="Sample Mirror version 3 layout profile JSON">{
+  <span class="c-key">"version"</span>: <span class="c-num">3</span>,
+  <span class="c-key">"order"</span>: [
+    <span class="c-str">"org.jellyfin.androidtv/org.jellyfin.androidtv.ui.StartupActivity"</span>,
+    <span class="c-str">"com.plexapp.android/com.plexapp.plex.activities.SplashActivity"</span>
+  ],
+  <span class="c-key">"theme"</span>: <span class="c-str">"hearth"</span>,
+  <span class="c-key">"colorMode"</span>: <span class="c-str">"dark"</span>,
+  <span class="c-key">"layout"</span>: <span class="c-str">"grid"</span>,
+  <span class="c-key">"railPosition"</span>: <span class="c-str">"left"</span>,
+  <span class="c-key">"panels"</span>: []
+}</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="band wrap" id="builds" aria-labelledby="builds-heading">
+      <div class="section-title">
+        <h2 id="builds-heading">Two build variants, honest platform notes</h2>
+        <span class="mono-note">Public licensing &amp; signed release pending</span>
+      </div>
+      <div class="grid-2">
+        <article class="card">
+          <h3>FOSS build</h3>
+          <p>Targets direct sideloading and future F-Droid-compatible packaging. Includes the optional <strong>Home button override</strong> AccessibilityService (off by default) for Google TV builds where the stock launcher holds higher HOME priority.</p>
+          <ul>
+            <li>Filters only the physical Home key; passes other remote keys through and does not retrieve window content.</li>
+            <li>On Android 13+, restricted settings may require explicit approval or authorized ADB access.</li>
+            <li>Clear ADB recovery steps are documented before disabling any stock launcher package.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <h3>Play build</h3>
+          <p>Uses native Android HOME intent routing exclusively and omits the AccessibilityService, its settings row, and its manifest declarations so the build boundary stays clean for store policy review.</p>
+          <ul>
+            <li>Shares the exact same Kotlin core, themes, and version 3 offline profile format.</li>
+            <li>Tested in CI on API 26 and API 36 Android TV emulators.</li>
+            <li>Currently a private pilot; public download links activate once licensing and signing are approved.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="product-footer">
+    <div class="footer-row wrap">
+      <a class="credit" href="https://georgebuilds.com/">georgebuilds <b>/</b> mirror.</a>
+      <span class="legal">Private pilot · George Builds · Public licensing pending</span>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
