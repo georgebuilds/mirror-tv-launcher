@@ -22,7 +22,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.georgebuilds.tvhome.core.HomeAppearance
-import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeProfile
@@ -590,12 +589,7 @@ class ProfileScreen : Activity() {
         saveFailed: Boolean = false,
     ) {
         status.setText(R.string.profile_idle_hint)
-        val dialogTheme = if (currentProfile.appearance.colorMode == HomeColorMode.LIGHT) {
-            android.R.style.Theme_Material_Light_Dialog_Alert
-        } else {
-            android.R.style.Theme_Material_Dialog_Alert
-        }
-        val dialog = AlertDialog.Builder(this, dialogTheme)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(when {
                 saveFailed -> "Could not save. Review and retry."
                 changed -> "Apps or profile changed. Review again."
