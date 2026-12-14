@@ -1,6 +1,7 @@
 package com.georgebuilds.tvhome.pilot
 
 import com.georgebuilds.tvhome.core.HookPanel
+import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.RailPosition
 import android.util.JsonReader
 import android.util.JsonToken
@@ -33,6 +34,7 @@ internal object LayoutProfile {
         .put("theme", profile.appearance.theme.value)
         .put("layout", profile.appearance.layout.value)
         .put("railPosition", profile.appearance.railPosition.value)
+        .apply { if (profile.appearance.panelPlacement != PanelPlacement.TOP) put("panelPlacement", profile.appearance.panelPlacement.value) }
         .put("panels", JSONArray(profile.panels.map(PanelJson::document)))
 
     fun encode(profile: HomeProfile): ByteArray =
@@ -46,6 +48,7 @@ internal object LayoutProfile {
                 HomeTheme.entries.first { it.value == document.getString("theme") },
                 HomeLayout.entries.first { it.value == document.getString("layout") },
                 RailPosition.entries.first { it.value == document.optString("railPosition", "left") },
+                PanelPlacement.entries.first { it.value == document.optString("panelPlacement", "top") },
             ),
             document.optJSONArray("panels")?.let { JsonReader(it.toString().reader()).use(PanelJson::panels) }.orEmpty(),
         )
@@ -87,6 +90,7 @@ internal object LayoutProfile {
         var theme: HomeTheme? = null
         var layout: HomeLayout? = null
         var rail = RailPosition.LEFT
+        var placement = PanelPlacement.TOP
         var panels = emptyList<HookPanel>()
         val fields = mutableSetOf<String>()
         JsonReader(source.reader()).use { reader ->
@@ -118,6 +122,12 @@ internal object LayoutProfile {
                         val value = reader.nextString()
                         rail = RailPosition.entries.first { it.value == value }
                     }
+                    "panelPlacement" -> {
+                        require(reader.peek() == JsonToken.STRING) { "Expected a panel placement name." }
+                        val value = reader.nextString()
+                        placement = PanelPlacement.entries.firstOrNull { it.value == value }
+                            ?: throw IllegalArgumentException("Unknown panel placement.")
+                    }
                     "panels" -> panels = PanelJson.panels(reader)
                     "theme" -> {
                         require(reader.peek() == JsonToken.STRING) { "Expected a theme name." }
@@ -137,10 +147,10 @@ internal object LayoutProfile {
             reader.endObject()
             require(version != 0 && "order" in fields && reader.peek() == JsonToken.END_DOCUMENT) { "Incomplete profile." }
         }
-        require(version == 3 || fields.none { it == "railPosition" || it == "panels" }) { "Panels and rail position require v3." }
+        require(version == 3 || fields.none { it == "railPosition" || it == "panels" || it == "panelPlacement" }) { "Panels, placement and rail position require v3." }
         require(version != 1 || (theme == null && layout == null)) { "Version 1 accepts app order only." }
         val appearance = if (version == 1) null
-            else HomeAppearance(theme ?: HomeTheme.SPRUCE_NIGHT, layout ?: HomeLayout.GRID, rail)
+            else HomeAppearance(theme ?: HomeTheme.SPRUCE_NIGHT, layout ?: HomeLayout.GRID, rail, placement)
         return ProfileImport(ids.toList(), appearance, panels)
     }
 }

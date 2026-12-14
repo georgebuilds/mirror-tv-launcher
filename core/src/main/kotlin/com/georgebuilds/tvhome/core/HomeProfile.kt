@@ -11,6 +11,7 @@ enum class HomeLayout(val value: String, val columns: Int) {
 }
 
 enum class RailPosition(val value: String) { LEFT("left"), RIGHT("right") }
+enum class PanelPlacement(val value: String) { TOP("top"), RAIL("rail") }
 enum class PanelTemplate(val value: String) { AGENDA("agenda"), CHIPS("chips") }
 
 data class HookPanel(
@@ -25,6 +26,7 @@ data class HomeAppearance(
     val theme: HomeTheme = HomeTheme.SPRUCE_NIGHT,
     val layout: HomeLayout = HomeLayout.GRID,
     val railPosition: RailPosition = RailPosition.LEFT,
+    val panelPlacement: PanelPlacement = PanelPlacement.TOP,
 )
 
 data class HomeProfile(
@@ -35,7 +37,7 @@ data class HomeProfile(
 
 data class ProfileImport(val order: List<String>, val appearance: HomeAppearance?, val panels: List<HookPanel> = emptyList()) {
     fun propose(active: HomeProfile, installedIds: List<String>): HomeProfile {
-        return HomeProfile(mergeOrder(active, installedIds), appearance ?: active.appearance.copy(railPosition = RailPosition.LEFT), panels)
+        return HomeProfile(mergeOrder(active, installedIds), appearance ?: HomeAppearance(active.appearance.theme, active.appearance.layout), panels)
     }
 
     fun mergeOrder(active: HomeProfile, installedIds: List<String>): List<String> {

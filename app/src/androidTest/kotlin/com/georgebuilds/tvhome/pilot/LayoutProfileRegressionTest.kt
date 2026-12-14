@@ -7,6 +7,8 @@ import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.PanelPlacement
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -69,8 +71,28 @@ class LayoutProfileRegressionTest {
         assertEquals(HomeProfile(), legacy)
     }
 
+    @Test fun placementDefaultsAndOptInSurviveStorageAndExport() {
+        val top = """{"version":3,"order":[],"theme":"spruce-night","layout":"grid"}"""
+        val rail = HomeProfile(appearance = HomeAppearance(panelPlacement = PanelPlacement.RAIL))
+        assertEquals(PanelPlacement.TOP, LayoutProfile.readStored(JSONObject(top)).appearance.panelPlacement)
+        for (version in 1..3) {
+            val imported = LayoutProfile.read("""{"order":[],"version":$version}""".byteInputStream())
+            assertEquals(PanelPlacement.TOP, imported.propose(rail, emptyList()).appearance.panelPlacement)
+        }
+        val explicit = LayoutProfile.read("""{"order":[],"panelPlacement":"top","version":3}""".byteInputStream())
+        assertEquals(PanelPlacement.TOP, explicit.appearance?.panelPlacement)
+        assertEquals(rail, LayoutProfile.readStored(LayoutProfile.document(rail)))
+        val exported = LayoutProfile.read(LayoutProfile.encode(rail).inputStream())
+        assertEquals(rail, exported.propose(HomeProfile(), emptyList()))
+    }
+
     @Test fun malformedProfileDoesNotReachPreview() {
         val malformed = listOf(
+            """{"version":1,"order":[],"panelPlacement":"rail"}""",
+            """{"version":2,"order":[],"panelPlacement":"rail"}""",
+            """{"version":3,"order":[],"panelPlacement":"side"}""",
+            """{"version":3,"order":[],"panelPlacement":null}""",
+            """{"version":3,"order":[],"panelPlacement":"rail","panelPlacement":"top"}""",
             """{"version":1,"order":["com.example/3Player"]}""",
             """{"version":1,"order":["com.example/Activity\u0001Name"]}""",
             """{"version":4,"order":[]}""",

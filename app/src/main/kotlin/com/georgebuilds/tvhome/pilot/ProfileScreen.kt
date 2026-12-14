@@ -52,7 +52,7 @@ class ProfileScreen : Activity() {
 
         fun description(page: Int): String = buildString {
             if (current.appearance != proposed.appearance) {
-                appendLine("Theme: ${proposed.appearance.theme.value}. Layout: ${proposed.appearance.layout.value}. Rail: ${proposed.appearance.railPosition.value}.")
+                appendLine("Theme: ${proposed.appearance.theme.value}. Layout: ${proposed.appearance.layout.value}. Rail: ${proposed.appearance.railPosition.value}. Panels: ${proposed.appearance.panelPlacement.value}.")
                 appendLine()
             }
             for (panel in proposed.panels) {
