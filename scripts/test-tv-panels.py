@@ -162,7 +162,7 @@ def run(server):
     exported = layout.export()
     assert exported["panels"] == [] and exported["railPosition"] == "left"
     server.mode = "offline"
-    layout.choose("Undo last import")
+    layout.choose("Undo last change")
     layout.observe("undo-without-old-cache", lambda s: s[0].count("Unavailable") == 2 and
                    "Sample planning session" not in str(s))
     assert_placement("right")
@@ -193,7 +193,7 @@ def run(server):
     assert layout.export()["panelPlacement"] == "rail"
     original_v3 = left_list.copy()
     del original_v3["panelPlacement"]
-    review(original_v3, "omitted-placement-review", "Panels: top")
+    review(original_v3, "omitted-placement-review", "Panels: In rail -> Top")
     key("LEFT")
     key("CENTER")
     focus(layout.A)

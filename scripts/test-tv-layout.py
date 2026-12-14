@@ -40,14 +40,51 @@ def capture(name):
         subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=image, check=True, timeout=30)
 
 
+def profile_rows():
+    nodes = list(tv.window_nodes())
+    rows = []
+    selected = None
+    for node in nodes:
+        if node.get("package") == tv.PILOT and node.get("focusable") == "true":
+            texts = [child.get("text") for child in node.iter("node") if child.get("text")]
+            if texts:
+                rows.append(texts[0])
+        if node.get("package") == tv.PILOT and node.get("selected") == "true" and node.get("text"):
+            selected = node.get("text")
+    return rows, selected
+
+
+PROFILE_ORDER = [
+    "Theme",
+    "Mode",
+    "Export transfer file",
+    "Preview transfer file",
+    "Export with file picker",
+    "Preview with file picker",
+    "Undo last change",
+    "Reset to default layout",
+]
+
+
 def seek_profile_action(label):
-    state = tv.wait_for(screen, lambda current: len(current["selected"]) == 1, "selected profile action")
-    selected = state["selected"][0]
-    distance = state["visible"].index(label) - state["visible"].index(selected)
-    if distance:
-        key = "KEYCODE_DPAD_DOWN" if distance > 0 else "KEYCODE_DPAD_UP"
-        tv.adb("shell", "input", "keyevent", *([key] * abs(distance)))
-    tv.wait_for(screen, lambda current: current["selected"] == [label], label)
+    for _ in range(16):
+        rows, selected = tv.wait_for(
+            profile_rows,
+            lambda state: state[1] is not None and bool(state[0]),
+            "selected profile action",
+        )
+        if selected == label:
+            return
+        if label in rows and selected in rows:
+            distance = rows.index(label) - rows.index(selected)
+            key = "KEYCODE_DPAD_DOWN" if distance > 0 else "KEYCODE_DPAD_UP"
+            tv.adb("shell", "input", "keyevent", *([key] * abs(distance)))
+            tv.wait_for(screen, lambda current: current["selected"] == [label], label)
+            return
+        want = PROFILE_ORDER.index(label) if label in PROFILE_ORDER else len(PROFILE_ORDER)
+        have = PROFILE_ORDER.index(selected) if selected in PROFILE_ORDER else len(PROFILE_ORDER)
+        tv.press("KEYCODE_DPAD_UP" if want < have else "KEYCODE_DPAD_DOWN")
+    raise AssertionError(f"Could not focus profile row {label!r}")
 
 
 def launch_count():
@@ -103,7 +140,7 @@ def reorder():
     tv.wait_for(tv.resumed_activity, lambda a: a == PILOT_ACTIVITY, "legacy file applied")
     tv.seek_home_tile(A)
     observe("01-before", lambda s: order(s, A, B) and s[1] == [A])
-    capture("mirror-spruce-grid")
+    capture("mirror-lumen-grid")
     hold_and_release("02-held")
     observe("03-released", move_mode)
     tv.press("KEYCODE_DPAD_RIGHT")
@@ -153,7 +190,7 @@ def profile_case(name, predicate):
 def profiles_menu(columns=3):
     tv.seek_home_tile("Layout profile", columns=columns)
     tv.press("KEYCODE_DPAD_CENTER")
-    profile_case("profile-menu", lambda s: s["selected"] == ["Export transfer file"])
+    profile_case("profile-menu", lambda s: s["selected"] == ["Theme"])
 
 
 def choose(label):
@@ -202,7 +239,14 @@ def profiles():
     push_profile(content)
 
     def full_preview(s):
-        return any(f"1. {A}" in t and f"2. {B}" in t and "warm-paper" in t for t in s["visible"])
+        return any(
+            f"1. {A}" in t and f"2. {B}" in t
+            and "Theme: Lumen -> Hearth" in t
+            and "Mode: Dark -> Light" in t
+            and "Layout: Grid -> List" in t
+            and "Rail: Left -> Right" in t
+            for t in s["visible"]
+        )
 
     preview("11-preview", full_preview)
     assert saved == pull("shared_prefs/layout.xml")
@@ -210,7 +254,7 @@ def profiles():
     profile_case("see-on-home-focused", lambda s: [t.lower() for t in s["focused"]] == ["see on home"])
     tv.press("KEYCODE_DPAD_CENTER")
     profile_case("full-home-preview", lambda s: any("Preview only." in t for t in s["visible"]))
-    capture("mirror-warm-paper-preview")
+    capture("mirror-hearth-light-preview")
     tv.press("KEYCODE_DPAD_CENTER")
     profile_case("preview-blocks-launch", lambda s: any("Preview only." in t for t in s["visible"]))
     assert saved == pull("shared_prefs/layout.xml")
@@ -227,11 +271,11 @@ def profiles():
     restart()
     tv.seek_home_tile(B, columns=1)
     observe("14-applied", lambda s: order(s, A, B) and s[1] == [B])
-    capture("mirror-warm-paper-list")
+    capture("mirror-hearth-light-list")
     profiles_menu(columns=1)
     after = export()
     assert after["order"] == [ID_A, ID_B, missing] + [i for i in ids if i not in (ID_A, ID_B)]
-    assert (after["version"], after["theme"], after["layout"]) == (3, "warm-paper", "list")
+    assert (after["version"], after["theme"], after["colorMode"], after["layout"]) == (3, "hearth", "light", "list")
     assert after["railPosition"] == "right"
     applied = pull("shared_prefs/layout.xml")
     for name, bad in [("truncated", '{"version":1,"order":['),
@@ -260,18 +304,65 @@ def profiles():
 
     restart()
     profiles_menu()
-    choose("Undo last import")
+    choose("Undo last change")
     tv.wait_for(tv.resumed_activity, lambda a: a == PILOT_ACTIVITY, "restored layout on Home")
     restart()
     tv.seek_home_tile(A)
     observe("17-undo-reopened", lambda s: order(s, B, A) and s[1] == [A])
     profiles_menu()
     assert export() == before
-    assert "Undo last import" not in screen()["visible"]
+    assert "Undo last change" not in screen()["visible"]
+
+    # Couch quick-settings journey: Theme/Mode toggles -> Export -> Diff Preview -> Apply -> Undo.
+    seek_profile_action("Theme")
+    tv.press("KEYCODE_DPAD_CENTER")
+    profile_case("18-theme-hearth", lambda s: "Theme set to Hearth." in s["visible"]
+                 and "Hearth" in s["visible"] and "Undo last change" in s["visible"])
+    tv.press("KEYCODE_DPAD_LEFT")
+    profile_case("19-theme-back-to-start", lambda s: "Theme set to Lumen." in s["visible"]
+                 and "Lumen" in s["visible"] and "Undo last change" not in s["visible"])
+    tv.press("KEYCODE_DPAD_LEFT")
+    profile_case("20-theme-wrap-filament", lambda s: "Theme set to Filament." in s["visible"]
+                 and "Filament" in s["visible"])
+    tv.press("KEYCODE_DPAD_RIGHT")
+    profile_case("21-theme-wrap-lumen", lambda s: "Theme set to Lumen." in s["visible"])
+    tv.press("KEYCODE_DPAD_RIGHT")
+    profile_case("22-theme-hearth-again", lambda s: "Theme set to Hearth." in s["visible"])
+    seek_profile_action("Mode")
+    tv.press("KEYCODE_DPAD_CENTER")
+    profile_case("23-mode-light", lambda s: "Mode set to Light." in s["visible"] and "Light" in s["visible"])
+    capture("mirror-profile-hearth-light")
+    quick_exported = export()
+    assert (quick_exported["theme"], quick_exported["colorMode"]) == ("hearth", "light"), quick_exported
+
+    glade_dark = dict(quick_exported, theme="glade", colorMode="dark")
+    push_profile(json.dumps(glade_dark, indent=2))
+    preview("24-diff-preview", lambda s: any(
+        "Theme: Hearth -> Glade" in t and "Mode: Light -> Dark" in t and "Unchanged:" in t
+        for t in s["visible"]
+    ))
+    applies()
+    tv.wait_for(tv.resumed_activity, lambda a: a == PILOT_ACTIVITY, "applied glade dark on Home")
+    profiles_menu()
+    profile_case("25-glade-active", lambda s: "Glade" in s["visible"] and "Dark" in s["visible"])
+    choose("Undo last change")
+    tv.wait_for(tv.resumed_activity, lambda a: a == PILOT_ACTIVITY, "undid glade dark to hearth light")
+    profiles_menu()
+    restored_quick = export()
+    assert (restored_quick["theme"], restored_quick["colorMode"]) == ("hearth", "light"), restored_quick
+    assert "Undo last change" not in screen()["visible"]
+
+    # Return to default Lumen Dark so subsequent test suites start cleanly.
+    seek_profile_action("Theme")
+    tv.press("KEYCODE_DPAD_LEFT")
+    profile_case("26-restore-lumen", lambda s: "Theme set to Lumen." in s["visible"])
+    seek_profile_action("Mode")
+    tv.press("KEYCODE_DPAD_RIGHT")
+    profile_case("27-restore-dark", lambda s: "Mode set to Dark." in s["visible"])
     tv.press("KEYCODE_BACK")
     restart()
-    observe("18-settings", lambda s: s[1] == [tv.SETTINGS_ROW])
-    print("Complete exported order restored after restart. Undo consumed.", flush=True)
+    observe("28-settings", lambda s: s[1] == [tv.SETTINGS_ROW])
+    print("Complete exported order, appearance quick settings, diff preview and Undo verified.", flush=True)
 
 
 def main():

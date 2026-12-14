@@ -7,28 +7,35 @@ tags: [android-tv, remote, profiles]
 
 # Offline TV layout profiles
 
-Mirror starts with a Spruce grid of six apps per page. From the first app column, press Left for Device settings, then Down for Layout profile. From either system control, press Right to return to the last app. On a fresh start, Device settings is immediately reachable while the catalog loads. Hold OK on an app to move it. Arrows move within the app area, a fresh OK saves, and Back cancels.
+Mirror starts with a Lumen Dark grid of six apps per page. From the first app column, press Left for Device settings, then Down for Layout profile. From either system control, press Right to return to the last app. On a fresh start, Device settings is immediately reachable while the catalog loads. Hold OK on an app to move it. Arrows move within the app area, a fresh OK saves, and Back cancels.
+
+## On-TV appearance quick settings
+
+Open **Layout profile** to adjust **Theme** (`Lumen`, `Hearth`, `Glade`, `Filament`) and **Mode** (`Dark`, `Light`) directly from the TV remote without leaving the launcher. **Layout profile** uses the same palette tokens and 5% overscan insets as Home, so pressing OK or Left/Right on **Theme** or **Mode** repaints the menu immediately and announces the new setting.
+
+Appearance changes save immediately to the single canonical stored profile and participate in session-aware **Undo last change**. The first change in a menu visit stores the state captured on entry in the Undo slot; cycling back to that starting appearance before leaving restores whatever Undo snapshot existed before the visit.
 
 ## Transfer and edit
 
-Open **Layout profile** and export to a USB drive or other local document provider. Edit a copy on a computer. For example, ask a local assistant to set the theme to `warm-paper` and the layout to `list`, and to keep the component IDs intact.
+Open **Layout profile** and export to a USB drive or other local document provider. Edit a copy on a computer. For example, ask a local assistant to set `theme` to `hearth`, `colorMode` to `light`, and `layout` to `list`, and to keep the component IDs intact.
 
 ```json
 {
   "version": 3,
   "order": [],
-  "theme": "spruce-night",
+  "theme": "lumen",
+  "colorMode": "dark",
   "layout": "grid",
   "railPosition": "left",
   "panels": []
 }
 ```
 
-The other theme is `warm-paper`. The other layout is `list`. In v2, omitting a visual field uses the default for that field. Fill `order` with the complete component IDs from a real export. Installed apps left out of the file follow in their current order. Unavailable v2 entries remain saved for when those apps return. Version 1 files import app order and preserve the active theme and layout. Unavailable IDs in a v1 file are reported and skipped.
+Shipped `theme` values are `lumen` (default), `hearth`, `glade`, and `filament`. Shipped `colorMode` values are `dark` (default) and `light`. The other layout is `list`. Legacy `spruce-night` and `warm-paper` theme names remain readable in stored preferences and imported v2/v3 JSON files: `spruce-night` maps to `glade` with `dark` when `colorMode` is omitted, and `warm-paper` maps to `hearth` with `light` when `colorMode` is omitted. Exports always write canonical `theme` and `colorMode` values. In v2 and v3, omitting a visual field uses the default for that field (`lumen`, `dark`, `grid`, `left`, `top`). Fill `order` with the complete component IDs from a real export. Installed apps left out of the file follow in their current order. Unavailable v2/v3 entries remain saved for when those apps return. Version 1 files import app order and preserve the active theme, color mode, and layout. Unavailable IDs in a v1 file are reported and skipped.
 
-Choose **Preview with file picker** to inspect an edited file. Invalid UTF-8 or JSON, unsupported fields or values, duplicate IDs, and files over 512 KiB are rejected before review. Review the new order and appearance and any unavailable entries. **See on Home** opens a remote-navigable preview. Back returns to review. Cancel leaves the active settings and Undo untouched. Apply rechecks the app catalog and stored profile before writing.
+Choose **Preview with file picker** to inspect an edited file. Invalid UTF-8 or JSON, unsupported fields or values, duplicate IDs, and files over 512 KiB are rejected before review. Review shows explicit `Before -> After` lines for changed fields, added/updated/removed LAN panels alongside their GET URLs and refresh intervals, a compact `Unchanged:` summary (or a match notice when identical), and any unavailable entries. **See on Home** opens a remote-navigable preview. Back returns to review. Cancel stays focused by default and leaves the active settings and Undo untouched. Apply rechecks the app catalog and stored profile before writing.
 
-**Undo last import** restores the prior order and appearance once, including after an app restart. Reset uses the same review and can be undone. A changed couch reorder clears the previous import Undo.
+**Undo last change** restores the prior order and appearance once, including after an app restart. Reset uses the same review and can be undone. A changed couch reorder clears the previous Undo.
 
 ## Debug transfer on TVs without a file picker
 

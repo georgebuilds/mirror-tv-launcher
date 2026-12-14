@@ -6,20 +6,26 @@ import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.text.TextUtils
 import android.util.AtomicFile
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
+import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.ProfileImport
 import java.io.File
 import java.io.IOException
@@ -28,14 +34,31 @@ import java.util.concurrent.Executors
 class ProfileScreen : Activity() {
     private val store by lazy { LayoutStore(this) }
     private val io = Executors.newSingleThreadExecutor()
-    private lateinit var list: ListView
+    private lateinit var root: LinearLayout
+    private lateinit var titleView: TextView
     private lateinit var status: TextView
+    private lateinit var menuContainer: LinearLayout
+    private val rows = linkedMapOf<String, RowBinding>()
+    private var focusedRowId = ROW_THEME
+    private var rebuilding = false
     private var busy = false
+    private var currentProfile = HomeProfile()
+    private var currentUndo: HomeProfile? = null
+    private var sessionStart: HomeProfile? = null
+    private var sessionUndo: HomeProfile? = null
     private var reviewDialog: AlertDialog? = null
     private var homeDialog: Dialog? = null
     private val debugTransfer get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
-    private data class Proposal(
+    private data class RowBinding(
+        val id: String,
+        val card: LinearLayout,
+        val inner: LinearLayout,
+        val label: TextView,
+        val value: TextView?,
+    )
+
+    internal data class Proposal(
         val current: HomeProfile,
         val proposed: HomeProfile,
         val before: List<Target>,
@@ -50,16 +73,85 @@ class ProfileScreen : Activity() {
         private val duplicates = before.groupingBy { it.label }.eachCount()
         val pageCount = ((after.size + unavailable.size - 1).coerceAtLeast(0) / HomeNavigation.PAGE_SIZE) + 1
 
+        private fun panelHeader(panel: HookPanel, status: String? = null): String = buildString {
+            append("• ${panel.title} · ${panel.template.value} · GET every ${panel.refreshSeconds}s")
+            if (status != null) append(" ($status)")
+        }
+
         fun description(page: Int): String = buildString {
-            if (current.appearance != proposed.appearance) {
-                appendLine("Theme: ${proposed.appearance.theme.value}. Layout: ${proposed.appearance.layout.value}. Rail: ${proposed.appearance.railPosition.value}. Panels: ${proposed.appearance.panelPlacement.value}.")
-                appendLine()
+            val changes = mutableListOf<String>()
+            val unchanged = mutableListOf<String>()
+
+            fun diffField(name: String, oldLabel: String, newLabel: String) {
+                if (oldLabel != newLabel) changes += "• $name: $oldLabel -> $newLabel"
+                else unchanged += "$name ($newLabel)"
             }
+
+            diffField("Theme", current.appearance.theme.label, proposed.appearance.theme.label)
+            diffField("Mode", current.appearance.colorMode.label, proposed.appearance.colorMode.label)
+            diffField("Layout", current.appearance.layout.label, proposed.appearance.layout.label)
+            diffField("Rail", current.appearance.railPosition.label, proposed.appearance.railPosition.label)
+            diffField("Panels", current.appearance.panelPlacement.label, proposed.appearance.panelPlacement.label)
+
+            val currentById = current.panels.associateBy { it.id }
+            val proposedById = proposed.panels.associateBy { it.id }
+            val unchangedPanels = mutableListOf<HookPanel>()
+            var panelDetailChanged = false
+
             for (panel in proposed.panels) {
-                appendLine("${panel.title} · ${panel.template.value} · GET every ${panel.refreshSeconds}s")
-                appendLine(panel.source)
+                val prior = currentById[panel.id]
+                when {
+                    prior == null -> {
+                        panelDetailChanged = true
+                        changes += "${panelHeader(panel, "added")}\n  ${panel.source}"
+                    }
+                    prior != panel -> {
+                        panelDetailChanged = true
+                        changes += "${panelHeader(panel, "updated")}\n  ${panel.source}"
+                    }
+                    else -> unchangedPanels += panel
+                }
             }
-            if (current.panels.isNotEmpty() && proposed.panels.isEmpty()) appendLine("Remove LAN panels")
+            val removedPanels = current.panels.filter { it.id !in proposedById }
+            if (current.panels.isNotEmpty() && proposed.panels.isEmpty()) {
+                panelDetailChanged = true
+                changes += "• Remove LAN panels"
+            }
+            for (panel in removedPanels) {
+                panelDetailChanged = true
+                changes += "${panelHeader(panel, "removed")}\n  ${panel.source}"
+            }
+            if (!panelDetailChanged && current.panels != proposed.panels) {
+                changes += "• LAN panel order updated"
+            }
+
+            if (current.order != proposed.order) {
+                changes += "• App order updated"
+            } else {
+                unchanged += "App order"
+            }
+
+            if (changes.isEmpty()) {
+                appendLine("This file matches the current TV layout.")
+            } else {
+                appendLine("Changes from current TV layout:")
+                changes.forEach(::appendLine)
+                if (unchanged.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Unchanged: ${unchanged.joinToString(", ")}")
+                }
+            }
+
+            if (unchangedPanels.isNotEmpty()) {
+                appendLine()
+                appendLine("Unchanged LAN panels:")
+                for (panel in unchangedPanels) {
+                    appendLine(panelHeader(panel))
+                    appendLine("  ${panel.source}")
+                }
+            }
+
+            appendLine()
             if (after.isEmpty()) appendLine("No TV apps installed.")
             val first = page * HomeNavigation.PAGE_SIZE
             val end = minOf(first + HomeNavigation.PAGE_SIZE, after.size + unavailable.size)
@@ -78,51 +170,327 @@ class ProfileScreen : Activity() {
         }.trimEnd()
     }
 
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
+
+    private fun cardDrawable(fill: Int, strokeWidth: Int, strokeColor: Int, radius: Int = 8) = GradientDrawable().apply {
+        cornerRadius = dp(radius).toFloat()
+        setColor(fill)
+        if (strokeWidth > 0) setStroke(dp(strokeWidth), strokeColor)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        list = ListView(this)
-        status = TextView(this).apply {
-            textSize = 20f
+        val screen = resources.displayMetrics
+        val insetX = (screen.widthPixels * .05).toInt()
+        val insetY = (screen.heightPixels * .05).toInt()
+
+        titleView = TextView(this).apply {
+            textSize = 30f
+            setTypeface(null, Typeface.BOLD)
             text = getString(R.string.layout_profile)
-            accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        setContentView(LinearLayout(this).apply {
+        status = TextView(this).apply {
+            textSize = 15f
+            text = getString(R.string.profile_idle_hint)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        menuContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(status)
-            addView(list)
-        })
-        showMenu(canUndo = false)
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isFocusable = false
+            isFocusableInTouchMode = false
+            addView(menuContainer)
+        }
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(insetX, insetY, insetX, insetY)
+            addView(titleView)
+            addView(status, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(4)
+                bottomMargin = dp(12)
+            })
+            addView(scroll, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            ))
+        }
+        setContentView(root)
+        renderMenu()
     }
 
     override fun onResume() {
         super.onResume()
-        if (!busy) runIo("Reading profiles…", store::canUndo) {
-            showMenu(it)
-            status.setText(R.string.layout_profile)
+        if (!busy) runIo("Reading profiles…", store::state) { state ->
+            syncSession(state)
+            renderMenu()
+            status.setText(R.string.profile_idle_hint)
         }
     }
 
-    private fun showMenu(canUndo: Boolean) {
-        val selected = list.selectedItem as? String
-        val actions = mutableListOf<Pair<String, () -> Unit>>()
+    private fun syncSession(state: LayoutStore.State) {
+        if (sessionStart == null || state.active != currentProfile || state.undo != currentUndo) {
+            sessionStart = state.active
+            sessionUndo = state.undo
+        }
+        currentProfile = state.active
+        currentUndo = state.undo
+    }
+
+    private fun addSectionHeader(label: String, palette: HomePalette, topSpacing: Int) {
+        menuContainer.addView(TextView(this).apply {
+            text = label
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(palette.secondaryText)
+            isFocusable = false
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            topMargin = dp(topSpacing)
+            bottomMargin = dp(6)
+        })
+    }
+
+    private fun addMenuRow(
+        id: String,
+        label: String,
+        valueText: String? = null,
+        onActivate: () -> Unit,
+        onStep: ((Int) -> Unit)? = null,
+    ) {
+        val labelView = TextView(this).apply {
+            text = label
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val valueView = valueText?.let { value ->
+            TextView(this).apply {
+                text = value
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(4), dp(12), dp(4))
+            }
+        }
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            addView(labelView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            if (valueView != null) {
+                addView(valueView, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginStart = dp(12) })
+            }
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isClickable = true
+            contentDescription = if (valueText != null) "$label: $valueText" else label
+            addView(inner, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus && !rebuilding) {
+                    focusedRowId = id
+                    decorateRows()
+                }
+            }
+            setOnClickListener {
+                requestFocus()
+                if (!busy) onActivate()
+            }
+            if (onStep != null) {
+                setOnKeyListener { _, keyCode, event ->
+                    when (keyCode) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            if (event.action == KeyEvent.ACTION_DOWN && !busy) onStep(-1)
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (event.action == KeyEvent.ACTION_DOWN && !busy) onStep(1)
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+        }
+        rows[id] = RowBinding(id, card, inner, labelView, valueView)
+        menuContainer.addView(card, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(6) })
+    }
+
+    private fun decorateRows() {
+        val palette = HomePalette.of(currentProfile.appearance)
+        rows.forEach { (id, binding) ->
+            val selected = id == focusedRowId
+            binding.label.isSelected = selected
+            binding.value?.isSelected = false
+            binding.card.background = if (selected) {
+                cardDrawable(palette.surface, strokeWidth = 3, strokeColor = palette.ring)
+            } else {
+                cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border)
+            }
+            binding.inner.background = if (selected) {
+                cardDrawable(palette.ring, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 5)
+            } else {
+                null
+            }
+            binding.label.setTextColor(if (selected) palette.accentText else palette.text)
+            binding.value?.apply {
+                background = cardDrawable(
+                    fill = if (selected) palette.surface else palette.art,
+                    strokeWidth = 1,
+                    strokeColor = palette.border,
+                    radius = 6,
+                )
+                setTextColor(palette.text)
+            }
+        }
+    }
+
+    private fun renderMenu() {
+        rebuilding = true
+        val palette = HomePalette.of(currentProfile.appearance)
+        root.setBackgroundColor(palette.background)
+        titleView.setTextColor(palette.text)
+        status.setTextColor(palette.secondaryText)
+
+        menuContainer.removeAllViews()
+        rows.clear()
+
+        addSectionHeader("APPEARANCE", palette, topSpacing = 0)
+        addMenuRow(
+            id = ROW_THEME,
+            label = "Theme",
+            valueText = currentProfile.appearance.theme.label,
+            onActivate = { stepTheme(1) },
+            onStep = ::stepTheme,
+        )
+        addMenuRow(
+            id = ROW_MODE,
+            label = "Mode",
+            valueText = currentProfile.appearance.colorMode.label,
+            onActivate = ::toggleMode,
+            onStep = { toggleMode() },
+        )
+
+        addSectionHeader("PROFILE FILE", palette, topSpacing = 10)
         if (debugTransfer) {
-            actions += "Export transfer file" to { export(null) }
-            actions += "Preview transfer file" to { load(null) }
+            addMenuRow(ROW_EXPORT_TRANSFER, "Export transfer file", onActivate = { export(null) })
+            addMenuRow(ROW_PREVIEW_TRANSFER, "Preview transfer file", onActivate = { load(null) })
         }
-        actions += "Export with file picker" to { pick(true) }
-        actions += "Preview with file picker" to { pick(false) }
-        if (canUndo) actions += "Undo last import" to ::undoImport
-        actions += "Reset to default layout" to { review(null) }
-        distributionSettings(this)?.let(actions::add)
-        val labels = actions.map { it.first }
-        list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
-        list.setOnItemClickListener { _, _, position, _ -> if (!busy) actions[position].second() }
-        list.requestFocus()
-        list.setSelection(labels.indexOf(selected).coerceAtLeast(0))
+        addMenuRow(ROW_EXPORT_PICKER, "Export with file picker", onActivate = { pick(true) })
+        addMenuRow(ROW_PREVIEW_PICKER, "Preview with file picker", onActivate = { pick(false) })
+        if (currentUndo != null) {
+            addMenuRow(ROW_UNDO, "Undo last change", onActivate = ::undoChange)
+        }
+        addMenuRow(ROW_RESET, "Reset to default layout", onActivate = { review(null) })
+        distributionSettings(this)?.let { (label, action) ->
+            addMenuRow(ROW_DISTRIBUTION, label, onActivate = action)
+        }
+
+        if (focusedRowId !in rows) focusedRowId = ROW_THEME
+        decorateRows()
+        rows[focusedRowId]?.card?.requestFocus()
+        rebuilding = false
     }
 
-    private fun undoImport() = runIo("Restoring layout…", store::undo) { restored ->
-        if (restored) finish() else status.text = "Could not restore the previous layout."
+    private fun stepTheme(delta: Int) {
+        val nextTheme = currentProfile.appearance.theme.step(delta)
+        val nextAppearance = currentProfile.appearance.copy(theme = nextTheme)
+        commitAppearance(nextAppearance, "Theme set to ${nextTheme.label}.")
+    }
+
+    private fun toggleMode() {
+        val nextMode = currentProfile.appearance.colorMode.toggled()
+        val nextAppearance = currentProfile.appearance.copy(colorMode = nextMode)
+        commitAppearance(nextAppearance, "Mode set to ${nextMode.label}.")
+    }
+
+    private fun commitAppearance(nextAppearance: HomeAppearance, announcement: String) {
+        if (busy) return
+        val expected = currentProfile
+        val start = sessionStart ?: expected
+        val nextProfile = expected.copy(appearance = nextAppearance)
+        val undoTarget = if (nextProfile == start) sessionUndo else start
+        busy = true
+        io.execute {
+            val result = runCatching {
+                val saveResult = store.saveAppearance(expected, nextAppearance, undoTarget)
+                val latest = if (saveResult == LayoutStore.Result.SAVED) {
+                    LayoutStore.State(nextProfile, undoTarget)
+                } else {
+                    store.state()
+                }
+                saveResult to latest
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                busy = false
+                result.onSuccess { (saveResult, latest) ->
+                    when (saveResult) {
+                        LayoutStore.Result.SAVED -> {
+                            currentProfile = latest.active
+                            currentUndo = latest.undo
+                            renderMenu()
+                            status.text = announcement
+                        }
+                        LayoutStore.Result.CHANGED -> {
+                            sessionStart = latest.active
+                            sessionUndo = latest.undo
+                            currentProfile = latest.active
+                            currentUndo = latest.undo
+                            renderMenu()
+                            status.text = "Profile changed elsewhere. Updated view."
+                        }
+                        LayoutStore.Result.FAILED -> {
+                            status.text = "Profile error: Could not save appearance."
+                        }
+                    }
+                }.onFailure {
+                    status.text = "Profile error: ${it.localizedMessage ?: "Could not save appearance."}"
+                }
+            }
+        }
+    }
+
+    private fun undoChange() = runIo("Restoring layout…", {
+        val restored = store.undo()
+        restored to if (restored) null else store.state()
+    }) { (restored, state) ->
+        if (restored) {
+            finish()
+        } else {
+            state?.let {
+                sessionStart = it.active
+                sessionUndo = it.undo
+                currentProfile = it.active
+                currentUndo = it.undo
+                renderMenu()
+            }
+            status.text = "Could not restore the previous layout."
+        }
     }
 
     private fun pick(export: Boolean) {
@@ -220,7 +588,7 @@ class ProfileScreen : Activity() {
         changed: Boolean = false,
         saveFailed: Boolean = false,
     ) {
-        status.setText(R.string.layout_profile)
+        status.setText(R.string.profile_idle_hint)
         val dialog = AlertDialog.Builder(this)
             .setTitle(when {
                 saveFailed -> "Could not save. Review and retry."
@@ -233,7 +601,12 @@ class ProfileScreen : Activity() {
             .setPositiveButton("Apply") { _, _ -> apply(imported, candidate) }
             .create()
         reviewDialog = dialog
-        dialog.setOnDismissListener { reviewDialog = null }
+        dialog.setOnDismissListener {
+            reviewDialog = null
+            if (!isFinishing && !isDestroyed && !busy) {
+                rows[focusedRowId]?.card?.requestFocus()
+            }
+        }
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { showHome(candidate) }
@@ -242,10 +615,10 @@ class ProfileScreen : Activity() {
     private fun reviewBody(candidate: Proposal): LinearLayout {
         val message = TextView(this).apply {
             textSize = 16f
-            accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         val scroll = ScrollView(this).apply { addView(message) }
-        val padding = (24 * resources.displayMetrics.density).toInt()
+        val padding = dp(24)
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padding, 0, padding, 0)
@@ -283,17 +656,27 @@ class ProfileScreen : Activity() {
         val latest = proposal(imported)
         val result = if (candidate.matches(latest)) store.apply(latest.current, latest.proposed)
             else LayoutStore.Result.CHANGED
-        result to latest
-    }) { (result, latest) ->
+        Triple(result, latest, store.state())
+    }) { (result, latest, state) ->
         when (result) {
             LayoutStore.Result.SAVED -> {
                 if (latest.proposed.panels.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 37 &&
                     checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    syncSession(state)
+                    renderMenu()
                     requestPermissions(arrayOf(android.Manifest.permission.ACCESS_LOCAL_NETWORK), 37)
                 } else finish()
             }
-            LayoutStore.Result.CHANGED -> reviewAfterChange(imported, latest)
-            LayoutStore.Result.FAILED -> showReview(imported, latest, saveFailed = true)
+            LayoutStore.Result.CHANGED -> {
+                syncSession(state)
+                renderMenu()
+                reviewAfterChange(imported, latest)
+            }
+            LayoutStore.Result.FAILED -> {
+                syncSession(state)
+                renderMenu()
+                showReview(imported, latest, saveFailed = true)
+            }
         }
     }
 
@@ -354,5 +737,17 @@ class ProfileScreen : Activity() {
         reviewDialog?.dismiss()
         io.shutdown()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val ROW_THEME = "theme"
+        const val ROW_MODE = "mode"
+        const val ROW_EXPORT_TRANSFER = "export_transfer"
+        const val ROW_PREVIEW_TRANSFER = "preview_transfer"
+        const val ROW_EXPORT_PICKER = "export_picker"
+        const val ROW_PREVIEW_PICKER = "preview_picker"
+        const val ROW_UNDO = "undo"
+        const val ROW_RESET = "reset"
+        const val ROW_DISTRIBUTION = "distribution"
     }
 }

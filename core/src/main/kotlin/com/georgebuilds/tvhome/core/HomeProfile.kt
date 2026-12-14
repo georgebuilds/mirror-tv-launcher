@@ -1,17 +1,36 @@
 package com.georgebuilds.tvhome.core
 
-enum class HomeTheme(val value: String) {
-    SPRUCE_NIGHT("spruce-night"),
-    WARM_PAPER("warm-paper"),
+enum class HomeTheme(val value: String, val label: String) {
+    LUMEN("lumen", "Lumen"),
+    HEARTH("hearth", "Hearth"),
+    GLADE("glade", "Glade"),
+    FILAMENT("filament", "Filament");
+
+    fun step(delta: Int): HomeTheme = entries[Math.floorMod(ordinal + delta, entries.size)]
 }
 
-enum class HomeLayout(val value: String, val columns: Int) {
-    GRID("grid", 3),
-    LIST("list", 1),
+enum class HomeColorMode(val value: String, val label: String) {
+    DARK("dark", "Dark"),
+    LIGHT("light", "Light");
+
+    fun toggled(): HomeColorMode = if (this == DARK) LIGHT else DARK
 }
 
-enum class RailPosition(val value: String) { LEFT("left"), RIGHT("right") }
-enum class PanelPlacement(val value: String) { TOP("top"), RAIL("rail") }
+enum class HomeLayout(val value: String, val columns: Int, val label: String) {
+    GRID("grid", 3, "Grid"),
+    LIST("list", 1, "List"),
+}
+
+enum class RailPosition(val value: String, val label: String) {
+    LEFT("left", "Left"),
+    RIGHT("right", "Right"),
+}
+
+enum class PanelPlacement(val value: String, val label: String) {
+    TOP("top", "Top"),
+    RAIL("rail", "In rail"),
+}
+
 enum class PanelTemplate(val value: String) { AGENDA("agenda"), CHIPS("chips") }
 
 data class HookPanel(
@@ -23,7 +42,8 @@ data class HookPanel(
 )
 
 data class HomeAppearance(
-    val theme: HomeTheme = HomeTheme.SPRUCE_NIGHT,
+    val theme: HomeTheme = HomeTheme.LUMEN,
+    val colorMode: HomeColorMode = HomeColorMode.DARK,
     val layout: HomeLayout = HomeLayout.GRID,
     val railPosition: RailPosition = RailPosition.LEFT,
     val panelPlacement: PanelPlacement = PanelPlacement.TOP,
@@ -37,7 +57,15 @@ data class HomeProfile(
 
 data class ProfileImport(val order: List<String>, val appearance: HomeAppearance?, val panels: List<HookPanel> = emptyList()) {
     fun propose(active: HomeProfile, installedIds: List<String>): HomeProfile {
-        return HomeProfile(mergeOrder(active, installedIds), appearance ?: HomeAppearance(active.appearance.theme, active.appearance.layout), panels)
+        return HomeProfile(
+            mergeOrder(active, installedIds),
+            appearance ?: HomeAppearance(
+                theme = active.appearance.theme,
+                colorMode = active.appearance.colorMode,
+                layout = active.appearance.layout,
+            ),
+            panels,
+        )
     }
 
     fun mergeOrder(active: HomeProfile, installedIds: List<String>): List<String> {

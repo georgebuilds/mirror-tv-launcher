@@ -1,15 +1,16 @@
 package com.georgebuilds.tvhome.pilot
 
-import com.georgebuilds.tvhome.core.HookPanel
-import com.georgebuilds.tvhome.core.PanelPlacement
-import com.georgebuilds.tvhome.core.RailPosition
 import android.util.JsonReader
 import android.util.JsonToken
 import com.georgebuilds.tvhome.core.HomeAppearance
+import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.HookPanel
+import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.RailPosition
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -18,6 +19,23 @@ import java.nio.ByteBuffer
 
 internal object LayoutProfile {
     private const val MAX_BYTES = 512 * 1024
+
+    private data class ResolvedTheme(val theme: HomeTheme, val defaultMode: HomeColorMode)
+
+    private fun resolveTheme(value: String): ResolvedTheme = when (value) {
+        "spruce-night" -> ResolvedTheme(HomeTheme.GLADE, HomeColorMode.DARK)
+        "warm-paper" -> ResolvedTheme(HomeTheme.HEARTH, HomeColorMode.LIGHT)
+        else -> {
+            val theme = HomeTheme.entries.firstOrNull { it.value == value }
+                ?: throw IllegalArgumentException("Unknown theme.")
+            ResolvedTheme(theme, HomeColorMode.DARK)
+        }
+    }
+
+    private fun resolveColorMode(value: String): HomeColorMode =
+        HomeColorMode.entries.firstOrNull { it.value == value }
+            ?: throw IllegalArgumentException("Unknown color mode.")
+
     private fun isComponent(id: String): Boolean {
         val parts = id.split('/')
         return parts.size == 2 && parts.all { part ->
@@ -32,6 +50,7 @@ internal object LayoutProfile {
         .put("version", 3)
         .put("order", JSONArray(profile.order))
         .put("theme", profile.appearance.theme.value)
+        .put("colorMode", profile.appearance.colorMode.value)
         .put("layout", profile.appearance.layout.value)
         .put("railPosition", profile.appearance.railPosition.value)
         .apply { if (profile.appearance.panelPlacement != PanelPlacement.TOP) put("panelPlacement", profile.appearance.panelPlacement.value) }
@@ -42,13 +61,24 @@ internal object LayoutProfile {
 
     fun readStored(document: JSONObject): HomeProfile {
         val order = document.getJSONArray("order")
+        val resolvedTheme = if (document.has("theme") && !document.isNull("theme")) {
+            resolveTheme(document.getString("theme"))
+        } else {
+            ResolvedTheme(HomeTheme.LUMEN, HomeColorMode.DARK)
+        }
+        val colorMode = if (document.has("colorMode") && !document.isNull("colorMode")) {
+            resolveColorMode(document.getString("colorMode"))
+        } else {
+            resolvedTheme.defaultMode
+        }
         return HomeProfile(
             List(order.length(), order::getString),
             HomeAppearance(
-                HomeTheme.entries.first { it.value == document.getString("theme") },
-                HomeLayout.entries.first { it.value == document.getString("layout") },
-                RailPosition.entries.first { it.value == document.optString("railPosition", "left") },
-                PanelPlacement.entries.first { it.value == document.optString("panelPlacement", "top") },
+                theme = resolvedTheme.theme,
+                colorMode = colorMode,
+                layout = HomeLayout.entries.first { it.value == document.getString("layout") },
+                railPosition = RailPosition.entries.first { it.value == document.optString("railPosition", "left") },
+                panelPlacement = PanelPlacement.entries.first { it.value == document.optString("panelPlacement", "top") },
             ),
             document.optJSONArray("panels")?.let { JsonReader(it.toString().reader()).use(PanelJson::panels) }.orEmpty(),
         )
@@ -87,7 +117,8 @@ internal object LayoutProfile {
         checkStrings(source)
         val ids = linkedSetOf<String>()
         var version = 0
-        var theme: HomeTheme? = null
+        var resolvedTheme: ResolvedTheme? = null
+        var colorMode: HomeColorMode? = null
         var layout: HomeLayout? = null
         var rail = RailPosition.LEFT
         var placement = PanelPlacement.TOP
@@ -131,9 +162,11 @@ internal object LayoutProfile {
                     "panels" -> panels = PanelJson.panels(reader)
                     "theme" -> {
                         require(reader.peek() == JsonToken.STRING) { "Expected a theme name." }
-                        val value = reader.nextString()
-                        theme = HomeTheme.entries.firstOrNull { it.value == value }
-                            ?: throw IllegalArgumentException("Unknown theme.")
+                        resolvedTheme = resolveTheme(reader.nextString())
+                    }
+                    "colorMode" -> {
+                        require(reader.peek() == JsonToken.STRING) { "Expected a color mode name." }
+                        colorMode = resolveColorMode(reader.nextString())
                     }
                     "layout" -> {
                         require(reader.peek() == JsonToken.STRING) { "Expected a layout name." }
@@ -148,9 +181,16 @@ internal object LayoutProfile {
             require(version != 0 && "order" in fields && reader.peek() == JsonToken.END_DOCUMENT) { "Incomplete profile." }
         }
         require(version == 3 || fields.none { it == "railPosition" || it == "panels" || it == "panelPlacement" }) { "Panels, placement and rail position require v3." }
-        require(version != 1 || (theme == null && layout == null)) { "Version 1 accepts app order only." }
+        require(version != 1 || (resolvedTheme == null && colorMode == null && layout == null)) { "Version 1 accepts app order only." }
+        val effectiveTheme = resolvedTheme ?: ResolvedTheme(HomeTheme.LUMEN, HomeColorMode.DARK)
         val appearance = if (version == 1) null
-            else HomeAppearance(theme ?: HomeTheme.SPRUCE_NIGHT, layout ?: HomeLayout.GRID, rail, placement)
+            else HomeAppearance(
+                theme = effectiveTheme.theme,
+                colorMode = colorMode ?: effectiveTheme.defaultMode,
+                layout = layout ?: HomeLayout.GRID,
+                railPosition = rail,
+                panelPlacement = placement,
+            )
         return ProfileImport(ids.toList(), appearance, panels)
     }
 }

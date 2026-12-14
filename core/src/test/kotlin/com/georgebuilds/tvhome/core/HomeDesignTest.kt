@@ -72,7 +72,7 @@ class HomeDesignTest {
     }
 
     @Test fun versionOneReordersWithoutChangingAppearanceOrAddingUnavailableIds() {
-        val appearance = HomeAppearance(HomeTheme.WARM_PAPER, HomeLayout.LIST)
+        val appearance = HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT, HomeLayout.LIST)
         val active = HomeProfile(listOf("a", "temporarily-unavailable", "b"), appearance)
         val result = ProfileImport(listOf("missing", "b"), null).propose(active, listOf("a", "b", "new"))
         assertEquals(HomeProfile(listOf("b", "temporarily-unavailable", "a", "new"), appearance), result)
@@ -80,12 +80,25 @@ class HomeDesignTest {
 
     @Test fun versionTwoChangesAppearanceAndKeepsRequestedUnavailableIds() {
         val active = HomeProfile(listOf("a", "dormant", "restore"))
-        val result = ProfileImport(listOf("restore", "future", "b"), HomeAppearance(HomeTheme.WARM_PAPER))
+        val result = ProfileImport(listOf("restore", "future", "b"), HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT))
             .propose(active, listOf("a", "b", "c"))
         assertEquals(listOf("restore", "dormant", "future", "b", "a", "c"), result.order)
-        assertEquals("warm-paper", result.appearance.theme.value)
+        assertEquals("hearth", result.appearance.theme.value)
+        assertEquals("light", result.appearance.colorMode.value)
         assertEquals("grid", result.appearance.layout.value)
-        assertEquals("spruce-night", active.appearance.theme.value)
+        assertEquals("lumen", active.appearance.theme.value)
+        assertEquals("dark", active.appearance.colorMode.value)
         assertEquals("list", HomeLayout.LIST.value)
+    }
+
+    @Test fun shippedThemesCycleInBothDirectionsAndModesToggle() {
+        assertEquals(HomeTheme.HEARTH, HomeTheme.LUMEN.step(1))
+        assertEquals(HomeTheme.GLADE, HomeTheme.HEARTH.step(1))
+        assertEquals(HomeTheme.FILAMENT, HomeTheme.GLADE.step(1))
+        assertEquals(HomeTheme.LUMEN, HomeTheme.FILAMENT.step(1))
+        assertEquals(HomeTheme.FILAMENT, HomeTheme.LUMEN.step(-1))
+        assertEquals(HomeTheme.GLADE, HomeTheme.FILAMENT.step(-1))
+        assertEquals(HomeColorMode.LIGHT, HomeColorMode.DARK.toggled())
+        assertEquals(HomeColorMode.DARK, HomeColorMode.LIGHT.toggled())
     }
 }
