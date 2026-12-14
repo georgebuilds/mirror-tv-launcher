@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="home_setup_card" type="id" />
+    <item name="home_setup_primary" type="id" />
+    <item name="home_setup_skip" type="id" />
+</resources>

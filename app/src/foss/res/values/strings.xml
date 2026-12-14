@@ -2,6 +2,17 @@
     <string name="home_button_name">Mirror Home button</string>
     <string name="home_button_description">Android sends remote key events to this service. Only Home opens Mirror. Other keys pass through. Turn this service off here to restore normal Home behavior.</string>
     <string name="home_button_off">Home button override · Off · Open Accessibility settings</string>
+    <string name="home_button_waiting">Home button override · Waiting · Open Accessibility settings</string>
     <string name="home_button_on">Home button override · On · Open Accessibility settings</string>
     <string name="home_button_unavailable">Open Device settings and find Accessibility on this TV.</string>
+    <string name="home_button_test_title">Press Home once to test.</string>
+    <string name="home_button_test_body">If %1$s opens instead, turn on Mirror Home button. Reopen Mirror from Apps.</string>
+    <string name="home_button_test_default_oem">the TV\'s Home screen</string>
+    <string name="home_button_test_step">Select Mirror Home button → On.</string>
+    <string name="home_button_open_accessibility">Open Accessibility Settings</string>
+    <string name="home_button_waiting_title">Waiting for Mirror Home button</string>
+    <string name="home_button_waiting_timeout_title">Mirror Home button hasn\'t connected yet</string>
+    <string name="home_button_waiting_body">You can use your apps while Android connects.</string>
+    <string name="home_button_reopen_test">Open Home button test</string>
+    <string name="home_button_restricted_help">If Android blocks the switch, review who supplied Mirror. If you trust that source, open Settings → Apps → Mirror → More → Allow restricted settings, if your TV offers it. Return to Accessibility and choose Mirror Home button.</string>
 </resources>

@@ -15,6 +15,7 @@ import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeNavigation
+import com.georgebuilds.tvhome.core.HomeSetupSpace
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelPlacement
@@ -23,7 +24,7 @@ import java.util.function.IntConsumer
 
 /** One TV surface for Home and the read-only profile preview. */
 internal class HomeView(context: Context) : LinearLayout(context) {
-    private data class Tile(val view: View, val label: TextView)
+    private data class Tile(val view: View, val label: TextView, val fill: Int)
 
     private class BannerFrame(context: Context) : FrameLayout(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -75,6 +76,12 @@ internal class HomeView(context: Context) : LinearLayout(context) {
 
     private val title = text(30f, bold = true)
     private val hint = text(15f)
+    private val setupCard = LinearLayout(context).apply {
+        id = R.id.home_setup_card
+        orientation = VERTICAL
+        visibility = GONE
+        isFocusable = false
+    }
     private val body = LinearLayout(context)
     private val controlRail = LinearLayout(context).apply { orientation = VERTICAL }
     private val appArea = LinearLayout(context).apply { orientation = VERTICAL }
@@ -84,21 +91,69 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private val counter = text(15f).apply { gravity = Gravity.END }
     private val tiles = mutableMapOf<Int, Tile>()
     private var palette = HomePalette.of(HomeTheme.LUMEN, HomeColorMode.DARK)
+    private var currentSetupContent: HomeSetupCardContent? = null
+    private var currentSetupDeferrable = true
+    private var currentLayout = HomeLayout.GRID
+    private var currentTopPanelCount = 0
+    private var setupDeferred = false
     private var focus = HomeNavigation.SETTINGS
     private var moving = false
     private var rebuilding = false
     var onFocus = IntConsumer {}
     var onActivate = IntConsumer {}
+    var onSetupDeferred: (() -> Unit)? = null
     val focusedIndex get() = focus
+    val isSetupCardVisible get() = currentSetupContent != null && !setupDeferred && setupCard.visibility == VISIBLE
 
     init {
         orientation = VERTICAL
         addView(title)
         addView(hint)
+        addView(setupCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         body.layoutDirection = View.LAYOUT_DIRECTION_LTR
         addView(panelRow)
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
         addView(counter)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (currentSetupContent != null && currentSetupDeferrable &&
+            MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+            setupCard.visibility = VISIBLE
+            val availableWidth = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+            val widthSpec = MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.AT_MOST)
+            val exactWidthSpec = MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.EXACTLY)
+            val unspecified = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            title.measure(exactWidthSpec, unspecified)
+            hint.measure(exactWidthSpec, unspecified)
+            setupCard.measure(exactWidthSpec, unspecified)
+            panelRow.measure(exactWidthSpec, unspecified)
+            counter.measure(widthSpec, unspecified)
+            val availableHeight = (MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom).coerceAtLeast(0)
+            val headerAndFooter = title.measuredHeight + hint.measuredHeight + counter.measuredHeight + dp(12)
+            val cardHeight = setupCard.measuredHeight + dp(8)
+            val topPanelsHeight = if (panelRow.childCount > 0) panelRow.measuredHeight else 0
+            val fits = HomeSetupSpace.fits(
+                availableHeightPx = availableHeight,
+                headerAndFooterPx = headerAndFooter,
+                cardPx = cardHeight,
+                topPanelsPx = topPanelsHeight,
+                topPanelCount = currentTopPanelCount,
+                layout = currentLayout,
+                density = resources.displayMetrics.density,
+                fontScale = resources.configuration.fontScale,
+            )
+            if (!fits) {
+                setupCard.visibility = GONE
+                if (!setupDeferred) {
+                    setupDeferred = true
+                    post { onSetupDeferred?.invoke() }
+                }
+            } else {
+                setupDeferred = false
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
@@ -181,16 +236,91 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 onActivate.accept(index)
             }
         }
-        tiles[index] = Tile(card, labelView)
+        tiles[index] = Tile(card, labelView, palette.surface)
         return card
+    }
+
+    private fun addSetupAction(index: Int, viewId: Int, label: String): View {
+        val labelView = text(16f, bold = true).apply {
+            text = label
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val button = LinearLayout(context).apply {
+            id = viewId
+            orientation = HORIZONTAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isClickable = true
+            contentDescription = label
+            addView(labelView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus && !rebuilding) {
+                    focus = index
+                    onFocus.accept(index)
+                    decorate()
+                }
+            }
+            setOnClickListener {
+                requestFocus()
+                onActivate.accept(index)
+            }
+        }
+        tiles[index] = Tile(button, labelView, palette.art)
+        return button
+    }
+
+    private fun renderSetupCard(content: HomeSetupCardContent?, deferrable: Boolean) {
+        setupCard.removeAllViews()
+        currentSetupContent = content
+        currentSetupDeferrable = deferrable
+        setupDeferred = false
+        if (content == null) {
+            setupCard.visibility = GONE
+            return
+        }
+        setupCard.background = surface(palette.surface)
+        setupCard.setPadding(dp(12), dp(8), dp(12), dp(8))
+        setupCard.addView(text(18f, bold = true).apply {
+            text = content.title
+            setTextColor(palette.text)
+            if (content.politeAnnouncement) {
+                accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+        })
+        for (line in content.lines) {
+            setupCard.addView(
+                text(15f).apply {
+                    text = line
+                    setTextColor(palette.secondaryText)
+                },
+                LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) },
+            )
+        }
+        val actions = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            addView(
+                addSetupAction(HomeNavigation.SETUP_PRIMARY, R.id.home_setup_primary, content.primaryLabel),
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) },
+            )
+            addView(
+                addSetupAction(HomeNavigation.SETUP_SKIP, R.id.home_setup_skip, content.skipLabel),
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT),
+            )
+        }
+        setupCard.addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        setupCard.visibility = VISIBLE
     }
 
     private fun decorate() {
         tiles.forEach { (index, tile) ->
             val selected = index == focus
-            tile.view.background = surface(palette.surface, selected)
+            tile.view.background = surface(tile.fill, selected)
             tile.label.setTextColor(if (selected) palette.accentText else palette.text)
-            tile.label.setBackgroundColor(if (selected) palette.ring else palette.surface)
+            tile.label.setBackgroundColor(if (selected) palette.ring else tile.fill)
         }
     }
 
@@ -290,10 +420,13 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         message: String,
         preview: Boolean = false,
         panels: List<HookPanel> = emptyList(),
+        setupContent: HomeSetupCardContent? = null,
+        setupDeferrable: Boolean = true,
     ) {
         rebuilding = true
         focus = selected
         moving = isMoving
+        currentLayout = appearance.layout
         palette = HomePalette.of(appearance)
         val screen = resources.displayMetrics
         val insetX = (screen.widthPixels * .05).toInt()
@@ -310,6 +443,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         counter.setTextColor(palette.secondaryText)
         panelRow.removeAllViews()
         val inRail = appearance.panelPlacement == PanelPlacement.RAIL && panels.isNotEmpty()
+        currentTopPanelCount = if (inRail) 0 else panels.size
         body.removeAllViews()
         val left = appearance.railPosition == RailPosition.LEFT
         val railParams = LayoutParams(0, LayoutParams.MATCH_PARENT, if (inRail) 1.6f else 1f).apply {
@@ -319,6 +453,8 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         body.addView(appArea, LayoutParams(0, LayoutParams.MATCH_PARENT, 3f))
         if (!left) body.addView(controlRail, railParams)
         tiles.clear()
+        val visibleSetup = if (preview || isMoving) null else setupContent
+        renderSetupCard(visibleSetup, setupDeferrable)
         controlRail.removeAllViews()
         appArea.removeAllViews()
         controlRail.addView(
