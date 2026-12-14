@@ -11,6 +11,10 @@ FIXTURE = "com.georgebuilds.tvhome.fixture"
 FIXTURE_ROW = "TV Pilot Return Fixture"
 FIXTURE_SCREEN = "TV Pilot Return Fixture is open"
 SETTINGS_ROW = "Device settings"
+SETUP_IDS = (
+    f"{PILOT}:id/home_setup_primary",
+    f"{PILOT}:id/home_setup_skip",
+)
 DUMP = "/data/local/tmp/tvhome-app-return.xml"
 
 
@@ -56,7 +60,14 @@ def window_nodes():
 def home_tiles():
     return [node for node in window_nodes()
             if node.get("package") == PILOT and node.get("focusable") == "true"
-            and node.get("content-desc")]
+            and node.get("content-desc") and node.get("resource-id") not in SETUP_IDS]
+
+
+def focused_node():
+    for node in window_nodes():
+        if node.get("package") == PILOT and node.get("focused") == "true":
+            return node.get("resource-id"), node.get("content-desc")
+    return None
 
 
 def selected_row():
@@ -113,6 +124,11 @@ def seek_home_tile(target, columns=3):
     # Scan to the first page without relying on an installed app's name.
     for _ in range(100):
         press("KEYCODE_DPAD_UP")
+        focused = wait_for(focused_node, lambda item: item is not None, "focus after UP")
+        if focused[0] in SETUP_IDS:
+            press("KEYCODE_DPAD_DOWN")
+            wait_for(selected_row, lambda value: value not in (*controls, None), "app focus after leaving setup card")
+            break
         new_apps, new_selected = focused_app()
         if (apps, selected) == (new_apps, new_selected):
             break

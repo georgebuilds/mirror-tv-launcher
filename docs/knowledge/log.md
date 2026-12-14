@@ -2,6 +2,7 @@
 
 ## 2026-12-14
 
+- Implemented minimum-click Home-button onboarding across `:core` and both app flavors: narrow `MAIN`/`HOME` and `HOME_SETTINGS` manifest `<queries>`, read-only Home resolution and API 29+ `RoleManager` snapshotting, a 100%-covered pure JVM routing decision engine, an optional Home setup card above the rail and apps styled in `HomePalette` tokens with D-pad/Back focus contracts and space deferral, isolated app-private Skip and FOSS-only binding/revocation state, manual Home setup in **Layout profile**, and expanded debug plus release APK isolation checks in [pilot architecture](pilot.md) and [offline layout profiles](layout-profile.md).
 - Shipped Mirror's four built-in themes (`lumen`, `hearth`, `glade`, `filament`) with orthogonal `dark` and `light` modes, inline Theme and Mode quick settings in a themed Layout profile screen with session-aware Undo, diff-aware layout review, and in-place compatibility for legacy `spruce-night` and `warm-paper` profiles in [offline layout profiles](layout-profile.md).
 
 ## 2026-12-13

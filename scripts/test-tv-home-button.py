@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a hardware-style Home event on one disposable CI TV image."""
+"""Exercise Home-button onboarding and hardware-style Home events on one disposable CI TV image."""
 import importlib.util
 import json
 import os
@@ -19,6 +19,8 @@ if os.environ["PILOT_TEST_AVD"] != tv.adb("emu", "avd", "name").splitlines()[0]:
 service = tv.PILOT + "/.HomeButtonService"
 home = tv.PILOT + "/.HomeScreen"
 fixture = tv.FIXTURE + "/.FixtureScreen"
+SETUP_PRIMARY_ID = tv.SETUP_IDS[0]
+SETUP_SKIP_ID = tv.SETUP_IDS[1]
 
 
 def foreground(activity):
@@ -26,7 +28,22 @@ def foreground(activity):
     tv.wait_for(tv.resumed_activity, lambda value: value == activity, activity)
 
 
-def check_menu(status):
+def restart_home():
+    tv.adb("shell", "am", "force-stop", tv.PILOT)
+    tv.adb("shell", "am", "start", "-W", "-n", home)
+    tv.wait_for(tv.resumed_activity, lambda value: value == home, home)
+    tv.wait_for(tv.selected_row, lambda value: value == tv.SETTINGS_ROW, "Device settings focus on launch")
+
+
+def setup_card_ids():
+    return {
+        node.get("resource-id")
+        for node in tv.window_nodes()
+        if node.get("package") == tv.PILOT and node.get("resource-id") in tv.SETUP_IDS
+    }
+
+
+def check_menu(status, open_settings=True):
     foreground(home)
     tv.seek_home_tile("Layout profile")
     tv.press("KEYCODE_DPAD_CENTER")
@@ -37,12 +54,15 @@ def check_menu(status):
                      if node.get("selected") == "true" and node.get("text")), None)
 
     label = f"Home button override · {status} · Open Accessibility settings"
-    for _ in range(12):
+    for _ in range(14):
         if selected() == label:
             break
         tv.press("KEYCODE_DPAD_DOWN")
     else:
         raise AssertionError(f"Could not focus {label}")
+    if not open_settings:
+        print(f"Remote confirmed {label} in Layout profile.", flush=True)
+        return
     action = "android.settings.ACCESSIBILITY_SETTINGS"
     component = tv.adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a", action).splitlines()[-1]
     if "/" not in component:
@@ -111,6 +131,24 @@ if stock == home:
     raise AssertionError("This image already defaults to Mirror")
 print(f"API {api} virtual remote Home with service off resumed {stock}", flush=True)
 
+# Fresh launch keeps Device settings focused and exposes the optional Home-setup card above the rail.
+restart_home()
+tv.wait_for(setup_card_ids, lambda ids: set(tv.SETUP_IDS).issubset(ids), "setup card actions on fresh launch")
+tv.press("KEYCODE_DPAD_UP")
+tv.wait_for(tv.focused_node, lambda item: item is not None and item[0] == SETUP_PRIMARY_ID, "setup primary focus")
+tv.press("KEYCODE_DPAD_RIGHT")
+tv.wait_for(tv.focused_node, lambda item: item is not None and item[0] == SETUP_SKIP_ID, "setup skip focus")
+tv.press("KEYCODE_DPAD_LEFT")
+tv.wait_for(tv.focused_node, lambda item: item is not None and item[0] == SETUP_PRIMARY_ID, "return to primary focus")
+tv.press("KEYCODE_DPAD_DOWN")
+tv.wait_for(tv.selected_row, lambda value: value == tv.SETTINGS_ROW, "Down returns to Device settings")
+tv.press("KEYCODE_DPAD_UP")
+tv.wait_for(tv.focused_node, lambda item: item is not None and item[0] == SETUP_PRIMARY_ID, "re-enter setup card")
+tv.press("KEYCODE_BACK")
+tv.wait_for(setup_card_ids, lambda ids: not ids, "Back dismisses card for this visit")
+tv.wait_for(tv.selected_row, lambda value: value == tv.SETTINGS_ROW, "Back restores Device settings")
+print("Setup card D-pad navigation and visit-only Back dismissal verified.", flush=True)
+
 # Opt in while the service's system Settings page is foreground, then reopen
 # Mirror and launch the fixture by D-pad as a TV user would after opting in.
 check_menu("Off")
@@ -118,6 +156,8 @@ try:
     tv.adb("shell", "settings", "put", "secure", "enabled_accessibility_services", service)
     tv.adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
     tv.wait_for(service_running, bool, "OS service binding")
+    foreground(home)
+    tv.wait_for(setup_card_ids, lambda ids: not ids, "setup card removed once service binds")
     check_menu("On")
     foreground(home)
     tv.seek_home_tile(tv.FIXTURE_ROW)
@@ -127,13 +167,17 @@ try:
     remote_home()
     tv.wait_for(tv.resumed_activity, lambda value: value == home, "Mirror after remote Home")
     tv.wait_for(tv.selected_row, lambda value: value == tv.FIXTURE_ROW, "restored fixture tile")
-    print("Enabled service returned from fixture to Mirror and restored focus.", flush=True)
+    print("Enabled service cleared setup card, returned from fixture to Mirror, and restored focus.", flush=True)
 finally:
     restore("enabled_accessibility_services", services)
     restore("accessibility_enabled", master)
 
 tv.wait_for(service_running, lambda active: not active, "OS unbinding")
+restart_home()
+time.sleep(1)
+assert not setup_card_ids(), "Revoked FOSS service must not renew automatic setup prompts"
+check_menu("Off", open_settings=False)
 foreground(fixture)
 remote_home()
 tv.wait_for(tv.resumed_activity, lambda value: value == stock, "native Home after disable")
-print(f"Home after disable resumed {stock}")
+print(f"Revocation retired automatic prompt, cleared On status, and Home after disable resumed {stock}")
