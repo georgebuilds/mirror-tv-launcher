@@ -2,6 +2,7 @@ package com.georgebuilds.tvhome.pilot
 
 import android.content.Context
 import android.os.Looper
+import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeProfile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -9,6 +10,7 @@ import org.json.JSONObject
 internal class LayoutStore(context: Context) {
     private val prefs by lazy { context.applicationContext.getSharedPreferences("layout", Context.MODE_PRIVATE) }
     private data class Snapshot(val active: HomeProfile, val undo: HomeProfile?)
+    data class State(val active: HomeProfile, val undo: HomeProfile?)
     enum class Result { SAVED, CHANGED, FAILED }
 
     private companion object {
@@ -80,7 +82,13 @@ internal class LayoutStore(context: Context) {
         return false
     }
 
+    fun state(): State = transaction {
+        val current = read()
+        State(current.active, current.undo)
+    }
+
     fun active(): HomeProfile = transaction { read().active }
+    fun undoSnapshot(): HomeProfile? = transaction { read().undo }
     fun canUndo(): Boolean = transaction { read().undo != null }
 
     fun apply(expected: HomeProfile, proposed: HomeProfile): Result = transaction {
@@ -99,6 +107,21 @@ internal class LayoutStore(context: Context) {
             expected != current.active -> Result.CHANGED
             order == current.active.order -> Result.SAVED
             write(Snapshot(current.active.copy(order = order), null)) -> Result.SAVED
+            else -> Result.FAILED
+        }
+    }
+
+    fun saveAppearance(
+        expected: HomeProfile,
+        appearance: HomeAppearance,
+        undoTarget: HomeProfile?,
+    ): Result = transaction {
+        val current = read()
+        val next = current.active.copy(appearance = appearance)
+        when {
+            expected != current.active -> Result.CHANGED
+            next == current.active && undoTarget == current.undo -> Result.SAVED
+            write(Snapshot(next, undoTarget)) -> Result.SAVED
             else -> Result.FAILED
         }
     }

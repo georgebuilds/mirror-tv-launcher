@@ -12,6 +12,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.georgebuilds.tvhome.core.HomeAppearance
+import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeTheme
@@ -22,7 +23,6 @@ import java.util.function.IntConsumer
 
 /** One TV surface for Home and the read-only profile preview. */
 internal class HomeView(context: Context) : LinearLayout(context) {
-    private data class Palette(val background: Int, val surface: Int, val art: Int, val text: Int, val ring: Int)
     private data class Tile(val view: View, val label: TextView)
 
     private class BannerFrame(context: Context) : FrameLayout(context) {
@@ -83,7 +83,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private val panelContent = mutableMapOf<String, PanelContent?>()
     private val counter = text(15f).apply { gravity = Gravity.END }
     private val tiles = mutableMapOf<Int, Tile>()
-    private var palette = palette(HomeTheme.SPRUCE_NIGHT)
+    private var palette = HomePalette.of(HomeTheme.LUMEN, HomeColorMode.DARK)
     private var focus = HomeNavigation.SETTINGS
     private var moving = false
     private var rebuilding = false
@@ -109,17 +109,14 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         gravity = Gravity.CENTER_VERTICAL
     }
 
-    private fun palette(theme: HomeTheme) = when (theme) {
-        HomeTheme.SPRUCE_NIGHT -> Palette(0xff0e1c18.toInt(), 0xff20352e.toInt(), 0xff2d4b40.toInt(), 0xfff5f7ed.toInt(), 0xffe2ffd8.toInt())
-        HomeTheme.WARM_PAPER -> Palette(0xfff3ecdc.toInt(), 0xffe5d8bc.toInt(), 0xffd8c8a6.toInt(), 0xff261e15.toInt(), 0xff312116.toInt())
-    }
-
-    private fun surface(fill: Int, selected: Boolean = false) = GradientDrawable().apply {
+    private fun surface(fill: Int, selected: Boolean = false, stroke: Int = palette.border) = GradientDrawable().apply {
         cornerRadius = dp(8).toFloat()
         setColor(fill)
         if (selected) {
             if (moving) setStroke(dp(3), palette.ring, dp(7).toFloat(), dp(4).toFloat())
             else setStroke(dp(3), palette.ring)
+        } else {
+            setStroke(dp(1), stroke)
         }
     }
 
@@ -192,7 +189,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         tiles.forEach { (index, tile) ->
             val selected = index == focus
             tile.view.background = surface(palette.surface, selected)
-            tile.label.setTextColor(if (selected) palette.background else palette.text)
+            tile.label.setTextColor(if (selected) palette.accentText else palette.text)
             tile.label.setBackgroundColor(if (selected) palette.ring else palette.surface)
         }
     }
@@ -207,9 +204,9 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         panelBodies[panel.id]?.let { renderItems(it, content) }
     }
 
-    private fun panelLabel(value: String, size: Float = 16f, bold: Boolean = false) = text(size, bold).apply {
+    private fun panelLabel(value: String, size: Float = 16f, bold: Boolean = false, color: Int = palette.text) = text(size, bold).apply {
         text = value
-        setTextColor(palette.text)
+        setTextColor(color)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
@@ -217,21 +214,21 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private fun renderItems(body: LinearLayout, content: PanelContent?) {
         body.removeAllViews()
         if (content == null) {
-            body.addView(panelLabel("Unavailable"))
+            body.addView(panelLabel("Unavailable", color = palette.secondaryText))
             return
         }
         if (content.stale) {
             val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(content.saved))
-            body.addView(panelLabel("Cached · $time"))
+            body.addView(panelLabel("Cached · $time", color = palette.secondaryText))
         }
-        if (content.items.isEmpty()) body.addView(panelLabel("No items"))
+        if (content.items.isEmpty()) body.addView(panelLabel("No items", color = palette.secondaryText))
         for (item in content.items) {
             when (item) {
                 is PanelItem.Agenda -> if (body is RailItems) {
                     body.addView(LinearLayout(context).apply {
                         orientation = VERTICAL
                         addView(panelLabel(item.title, bold = true))
-                        addView(panelLabel("${item.time} · ${item.status}"))
+                        addView(panelLabel("${item.time} · ${item.status}", color = palette.secondaryText))
                     })
                 } else body.addView(LinearLayout(context).apply {
                     addView(panelLabel(item.time, bold = true))
@@ -239,7 +236,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                         marginStart = dp(8)
                         marginEnd = dp(8)
                     })
-                    addView(panelLabel(item.status))
+                    addView(panelLabel(item.status, color = palette.secondaryText))
                 })
                 is PanelItem.Chip -> {
                     val mark = when (item.tone) {
@@ -247,8 +244,13 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                         "good" -> "  ✓"
                         else -> ""
                     }
+                    val chipStroke = when (item.tone) {
+                        "attention" -> palette.warning
+                        "good" -> palette.success
+                        else -> palette.border
+                    }
                     body.addView(panelLabel("${item.label}   ${item.value}$mark").apply {
-                        background = surface(palette.art)
+                        background = surface(palette.art, stroke = chipStroke)
                         setPadding(dp(8), 0, dp(8), 0)
                     }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
                 }
@@ -292,7 +294,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         rebuilding = true
         focus = selected
         moving = isMoving
-        palette = palette(appearance.theme)
+        palette = HomePalette.of(appearance)
         val screen = resources.displayMetrics
         val insetX = (screen.widthPixels * .05).toInt()
         val insetY = (screen.heightPixels * .05).toInt()
@@ -303,7 +305,9 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         counter.text = if (apps.isEmpty()) "" else context.getString(
             R.string.home_pages, page + 1, (apps.size + HomeNavigation.PAGE_SIZE - 1) / HomeNavigation.PAGE_SIZE,
         )
-        listOf(title, hint, counter).forEach { it.setTextColor(palette.text) }
+        title.setTextColor(palette.text)
+        hint.setTextColor(palette.secondaryText)
+        counter.setTextColor(palette.secondaryText)
         panelRow.removeAllViews()
         val inRail = appearance.panelPlacement == PanelPlacement.RAIL && panels.isNotEmpty()
         body.removeAllViews()

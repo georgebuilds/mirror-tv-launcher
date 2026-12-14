@@ -1,7 +1,8 @@
 {
   "version": 3,
   "order": [],
-  "theme": "spruce-night",
+  "theme": "lumen",
+  "colorMode": "dark",
   "layout": "grid",
   "railPosition": "right",
   "panelPlacement": "rail",

@@ -37,7 +37,7 @@ def check_menu(status):
                      if node.get("selected") == "true" and node.get("text")), None)
 
     label = f"Home button override · {status} · Open Accessibility settings"
-    for _ in range(8):
+    for _ in range(12):
         if selected() == label:
             break
         tv.press("KEYCODE_DPAD_DOWN")

@@ -2,26 +2,415 @@ package com.georgebuilds.tvhome.pilot
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.graphics.Color
 import androidx.test.platform.app.InstrumentationRegistry
 import com.georgebuilds.tvhome.core.HomeAppearance
+import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelPlacement
+import com.georgebuilds.tvhome.core.PanelTemplate
+import com.georgebuilds.tvhome.core.RailPosition
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.util.UUID
+import kotlin.math.pow
 
 class LayoutProfileRegressionTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val a = "example.tv/example.tv.First"
     private val b = "example.tv/example.tv.Second"
-    private val daylight = HomeAppearance(HomeTheme.WARM_PAPER, HomeLayout.LIST)
+    private val daylight = HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT, HomeLayout.LIST)
+
+    private fun target(key: String, label: String) = Target(key, label, Intent(), null, null)
+
+    private fun relativeLuminance(color: Int): Double {
+        fun channel(value: Int): Double {
+            val srgb = value / 255.0
+            return if (srgb <= 0.03928) srgb / 12.92 else ((srgb + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * channel(Color.red(color)) +
+            0.7152 * channel(Color.green(color)) +
+            0.0722 * channel(Color.blue(color))
+    }
+
+    private fun contrastRatio(first: Int, second: Int): Double {
+        val l1 = relativeLuminance(first)
+        val l2 = relativeLuminance(second)
+        return (maxOf(l1, l2) + 0.05) / (minOf(l1, l2) + 0.05)
+    }
+
+    @Test fun allShippedThemesAndModesResolveExactTokensAndContrast() {
+        val expected = mapOf(
+            (HomeTheme.LUMEN to HomeColorMode.DARK) to HomePalette(
+                background = 0xFF0B0F1A.toInt(),
+                surface = 0xFF141A2A.toInt(),
+                art = 0xFF1F2640.toInt(),
+                surface3 = 0xFF2A334A.toInt(),
+                border = 0xFF1F2640.toInt(),
+                text = 0xFFE4E8F2.toInt(),
+                secondaryText = 0xFF8A93A8.toInt(),
+                tertiaryText = 0xFF5A6478.toInt(),
+                ring = 0xFF9DB2DC.toInt(),
+                accentDeep = 0xFFB5C5E5.toInt(),
+                accentText = 0xFF0B0F1A.toInt(),
+                success = 0xFF88B595.toInt(),
+                warning = 0xFFDCB073.toInt(),
+                danger = 0xFFD17869.toInt(),
+            ),
+            (HomeTheme.LUMEN to HomeColorMode.LIGHT) to HomePalette(
+                background = 0xFFF2F4F8.toInt(),
+                surface = 0xFFE6EBF2.toInt(),
+                art = 0xFFFFFFFF.toInt(),
+                surface3 = 0xFFD8DEE8.toInt(),
+                border = 0xFFD8DEE8.toInt(),
+                text = 0xFF0E1422.toInt(),
+                secondaryText = 0xFF5A6478.toInt(),
+                tertiaryText = 0xFF8A93A8.toInt(),
+                ring = 0xFF5B72A8.toInt(),
+                accentDeep = 0xFF2C3E66.toInt(),
+                accentText = 0xFFF2F4F8.toInt(),
+                success = 0xFF5A8A6F.toInt(),
+                warning = 0xFFB89055.toInt(),
+                danger = 0xFFA85547.toInt(),
+            ),
+            (HomeTheme.HEARTH to HomeColorMode.DARK) to HomePalette(
+                background = 0xFF131110.toInt(),
+                surface = 0xFF1B1815.toInt(),
+                art = 0xFF221E1A.toInt(),
+                surface3 = 0xFF2A2520.toInt(),
+                border = 0xFF2D2722.toInt(),
+                text = 0xFFF2EBE0.toInt(),
+                secondaryText = 0xFFB8AFA1.toInt(),
+                tertiaryText = 0xFF6F665B.toInt(),
+                ring = 0xFFE8956F.toInt(),
+                accentDeep = 0xFFC77750.toInt(),
+                accentText = 0xFF1F1A14.toInt(),
+                success = 0xFF92C47A.toInt(),
+                warning = 0xFFE5B86E.toInt(),
+                danger = 0xFFD67869.toInt(),
+            ),
+            (HomeTheme.HEARTH to HomeColorMode.LIGHT) to HomePalette(
+                background = 0xFFFAF6EF.toInt(),
+                surface = 0xFFF2ECE0.toInt(),
+                art = 0xFFFFFFFF.toInt(),
+                surface3 = 0xFFE9E1D2.toInt(),
+                border = 0xFFE0D6C5.toInt(),
+                text = 0xFF1F1A14.toInt(),
+                secondaryText = 0xFF5C5246.toInt(),
+                tertiaryText = 0xFF9A8E7E.toInt(),
+                ring = 0xFFC26241.toInt(),
+                accentDeep = 0xFFA24E32.toInt(),
+                accentText = 0xFFFAF6EF.toInt(),
+                success = 0xFF6F9A56.toInt(),
+                warning = 0xFFC09244.toInt(),
+                danger = 0xFFB85947.toInt(),
+            ),
+            (HomeTheme.GLADE to HomeColorMode.DARK) to HomePalette(
+                background = 0xFF0F1612.toInt(),
+                surface = 0xFF18211B.toInt(),
+                art = 0xFF243029.toInt(),
+                surface3 = 0xFF2F3D34.toInt(),
+                border = 0xFF243029.toInt(),
+                text = 0xFFE0E8DC.toInt(),
+                secondaryText = 0xFF92A292.toInt(),
+                tertiaryText = 0xFF6A776A.toInt(),
+                ring = 0xFF88AC8E.toInt(),
+                accentDeep = 0xFF6F9676.toInt(),
+                accentText = 0xFF0F1612.toInt(),
+                success = 0xFF88AC8E.toInt(),
+                warning = 0xFFC58455.toInt(),
+                danger = 0xFFD17869.toInt(),
+            ),
+            (HomeTheme.GLADE to HomeColorMode.LIGHT) to HomePalette(
+                background = 0xFFF4F2EC.toInt(),
+                surface = 0xFFEAE8DD.toInt(),
+                art = 0xFFFBFAF6.toInt(),
+                surface3 = 0xFFDDDCC9.toInt(),
+                border = 0xFFD5DCC8.toInt(),
+                text = 0xFF1A2418.toInt(),
+                secondaryText = 0xFF5A6A56.toInt(),
+                tertiaryText = 0xFF88947D.toInt(),
+                ring = 0xFF4A6B4F.toInt(),
+                accentDeep = 0xFF355238.toInt(),
+                accentText = 0xFFF4F2EC.toInt(),
+                success = 0xFF4A6B4F.toInt(),
+                warning = 0xFFA06840.toInt(),
+                danger = 0xFFA85547.toInt(),
+            ),
+            (HomeTheme.FILAMENT to HomeColorMode.DARK) to HomePalette(
+                background = 0xFF07070A.toInt(),
+                surface = 0xFF0E0E14.toInt(),
+                art = 0xFF1E1E2A.toInt(),
+                surface3 = 0xFF2A2A38.toInt(),
+                border = 0xFF1E1E2A.toInt(),
+                text = 0xFFF4F4F6.toInt(),
+                secondaryText = 0xFF8A8A98.toInt(),
+                tertiaryText = 0xFF5A5A68.toInt(),
+                ring = 0xFFFF3D8B.toInt(),
+                accentDeep = 0xFFE02575.toInt(),
+                accentText = 0xFF07070A.toInt(),
+                success = 0xFF00E5A5.toInt(),
+                warning = 0xFFFFB800.toInt(),
+                danger = 0xFFFF4565.toInt(),
+            ),
+            (HomeTheme.FILAMENT to HomeColorMode.LIGHT) to HomePalette(
+                background = 0xFFF4F4F6.toInt(),
+                surface = 0xFFE8E8EC.toInt(),
+                art = 0xFFFFFFFF.toInt(),
+                surface3 = 0xFFD8D8E0.toInt(),
+                border = 0xFFD8D8E0.toInt(),
+                text = 0xFF0A0A0F.toInt(),
+                secondaryText = 0xFF5C5C68.toInt(),
+                tertiaryText = 0xFF9090A0.toInt(),
+                ring = 0xFFC8175E.toInt(),
+                accentDeep = 0xFF9A124A.toInt(),
+                accentText = 0xFFF4F4F6.toInt(),
+                success = 0xFF007F8C.toInt(),
+                warning = 0xFFC8851A.toInt(),
+                danger = 0xFFD43545.toInt(),
+            ),
+        )
+        assertEquals(8, expected.size)
+        for (theme in HomeTheme.entries) {
+            for (mode in HomeColorMode.entries) {
+                val palette = HomePalette.of(theme, mode)
+                assertEquals("$theme/$mode", expected[theme to mode], palette)
+                assertEquals(palette.art, palette.surfaceElevated)
+                assertEquals(palette.ring, palette.accent)
+                assertEquals(palette.warning, palette.attention)
+                val tag = "${theme.value}/${mode.value}"
+                assertTrue("$tag text/background", contrastRatio(palette.text, palette.background) >= 7.0)
+                assertTrue("$tag text/surface", contrastRatio(palette.text, palette.surface) >= 7.0)
+                assertTrue("$tag text/art", contrastRatio(palette.text, palette.art) >= 7.0)
+                assertTrue("$tag secondaryText/background", contrastRatio(palette.secondaryText, palette.background) >= 4.5)
+                assertTrue("$tag secondaryText/surface", contrastRatio(palette.secondaryText, palette.surface) >= 4.5)
+                assertTrue("$tag accentText/ring", contrastRatio(palette.accentText, palette.ring) >= 3.0)
+                assertTrue("$tag ring/background", contrastRatio(palette.ring, palette.background) >= 3.0)
+                assertTrue("$tag ring/surface", contrastRatio(palette.ring, palette.surface) >= 3.0)
+            }
+        }
+    }
+
+    @Test fun legacyThemesAndOfficeTvProfileUpgradeInPlace() = withStore { store, prefs, _ ->
+        val officePanel = HookPanel(
+            id = "office-agenda",
+            title = "Office agenda",
+            template = PanelTemplate.AGENDA,
+            source = "http://192.168.50.20:8080/agenda.json",
+            refreshSeconds = 30,
+        )
+        val officeJson = """
+            {
+              "version": 3,
+              "order": ["$a", "$b"],
+              "theme": "spruce-night",
+              "layout": "grid",
+              "railPosition": "right",
+              "panelPlacement": "rail",
+              "panels": [
+                {
+                  "id": "office-agenda",
+                  "title": "Office agenda",
+                  "template": "agenda",
+                  "source": "http://192.168.50.20:8080/agenda.json",
+                  "refreshSeconds": 30
+                }
+              ]
+            }
+        """.trimIndent()
+        val warmStored = """{"version":3,"order":["$b","$a"],"theme":"warm-paper","layout":"list","railPosition":"left","panels":[]}"""
+        val storedSnapshot = JSONObject()
+            .put("active", JSONObject(officeJson))
+            .put("undo", JSONObject(warmStored))
+        assertTrue(prefs.edit().putString("profiles_v2", storedSnapshot.toString()).commit())
+
+        val active = store.active()
+        assertEquals(listOf(a, b), active.order)
+        assertEquals(HomeTheme.GLADE, active.appearance.theme)
+        assertEquals(HomeColorMode.DARK, active.appearance.colorMode)
+        assertEquals(HomeLayout.GRID, active.appearance.layout)
+        assertEquals(RailPosition.RIGHT, active.appearance.railPosition)
+        assertEquals(PanelPlacement.RAIL, active.appearance.panelPlacement)
+        assertEquals(listOf(officePanel), active.panels)
+
+        val undo = checkNotNull(store.undoSnapshot())
+        assertEquals(listOf(b, a), undo.order)
+        assertEquals(HomeTheme.HEARTH, undo.appearance.theme)
+        assertEquals(HomeColorMode.LIGHT, undo.appearance.colorMode)
+        assertEquals(HomeLayout.LIST, undo.appearance.layout)
+
+        val importedOffice = LayoutProfile.read(officeJson.byteInputStream()).propose(HomeProfile(), listOf(a, b))
+        assertEquals(active, importedOffice)
+
+        val exportedOffice = JSONObject(LayoutProfile.encode(importedOffice).toString(Charsets.UTF_8))
+        assertEquals("glade", exportedOffice.getString("theme"))
+        assertEquals("dark", exportedOffice.getString("colorMode"))
+        assertEquals("right", exportedOffice.getString("railPosition"))
+        assertEquals("rail", exportedOffice.getString("panelPlacement"))
+
+        val warmV2 = LayoutProfile.read("""{"version":2,"order":[],"theme":"warm-paper"}""".byteInputStream())
+        assertEquals(HomeTheme.HEARTH, warmV2.appearance?.theme)
+        assertEquals(HomeColorMode.LIGHT, warmV2.appearance?.colorMode)
+
+        val warmExplicitDark = LayoutProfile.read("""{"version":3,"order":[],"theme":"warm-paper","colorMode":"dark"}""".byteInputStream())
+        assertEquals(HomeTheme.HEARTH, warmExplicitDark.appearance?.theme)
+        assertEquals(HomeColorMode.DARK, warmExplicitDark.appearance?.colorMode)
+
+        val spruceExplicitLight = LayoutProfile.read("""{"version":3,"order":[],"theme":"spruce-night","colorMode":"light"}""".byteInputStream())
+        assertEquals(HomeTheme.GLADE, spruceExplicitLight.appearance?.theme)
+        assertEquals(HomeColorMode.LIGHT, spruceExplicitLight.appearance?.colorMode)
+
+        val omitted = LayoutProfile.read("""{"version":3,"order":[]}""".byteInputStream())
+        assertEquals(HomeTheme.LUMEN, omitted.appearance?.theme)
+        assertEquals(HomeColorMode.DARK, omitted.appearance?.colorMode)
+
+        val omittedThemeLight = LayoutProfile.read("""{"version":2,"order":[],"colorMode":"light"}""".byteInputStream())
+        assertEquals(HomeTheme.LUMEN, omittedThemeLight.appearance?.theme)
+        assertEquals(HomeColorMode.LIGHT, omittedThemeLight.appearance?.colorMode)
+    }
+
+    @Test fun saveAppearanceUsesSessionAwareUndoAndRotatesRevision() = withStore { store, _, _ ->
+        val panel = HookPanel("demo", "Demo", PanelTemplate.CHIPS, "http://10.0.2.2/chips", 30)
+        val priorImport = HomeProfile(
+            order = listOf(a),
+            appearance = HomeAppearance(HomeTheme.GLADE, HomeColorMode.DARK),
+        )
+        val current = HomeProfile(
+            order = listOf(a, b),
+            appearance = HomeAppearance(HomeTheme.LUMEN, HomeColorMode.DARK),
+            panels = listOf(panel),
+        )
+        assertEquals(LayoutStore.Result.SAVED, store.apply(HomeProfile(), priorImport))
+        assertEquals(LayoutStore.Result.SAVED, store.apply(priorImport, current))
+        assertEquals(priorImport, store.undoSnapshot())
+
+        val initialScope = store.panelScope()
+        val feed = LayoutStore.CachedFeed(123L, """{"items":[]}""")
+        store.cache(initialScope, "demo", feed)
+        assertEquals(feed, store.cached(initialScope, "demo"))
+
+        val sessionStart = store.active()
+        val sessionUndo = store.undoSnapshot()
+        val hearthDark = sessionStart.appearance.copy(theme = HomeTheme.HEARTH)
+        assertEquals(LayoutStore.Result.SAVED, store.saveAppearance(sessionStart, hearthDark, sessionStart))
+
+        val afterFirst = store.active()
+        assertEquals(hearthDark, afterFirst.appearance)
+        assertEquals(sessionStart, store.undoSnapshot())
+        val nextScope = store.panelScope()
+        assertNotEquals(initialScope.revision, nextScope.revision)
+        assertNull(store.cached(initialScope, "demo"))
+        assertNull(store.cached(nextScope, "demo"))
+
+        // Stale expected snapshot must be rejected without mutating state.
+        assertEquals(
+            LayoutStore.Result.CHANGED,
+            store.saveAppearance(sessionStart, hearthDark.copy(colorMode = HomeColorMode.LIGHT), sessionStart),
+        )
+        assertEquals(afterFirst, store.active())
+
+        // Exploratory second edit keeps sessionStart as undo target.
+        val hearthLight = hearthDark.copy(colorMode = HomeColorMode.LIGHT)
+        assertEquals(LayoutStore.Result.SAVED, store.saveAppearance(afterFirst, hearthLight, sessionStart))
+        val afterSecond = store.active()
+        assertEquals(hearthLight, afterSecond.appearance)
+        assertEquals(sessionStart, store.undoSnapshot())
+
+        // Cycling back to sessionStart restores prior import undo.
+        assertEquals(LayoutStore.Result.SAVED, store.saveAppearance(afterSecond, sessionStart.appearance, sessionUndo))
+        assertEquals(sessionStart, store.active())
+        assertEquals(priorImport, store.undoSnapshot())
+
+        // Applying a real menu visit and running undo restores sessionStart.
+        val filamentDark = sessionStart.appearance.copy(theme = HomeTheme.FILAMENT)
+        assertEquals(LayoutStore.Result.SAVED, store.saveAppearance(sessionStart, filamentDark, sessionStart))
+        assertTrue(store.undo())
+        assertEquals(sessionStart, store.active())
+        assertNull(store.undoSnapshot())
+    }
+
+    @Test fun proposalDescriptionFormatsDiffsPanelsAndIdenticalLayouts() {
+        val first = target(a, "First App")
+        val second = target(b, "Second App")
+        val agenda = HookPanel("office-agenda", "Office agenda", PanelTemplate.AGENDA, "http://192.168.50.20:8080/agenda.json", 30)
+        val agendaV2 = agenda.copy(source = "http://192.168.50.20:8080/v2/agenda.json", refreshSeconds = 45)
+        val status = HookPanel("office-status", "Office status", PanelTemplate.CHIPS, "http://192.168.50.20:8080/chips.json", 60)
+
+        // Single-field diff
+        val gladeProfile = HomeProfile(listOf(a, b), HomeAppearance(HomeTheme.GLADE, HomeColorMode.DARK))
+        val lumenProfile = gladeProfile.copy(appearance = gladeProfile.appearance.copy(theme = HomeTheme.LUMEN))
+        val singleDiff = ProfileScreen.Proposal(gladeProfile, lumenProfile, listOf(first, second), listOf(first, second), emptyList()).description(0)
+        assertTrue(singleDiff, singleDiff.contains("Changes from current TV layout:"))
+        assertTrue(singleDiff, singleDiff.contains("• Theme: Glade -> Lumen"))
+        assertTrue(singleDiff, singleDiff.contains("Unchanged: Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), App order"))
+        assertFalse(singleDiff, singleDiff.contains("• Mode:"))
+
+        // Multi-field diff with reordered apps and unavailable ID
+        val multiBefore = HomeProfile(listOf(a, b), HomeAppearance())
+        val multiAfter = HomeProfile(
+            order = listOf(b, a, "com.example.absent/com.example.absent.Entry"),
+            appearance = HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT, HomeLayout.LIST, RailPosition.RIGHT, PanelPlacement.RAIL),
+        )
+        val multiDiff = ProfileScreen.Proposal(
+            multiBefore, multiAfter, listOf(first, second), listOf(second, first), listOf("com.example.absent/com.example.absent.Entry"),
+        ).description(0)
+        assertTrue(multiDiff, multiDiff.contains("• Theme: Lumen -> Hearth"))
+        assertTrue(multiDiff, multiDiff.contains("• Mode: Dark -> Light"))
+        assertTrue(multiDiff, multiDiff.contains("• Layout: Grid -> List"))
+        assertTrue(multiDiff, multiDiff.contains("• Rail: Left -> Right"))
+        assertTrue(multiDiff, multiDiff.contains("• Panels: Top -> In rail"))
+        assertTrue(multiDiff, multiDiff.contains("• App order updated"))
+        assertTrue(multiDiff, multiDiff.contains("1. Second App  (was 2)"))
+        assertTrue(multiDiff, multiDiff.contains("Unavailable:"))
+
+        // Identical profile
+        val identical = ProfileScreen.Proposal(lumenProfile, lumenProfile, listOf(first, second), listOf(first, second), emptyList()).description(0)
+        assertTrue(identical, identical.contains("This file matches the current TV layout."))
+        assertFalse(identical, identical.contains("Changes from current TV layout:"))
+
+        // Added, updated, unchanged, and removed panels
+        val addedPanel = ProfileScreen.Proposal(
+            lumenProfile,
+            lumenProfile.copy(panels = listOf(agenda)),
+            listOf(first, second),
+            listOf(first, second),
+            emptyList(),
+        ).description(0)
+        assertTrue(addedPanel, addedPanel.contains("• Office agenda · agenda · GET every 30s (added)"))
+        assertTrue(addedPanel, addedPanel.contains("http://192.168.50.20:8080/agenda.json"))
+
+        val updatedAndRemoved = ProfileScreen.Proposal(
+            lumenProfile.copy(panels = listOf(agenda, status)),
+            lumenProfile.copy(panels = listOf(agendaV2)),
+            listOf(first, second),
+            listOf(first, second),
+            emptyList(),
+        ).description(0)
+        assertTrue(updatedAndRemoved, updatedAndRemoved.contains("• Office agenda · agenda · GET every 45s (updated)"))
+        assertTrue(updatedAndRemoved, updatedAndRemoved.contains("http://192.168.50.20:8080/v2/agenda.json"))
+        assertTrue(updatedAndRemoved, updatedAndRemoved.contains("• Office status · chips · GET every 60s (removed)"))
+        assertTrue(updatedAndRemoved, updatedAndRemoved.contains("http://192.168.50.20:8080/chips.json"))
+
+        val removedAll = ProfileScreen.Proposal(
+            lumenProfile.copy(panels = listOf(agenda)),
+            lumenProfile,
+            listOf(first, second),
+            listOf(first, second),
+            emptyList(),
+        ).description(0)
+        assertTrue(removedAll, removedAll.contains("• Remove LAN panels"))
+        assertTrue(removedAll, removedAll.contains("• Office agenda · agenda · GET every 30s (removed)"))
+    }
 
     @Test fun cacheAgeUsesReceiptTimeAndRejectsClockRollback() {
         val now = 2 * HomePanels.MAX_AGE_MS
@@ -42,7 +431,7 @@ class LayoutProfileRegressionTest {
         for (path in listOf("/?secret=hidden", "/#token", "/../admin", "/%2f")) {
             assertTrue(runCatching { PanelJson.source("http://10.0.2.2$path") }.isFailure)
         }
-        val template = com.georgebuilds.tvhome.core.PanelTemplate.CHIPS
+        val template = PanelTemplate.CHIPS
         val chip = """{"label":"Sample","value":"Ready"}"""
         for (items in listOf("[$chip,$chip,$chip,$chip]",
             """[{"label":"a","value":"b","tone":"remote"}]""",
@@ -98,6 +487,10 @@ class LayoutProfileRegressionTest {
             """{"version":4,"order":[]}""",
             """{"version":2,"order":[],"theme":"unexpected"}""",
             """{"version":2,"order":[],"theme":"warm-paper","theme":"spruce-night"}""",
+            """{"version":1,"order":[],"colorMode":"light"}""",
+            """{"version":2,"order":[],"colorMode":"sepia"}""",
+            """{"version":2,"order":[],"colorMode":null}""",
+            """{"version":3,"order":[],"colorMode":"dark","colorMode":"light"}""",
             """{"version":2,"order":["$a","$a"]}""",
             """{"version":2,"order":[],"layout":false}""",
             """{"version":1,"order":[],"layout":"list"}""",
@@ -155,6 +548,7 @@ class LayoutProfileRegressionTest {
         }
         val writes = listOf(
             { store.saveOrder(applied, original.order) == LayoutStore.Result.SAVED },
+            { store.saveAppearance(applied, HomeAppearance(HomeTheme.FILAMENT, HomeColorMode.DARK), applied) == LayoutStore.Result.SAVED },
             { store.apply(applied, original) == LayoutStore.Result.SAVED },
             { store.undo() },
         )

@@ -3,6 +3,7 @@
     <string name="device_settings">Device settings</string>
     <string name="unavailable">This app is unavailable.</string>
     <string name="layout_profile">Layout profile</string>
+    <string name="profile_idle_hint">OK or Left/Right changes appearance. Export or preview a profile file below.</string>
     <string name="home_preview">Preview</string>
     <string name="home_pages">Page %1$d of %2$d</string>
     <string name="home_loading">Loading apps…</string>
