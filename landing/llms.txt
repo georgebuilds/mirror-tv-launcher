@@ -1,0 +1,40 @@
+# Mirror TV Launcher
+
+> Offline-first Android TV launcher built with Kotlin and Android platform Views. Private pilot by George Builds; public licensing and signed releases are pending.
+
+## Status
+
+- Visibility: Private pilot (`georgebuilds/mirror-tv-launcher`)
+- Licensing: Public source license pending approval
+- Releases: Unsigned debug and release builds only; no public APK downloads or store listings yet
+- Application ID: `com.georgebuilds.tvhome.pilot`
+
+## Overview
+
+Mirror replaces ad-filled Android TV carousels with a calm, remote-first Home screen. Device settings stays reachable immediately while the app catalog loads, returning from an app restores focus to the exact component that was launched, and holding OK reorders apps directly from the couch. Mirror makes zero network calls unless a locally applied layout profile explicitly configures an optional read-only LAN panel on a private IPv4 address.
+
+## Key Features
+
+- Predictable D-pad navigation with permanent Device settings and Layout profile rail controls, left or right rail placement, and component-anchored return focus
+- Four living-room themes (`lumen`, `hearth`, `glade`, `filament`) across `dark` and `light` color modes, in `grid` (3 columns) or `list` (1 column) view (legacy `spruce-night` and `warm-paper` profile values remain readable)
+- Portable version 3 offline JSON layout profiles (`version`, `order`, `theme`, `colorMode`, `layout`, `railPosition`, optional `panelPlacement`, `panels`) up to 512 KiB with strict validation, on-Home preview, and persistent Undo
+- Optional read-only LAN panels (`agenda` and `chips` templates, up to 2 panels, canonical private IPv4 literals in `10/8`, `172.16/12`, or `192.168/16`, 30-900 s refresh interval, unauthenticated GET via OkHttp 5.3.2, 16 KiB max response body)
+- Two product flavors (`foss` and `play`) sharing the same Kotlin core and profile format:
+  - `foss`: adds an opt-in Home button override AccessibilityService (off by default, `canRequestFilterKeyEvents="true"`, `canRetrieveWindowContent="false"`) for Google TV builds where the stock launcher holds higher HOME priority
+  - `play`: uses native Android HOME intent routing exclusively and omits the AccessibilityService, its menu row, and its manifest declarations
+
+## Architecture & Build
+
+- Language & UI: Kotlin and Android platform Views (no Compose)
+- Modules: `:core` (pure Kotlin/JVM focus anchor, navigation, and profile merge logic), `:app` (Android TV launcher with `foss` and `play` flavors), `:test-fixture` (Android TV return-focus instrumentation fixture)
+- Android SDK: `minSdk = 26`, `targetSdk = 37`, `compileSdk = 37`, Build Tools `36.0.0`, Temurin 21
+- CI verification: `./gradlew :core:check :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug`, variant APK checks, OKF v0.3 knowledge bundle validation (`knp`), and Android TV emulator journeys on API 26 (`x86`) and API 36 (`x86_64`)
+
+## Links
+
+- Studio: https://georgebuilds.com/
+- Repository (private pilot): https://github.com/georgebuilds/mirror-tv-launcher
+- Proposed Pages URL: https://georgebuilds.github.io/mirror-tv-launcher/
+- Knowledge bundle index: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/index.md
+- Architecture & provenance: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/pilot.md
+- Offline layout profiles: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/layout-profile.md
