@@ -4,21 +4,47 @@ enum class HomeDirection { LEFT, RIGHT, UP, DOWN }
 
 class HomeNavigation(private val count: Int, private val layout: HomeLayout, private val rail: RailPosition = RailPosition.LEFT) {
     companion object {
+        const val SETUP_PRIMARY = -4
+        const val SETUP_SKIP = -3
         const val SETTINGS = -2
         const val PROFILE = -1
         const val PAGE_SIZE = 6
     }
 
-    fun step(focus: Int, lastApp: Int, direction: HomeDirection): Int {
+    fun step(
+        focus: Int,
+        lastApp: Int,
+        direction: HomeDirection,
+        hasSetupCard: Boolean = false,
+        cardOrigin: Int = SETTINGS,
+    ): Int {
+        if (focus == SETUP_PRIMARY || focus == SETUP_SKIP) {
+            return when (direction) {
+                HomeDirection.LEFT -> SETUP_PRIMARY
+                HomeDirection.RIGHT -> SETUP_SKIP
+                HomeDirection.UP -> focus
+                HomeDirection.DOWN -> restoreOrigin(cardOrigin)
+            }
+        }
         val towardRail = if (rail == RailPosition.LEFT) HomeDirection.LEFT else HomeDirection.RIGHT
         if (focus < 0) return when (direction) {
-            HomeDirection.UP -> SETTINGS
+            HomeDirection.UP -> if (focus == SETTINGS && hasSetupCard) SETUP_PRIMARY else SETTINGS
             HomeDirection.DOWN -> PROFILE
             towardRail -> focus
             else -> if (count > 0) lastApp.coerceIn(0, count - 1) else focus
         }
         val next = move(focus, direction)
-        return if (next == focus && direction == towardRail) SETTINGS else next
+        return when {
+            next == focus && direction == HomeDirection.UP && hasSetupCard -> SETUP_PRIMARY
+            next == focus && direction == towardRail -> SETTINGS
+            else -> next
+        }
+    }
+
+    private fun restoreOrigin(cardOrigin: Int): Int = when {
+        cardOrigin in 0 until count -> cardOrigin
+        cardOrigin == PROFILE -> PROFILE
+        else -> SETTINGS
     }
 
     fun move(index: Int, direction: HomeDirection): Int {
