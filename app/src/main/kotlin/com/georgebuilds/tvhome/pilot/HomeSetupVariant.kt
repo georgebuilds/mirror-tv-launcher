@@ -19,6 +19,7 @@ internal data class DistributionMenuAction(
     val id: String,
     val label: String,
     val onActivate: () -> Unit,
+    val viewId: Int = android.view.View.NO_ID,
 )
 
 internal data class DistributionMenuSection(

@@ -284,6 +284,7 @@ class ProfileScreen : Activity() {
         valueText: String? = null,
         onActivate: () -> Unit,
         onStep: ((Int) -> Unit)? = null,
+        viewId: Int = View.NO_ID,
     ) {
         val labelView = TextView(this).apply {
             text = label
@@ -317,6 +318,7 @@ class ProfileScreen : Activity() {
             }
         }
         val card = LinearLayout(this).apply {
+            if (viewId != View.NO_ID) this.id = viewId
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(4), dp(4), dp(4), dp(4))
             isFocusable = true
@@ -441,7 +443,7 @@ class ProfileScreen : Activity() {
         )
         val distribution = distributionMenuSection(this, ::reopenHomeSetupOnHome)
         for (action in distribution.actions) {
-            addMenuRow(action.id, action.label, onActivate = action.onActivate)
+            addMenuRow(action.id, action.label, onActivate = action.onActivate, viewId = action.viewId)
         }
         distribution.note?.let { noteText ->
             menuContainer.addView(TextView(this).apply {

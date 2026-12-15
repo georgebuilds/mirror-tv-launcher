@@ -87,10 +87,10 @@ internal fun distributionMenuSection(
     reopenHomeSetup: () -> Unit,
 ): DistributionMenuSection {
     val route = readAlternateRoute(activity)
-    val labelRes = when {
-        route.bound -> R.string.home_button_on
-        route.enabled -> R.string.home_button_waiting
-        else -> R.string.home_button_off
+    val (labelRes, rowViewId) = when {
+        route.bound -> R.string.home_button_on to R.id.home_button_row_on
+        route.enabled -> R.string.home_button_waiting to R.id.home_button_row_waiting
+        else -> R.string.home_button_off to R.id.home_button_row_off
     }
     val actions = mutableListOf(
         DistributionMenuAction(
@@ -101,6 +101,7 @@ internal fun distributionMenuSection(
                     Toast.makeText(activity, R.string.home_button_unavailable, Toast.LENGTH_LONG).show()
                 }
             },
+            viewId = rowViewId,
         ),
     )
     if (!route.bound) {

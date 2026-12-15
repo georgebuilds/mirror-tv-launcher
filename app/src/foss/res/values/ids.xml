@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="home_button_row_off" type="id" />
+    <item name="home_button_row_waiting" type="id" />
+    <item name="home_button_row_on" type="id" />
+</resources>
