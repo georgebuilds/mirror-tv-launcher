@@ -18,23 +18,50 @@ import com.georgebuilds.tvhome.core.FocusAnchor
 import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.HomeResolution
+import com.georgebuilds.tvhome.core.HomeRoleState
+import com.georgebuilds.tvhome.core.HomeSetupCard
+import com.georgebuilds.tvhome.core.HomeSetupDecision
+import com.georgebuilds.tvhome.core.HomeSetupInput
+import com.georgebuilds.tvhome.core.NativeSetupTarget
 import com.georgebuilds.tvhome.core.ProfileImport
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.function.IntConsumer
 
 class HomeScreen : Activity() {
+    private enum class ExternalAction {
+        NONE,
+        ROLE_REQUEST,
+        HOME_SETTINGS,
+        ALTERNATE_SETTINGS,
+        DEVICE_SETTINGS,
+        PROFILE,
+    }
+
+    private data class RefreshPayload(
+        val scope: LayoutStore.PanelScope,
+        val installed: List<Target>,
+        val homeSnapshot: HomeSnapshot,
+        val alternateSnapshot: AlternateRouteSnapshot,
+        val hideHomeSetup: Boolean,
+    )
+
     private lateinit var home: HomeView
     private val store by lazy { LayoutStore(this) }
+    private val setupPrefs by lazy { HomeSetupPrefs(this) }
     private val io = Executors.newSingleThreadExecutor()
     private var pending: Future<*>? = null
     private var generation = 0
     private var resumed = false
     private var apps = emptyList<Target>()
     internal val installedComponentIds get() = apps.map { it.key }
+    internal var homeSnapshotProvider: () -> HomeSnapshot = { probeHomeSnapshot() }
+    internal var alternateSnapshotProvider: () -> AlternateRouteSnapshot = { readAlternateRoute(this) }
     private var panelSession: HomePanels? = null
     private var active = HomeProfile()
     private var anchor = FocusAnchor(SETTINGS_KEY, 0)
+    private var cardOrigin = FocusAnchor(SETTINGS_KEY, 0)
     private var lastApp = 0
     private var page = 0
     private var message: Int? = R.string.home_loading
@@ -44,14 +71,43 @@ class HomeScreen : Activity() {
     private var pressTarget: String? = null
     private var held = false
     private var unregisterBack: (() -> Unit)? = null
+    private var unregisterAlternateObserver: (() -> Unit)? = null
+
+    private var lastHomeSnapshot: HomeSnapshot? = null
+    private var lastAlternateSnapshot = AlternateRouteSnapshot()
+    private var hideHomeSetup = false
+    private var dismissedThisVisit = false
+    private var nativeSelectionAccepted = false
+    private var nativeSettingsInconclusive = false
+    private var roleLaunchFailed = false
+    private var homeSettingsLaunchFailed = false
+    private var alternateSettingsLaunchFailed = false
+    private var alternateTimedOut = false
+    private var manualPromptRequested = false
+    private var pendingAction = ExternalAction.NONE
+    private var pendingHomeSettingsReturnCheck = false
+    private var skipMutationSeq = 0L
+    private var alternateEventSeq = 0L
+    private var setupCard: HomeSetupCard = HomeSetupCard.None
+    internal val activeSetupCard get() = setupCard
+    internal var completedRefreshCount = 0
+        private set
 
     private val beginMove = Runnable {
         val selected = apps.getOrNull(home.focusedIndex) ?: return@Runnable
         if (selected.key == pressTarget && beforeMove == null && !saving) {
             held = true
             beforeMove = apps
-            if (Build.VERSION.SDK_INT >= 33) registerMoveBack()
+            syncBackHandler()
             show(home.focusedIndex)
+        }
+    }
+
+    private val waitingTimeout = Runnable {
+        if (!resumed || isDestroyed) return@Runnable
+        if (setupCard == HomeSetupCard.AlternateWaiting && !alternateTimedOut) {
+            alternateTimedOut = true
+            updateSetupCardOnly()
         }
     }
 
@@ -64,25 +120,98 @@ class HomeScreen : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         anchor = FocusAnchor(
-            savedInstanceState?.getString("target") ?: SETTINGS_KEY,
-            savedInstanceState?.getInt("position") ?: 0,
+            savedInstanceState?.getString(STATE_TARGET) ?: SETTINGS_KEY,
+            savedInstanceState?.getInt(STATE_POSITION) ?: 0,
         )
-        lastApp = savedInstanceState?.getInt("lastApp") ?: 0
+        cardOrigin = FocusAnchor(
+            savedInstanceState?.getString(STATE_CARD_ORIGIN_KEY) ?: SETTINGS_KEY,
+            savedInstanceState?.getInt(STATE_CARD_ORIGIN_POS) ?: 0,
+        )
+        lastApp = savedInstanceState?.getInt(STATE_LAST_APP) ?: 0
+        dismissedThisVisit = savedInstanceState?.getBoolean(STATE_DISMISSED) ?: false
+        nativeSelectionAccepted = savedInstanceState?.getBoolean(STATE_NATIVE_ACCEPTED) ?: false
+        nativeSettingsInconclusive = savedInstanceState?.getBoolean(STATE_NATIVE_INCONCLUSIVE) ?: false
+        roleLaunchFailed = savedInstanceState?.getBoolean(STATE_ROLE_FAILED) ?: false
+        homeSettingsLaunchFailed = savedInstanceState?.getBoolean(STATE_HOME_SETTINGS_FAILED) ?: false
+        alternateSettingsLaunchFailed = savedInstanceState?.getBoolean(STATE_ALT_SETTINGS_FAILED) ?: false
+        manualPromptRequested = savedInstanceState?.getBoolean(STATE_MANUAL_PROMPT) ?: false
+        pendingHomeSettingsReturnCheck = savedInstanceState?.getBoolean(STATE_PENDING_HOME_SETTINGS_RETURN) ?: false
+        pendingAction = savedInstanceState?.getString(STATE_PENDING_ACTION)
+            ?.let { name -> ExternalAction.entries.firstOrNull { it.name == name } }
+            ?: ExternalAction.NONE
+
         home = HomeView(this).apply {
-            onFocus = IntConsumer(::remember)
+            onFocus = IntConsumer { index ->
+                remember(index)
+                syncBackHandler()
+            }
             onActivate = IntConsumer { index -> if (beforeMove == null && !saving) activate(index) }
+            onSetupDeferred = {
+                if (!isDestroyed && isSetupCardIndex(focusedIndex)) {
+                    val restored = restoreCardOrigin()
+                    remember(restored)
+                    select(restored)
+                    syncBackHandler()
+                }
+            }
         }
         setContentView(home)
         show(HomeNavigation.SETTINGS)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (resumed && beforeMove == null && !saving) refresh()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        unregisterAlternateObserver?.invoke()
+        unregisterAlternateObserver = observeAlternateRoute(::onAlternateRouteBindingChanged)
+    }
+
+    internal fun onAlternateRouteBindingChanged(bound: Boolean) {
+        if (isDestroyed) return
+        alternateEventSeq++
+        lastAlternateSnapshot = lastAlternateSnapshot.copy(
+            bound = bound,
+            previouslyBound = lastAlternateSnapshot.previouslyBound || bound,
+        )
+        if (bound) alternateTimedOut = false
+        if (resumed && beforeMove == null && !saving) {
+            updateSetupCardOnly()
+        }
+    }
+
+    private fun isSetupCardIndex(index: Int): Boolean =
+        index == HomeNavigation.SETUP_PRIMARY || index == HomeNavigation.SETUP_SKIP
+
     private fun keyAt(index: Int): String? = when (index) {
+        HomeNavigation.SETUP_PRIMARY -> SETUP_PRIMARY_KEY
+        HomeNavigation.SETUP_SKIP -> SETUP_SKIP_KEY
         HomeNavigation.SETTINGS -> SETTINGS_KEY
         HomeNavigation.PROFILE -> PROFILE_KEY
         else -> apps.getOrNull(index)?.key
     }
 
+    private fun restoreCardOrigin(): Int = when (cardOrigin.key) {
+        SETTINGS_KEY -> HomeNavigation.SETTINGS
+        PROFILE_KEY -> HomeNavigation.PROFILE
+        else -> apps.indexOfFirst { it.key == cardOrigin.key }.takeIf { it >= 0 } ?: HomeNavigation.SETTINGS
+    }
+
     private fun restore(): Int = when (anchor.key) {
+        SETUP_PRIMARY_KEY -> if (cardContent(setupCard) != null && beforeMove == null) {
+            HomeNavigation.SETUP_PRIMARY
+        } else {
+            restoreCardOrigin()
+        }
+        SETUP_SKIP_KEY -> if (cardContent(setupCard) != null && beforeMove == null) {
+            HomeNavigation.SETUP_SKIP
+        } else {
+            restoreCardOrigin()
+        }
         SETTINGS_KEY -> HomeNavigation.SETTINGS
         PROFILE_KEY -> HomeNavigation.PROFILE
         else -> anchor.restore(apps.map { it.key }) ?: HomeNavigation.SETTINGS
@@ -94,6 +223,74 @@ class HomeScreen : Activity() {
         anchor = FocusAnchor(key, lastApp)
     }
 
+    private fun computeSetupCard(): HomeSetupCard {
+        val snapshot = lastHomeSnapshot ?: return HomeSetupCard.None
+        return HomeSetupDecision.decide(
+            HomeSetupInput(
+                resolution = snapshot.resolution,
+                roleState = snapshot.roleState,
+                homeSettingsAvailable = snapshot.homeSettingsAvailable,
+                hideHomeSetup = hideHomeSetup,
+                dismissedThisVisit = dismissedThisVisit,
+                nativeSelectionAccepted = nativeSelectionAccepted,
+                nativeSettingsInconclusive = nativeSettingsInconclusive,
+                roleLaunchFailed = roleLaunchFailed,
+                homeSettingsLaunchFailed = homeSettingsLaunchFailed,
+                supportsAlternateRoute = lastAlternateSnapshot.supported,
+                alternatePreviouslyBound = lastAlternateSnapshot.previouslyBound,
+                alternateEnabled = lastAlternateSnapshot.enabled,
+                alternateBound = lastAlternateSnapshot.bound,
+                alternateTimedOut = alternateTimedOut,
+                alternateSettingsLaunchFailed = alternateSettingsLaunchFailed,
+                manualPromptRequested = manualPromptRequested,
+                insufficientVerticalSpace = false,
+            ),
+        )
+    }
+
+    private fun cardContent(card: HomeSetupCard): HomeSetupCardContent? = when (card) {
+        HomeSetupCard.None -> null
+        is HomeSetupCard.NativeSelection -> HomeSetupCardContent(
+            title = getString(R.string.home_setup_native_title),
+            lines = listOf(getString(R.string.home_setup_native_body)),
+            primaryLabel = getString(R.string.home_setup_native_action),
+            skipLabel = getString(R.string.home_setup_skip),
+        )
+        HomeSetupCard.DeviceSettingsFallback -> HomeSetupCardContent(
+            title = getString(R.string.home_setup_missing_title),
+            lines = listOf(getString(R.string.home_setup_missing_body)),
+            primaryLabel = getString(R.string.device_settings),
+            skipLabel = getString(R.string.home_setup_skip),
+            politeAnnouncement = true,
+        )
+        else -> alternateCardContent(this, card)
+    }
+
+    private fun syncWaitingTimer() {
+        home.removeCallbacks(waitingTimeout)
+        if (resumed && !isDestroyed && setupCard == HomeSetupCard.AlternateWaiting && !alternateTimedOut) {
+            home.postDelayed(waitingTimeout, WAITING_TIMEOUT_MS)
+        }
+    }
+
+    private fun updateSetupCardOnly() {
+        val previous = setupCard
+        val next = computeSetupCard()
+        if (next != HomeSetupCard.AlternateWaiting && next != HomeSetupCard.AlternateWaitingTimedOut) {
+            alternateTimedOut = false
+        }
+        setupCard = next
+        if (next != previous) {
+            val target = restore()
+            if (isSetupCardIndex(home.focusedIndex) && !isSetupCardIndex(target)) {
+                remember(target)
+            }
+            show(target)
+        }
+        syncWaitingTimer()
+        syncBackHandler()
+    }
+
     private fun show(index: Int) {
         val lastPage = ((apps.size - 1).coerceAtLeast(0)) / HomeNavigation.PAGE_SIZE
         page = if (index >= 0) index / HomeNavigation.PAGE_SIZE else page.coerceAtMost(lastPage)
@@ -103,19 +300,43 @@ class HomeScreen : Activity() {
             message != null -> getString(checkNotNull(message))
             else -> getString(R.string.home_remote_hint)
         }
-        home.show(apps, active.appearance, page, index, beforeMove != null, hint, panels = active.panels)
+        val content = if (beforeMove != null) null else cardContent(setupCard)
+        val effectiveIndex = if (content == null && isSetupCardIndex(index)) restoreCardOrigin() else index
+        home.show(
+            apps = apps,
+            appearance = active.appearance,
+            page = page,
+            selected = effectiveIndex,
+            isMoving = beforeMove != null,
+            message = hint,
+            panels = active.panels,
+            setupContent = content,
+            setupDeferrable = !manualPromptRequested,
+        )
+        syncBackHandler()
     }
 
     private fun moveFocus(direction: HomeDirection) {
         val nav = HomeNavigation(apps.size, active.appearance.layout, active.appearance.railPosition)
         val from = home.focusedIndex
-        val to = if (beforeMove != null) nav.move(from, direction) else nav.step(from, lastApp, direction)
+        val hasCard = beforeMove == null && home.isSetupCardVisible
+        val to = if (beforeMove != null) {
+            nav.move(from, direction)
+        } else {
+            nav.step(from, lastApp, direction, hasSetupCard = hasCard, cardOrigin = restoreCardOrigin())
+        }
         if (from == to) return
         val isMove = beforeMove != null
         if (isMove) apps = apps.toMutableList().apply { add(to, removeAt(from)) }
+        if (!isSetupCardIndex(from) && isSetupCardIndex(to)) {
+            cardOrigin = FocusAnchor(keyAt(from) ?: SETTINGS_KEY, lastApp)
+        }
         remember(to)
         if (isMove || (to >= 0 && to / HomeNavigation.PAGE_SIZE != page)) show(to)
-        else home.select(to)
+        else {
+            home.select(to)
+            syncBackHandler()
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -126,7 +347,9 @@ class HomeScreen : Activity() {
                 press = code
                 pressTarget = keyAt(home.focusedIndex)
                 held = false
-                if (beforeMove == null) home.postDelayed(beginMove, ViewConfiguration.getLongPressTimeout().toLong())
+                if (beforeMove == null && home.focusedIndex >= 0) {
+                    home.postDelayed(beginMove, ViewConfiguration.getLongPressTimeout().toLong())
+                }
             } else if (event.action == KeyEvent.ACTION_UP && press == code) {
                 val selected = home.focusedIndex
                 val tap = !event.isCanceled && !held && keyAt(selected) == pressTarget
@@ -157,18 +380,42 @@ class HomeScreen : Activity() {
         held = false
     }
 
+    private fun syncBackHandler() {
+        if (Build.VERSION.SDK_INT < 33 || !::home.isInitialized) return
+        val needsCustomBack = beforeMove != null || isSetupCardIndex(home.focusedIndex)
+        if (needsCustomBack && unregisterBack == null) {
+            registerBackCallback()
+        } else if (!needsCustomBack && unregisterBack != null) {
+            unregisterBack?.invoke()
+            unregisterBack = null
+        }
+    }
+
     @android.annotation.TargetApi(33)
-    private fun registerMoveBack() {
-        val callback = OnBackInvokedCallback { finishMove(save = false) }
+    private fun registerBackCallback() {
+        val callback = OnBackInvokedCallback {
+            when {
+                beforeMove != null -> finishMove(save = false)
+                isSetupCardIndex(home.focusedIndex) -> dismissSetupCardForVisit()
+            }
+        }
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
         unregisterBack = { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
+    }
+
+    private fun dismissSetupCardForVisit() {
+        dismissedThisVisit = true
+        manualPromptRequested = false
+        setupCard = HomeSetupCard.None
+        home.removeCallbacks(waitingTimeout)
+        val restored = restoreCardOrigin()
+        remember(restored)
+        show(restored)
     }
 
     private fun finishMove(save: Boolean) {
         val previous = beforeMove ?: return
         beforeMove = null
-        unregisterBack?.invoke()
-        unregisterBack = null
         clearPress()
         if (!save || apps == previous) {
             apps = previous
@@ -199,22 +446,146 @@ class HomeScreen : Activity() {
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
-        if (beforeMove != null) finishMove(save = false) else super.onBackPressed()
+        when {
+            beforeMove != null -> finishMove(save = false)
+            isSetupCardIndex(home.focusedIndex) -> dismissSetupCardForVisit()
+            else -> super.onBackPressed()
+        }
     }
 
     private fun activate(index: Int) {
-        remember(index)
-        val intent = when (index) {
-            HomeNavigation.SETTINGS -> Intent(Settings.ACTION_SETTINGS)
-            HomeNavigation.PROFILE -> Intent(this, ProfileScreen::class.java)
-            else -> apps.getOrNull(index)?.intent ?: return
+        when (index) {
+            HomeNavigation.SETUP_PRIMARY -> activateSetupPrimary()
+            HomeNavigation.SETUP_SKIP -> skipSetupPermanently()
+            HomeNavigation.PROFILE -> {
+                if (pendingAction != ExternalAction.NONE) return
+                remember(index)
+                try {
+                    pendingAction = ExternalAction.PROFILE
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(this, ProfileScreen::class.java), REQ_PROFILE)
+                } catch (_: ActivityNotFoundException) {
+                    pendingAction = ExternalAction.NONE
+                    unavailable()
+                } catch (_: SecurityException) {
+                    pendingAction = ExternalAction.NONE
+                    unavailable()
+                }
+            }
+            HomeNavigation.SETTINGS -> {
+                remember(index)
+                if (!NativeHomeLauncher.launchDeviceSettings(this)) unavailable()
+            }
+            else -> {
+                remember(index)
+                val intent = apps.getOrNull(index)?.intent ?: return
+                try {
+                    startActivity(intent)
+                } catch (_: ActivityNotFoundException) {
+                    unavailable()
+                } catch (_: SecurityException) {
+                    unavailable()
+                }
+            }
         }
-        try {
-            startActivity(intent)
-        } catch (_: ActivityNotFoundException) {
-            unavailable()
-        } catch (_: SecurityException) {
-            unavailable()
+    }
+
+    private fun activateSetupPrimary() {
+        if (pendingAction != ExternalAction.NONE) return
+        remember(HomeNavigation.SETUP_PRIMARY)
+        when (val card = setupCard) {
+            is HomeSetupCard.NativeSelection -> {
+                when (NativeHomeLauncher.launch(this, card.target, REQ_ROLE_HOME, REQ_HOME_SETTINGS)) {
+                    NativeHomeLauncher.LaunchResult.LAUNCHED_ROLE -> {
+                        pendingAction = ExternalAction.ROLE_REQUEST
+                    }
+                    NativeHomeLauncher.LaunchResult.LAUNCHED_HOME_SETTINGS -> {
+                        if (card.target == NativeSetupTarget.ROLE_REQUEST) roleLaunchFailed = true
+                        pendingAction = ExternalAction.HOME_SETTINGS
+                    }
+                    NativeHomeLauncher.LaunchResult.FAILED_BOTH -> {
+                        roleLaunchFailed = true
+                        homeSettingsLaunchFailed = true
+                        pendingAction = ExternalAction.NONE
+                        updateSetupCardOnly()
+                    }
+                    NativeHomeLauncher.LaunchResult.FAILED_HOME_SETTINGS -> {
+                        homeSettingsLaunchFailed = true
+                        pendingAction = ExternalAction.NONE
+                        updateSetupCardOnly()
+                    }
+                }
+            }
+            is HomeSetupCard.AlternateTest,
+            HomeSetupCard.AlternateWaiting,
+            HomeSetupCard.AlternateWaitingTimedOut,
+            -> {
+                alternateTimedOut = false
+                if (launchAlternateSettings(this)) {
+                    pendingAction = ExternalAction.ALTERNATE_SETTINGS
+                } else {
+                    alternateSettingsLaunchFailed = true
+                    updateSetupCardOnly()
+                }
+            }
+            HomeSetupCard.DeviceSettingsFallback,
+            HomeSetupCard.AlternateSettingsUnavailable,
+            -> {
+                if (NativeHomeLauncher.launchDeviceSettings(this)) {
+                    pendingAction = ExternalAction.DEVICE_SETTINGS
+                } else {
+                    unavailable()
+                }
+            }
+            HomeSetupCard.None -> Unit
+        }
+    }
+
+    private fun skipSetupPermanently() {
+        skipMutationSeq++
+        setupPrefs.setHidden(true)
+        hideHomeSetup = true
+        manualPromptRequested = false
+        dismissedThisVisit = false
+        setupCard = HomeSetupCard.None
+        home.removeCallbacks(waitingTimeout)
+        val restored = restoreCardOrigin()
+        remember(restored)
+        show(restored)
+    }
+
+    @Deprecated("Platform activity result callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            REQ_ROLE_HOME -> {
+                pendingAction = ExternalAction.NONE
+                if (resultCode == RESULT_OK) {
+                    nativeSelectionAccepted = true
+                } else {
+                    dismissedThisVisit = true
+                    manualPromptRequested = false
+                }
+                if (resumed && beforeMove == null && !saving) refresh()
+            }
+            REQ_HOME_SETTINGS -> {
+                pendingAction = ExternalAction.NONE
+                pendingHomeSettingsReturnCheck = true
+                if (resumed && beforeMove == null && !saving) refresh()
+            }
+            REQ_PROFILE -> {
+                pendingAction = ExternalAction.NONE
+                if (resultCode == RESULT_OK && data?.getBooleanExtra(ProfileScreen.EXTRA_REOPEN_HOME_SETUP, false) == true) {
+                    manualPromptRequested = true
+                    dismissedThisVisit = false
+                    nativeSettingsInconclusive = false
+                    roleLaunchFailed = false
+                    homeSettingsLaunchFailed = false
+                    alternateSettingsLaunchFailed = false
+                    alternateTimedOut = false
+                }
+                if (resumed && beforeMove == null && !saving) refresh()
+            }
         }
     }
 
@@ -226,6 +597,12 @@ class HomeScreen : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (pendingAction == ExternalAction.HOME_SETTINGS) {
+            pendingAction = ExternalAction.NONE
+            pendingHomeSettingsReturnCheck = true
+        } else if (pendingAction != ExternalAction.NONE) {
+            pendingAction = ExternalAction.NONE
+        }
         registerReceiver(packageChanges, IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -239,20 +616,54 @@ class HomeScreen : Activity() {
     internal fun refresh() {
         pending?.cancel(true)
         val request = ++generation
+        val skipSeqAtStart = skipMutationSeq
+        val alternateSeqAtStart = alternateEventSeq
         pending = io.submit {
             val result = runCatching {
+                val storedHidden = setupPrefs.isHidden()
                 val scope = store.panelScope()
-                scope to readApps(artwork = true).orderedBy(scope.profile.order)
+                val installed = readApps(artwork = true).orderedBy(scope.profile.order)
+                val homeSnapshot = homeSnapshotProvider()
+                val alternateSnapshot = alternateSnapshotProvider()
+                RefreshPayload(scope, installed, homeSnapshot, alternateSnapshot, storedHidden)
             }
             runOnUiThread {
                 if (request != generation || !resumed || beforeMove != null || saving || isDestroyed) return@runOnUiThread
-                result.onSuccess { (scope, installed) ->
-                    active = scope.profile
-                    bindPanels(scope)
-                    apps = installed
+                result.onSuccess { payload ->
+                    active = payload.scope.profile
+                    bindPanels(payload.scope)
+                    apps = payload.installed
                     message = if (apps.isEmpty()) R.string.home_empty else null
+                    hideHomeSetup = if (skipMutationSeq != skipSeqAtStart) hideHomeSetup else payload.hideHomeSetup
+                    lastHomeSnapshot = payload.homeSnapshot
+                    val mergedAlternate = if (alternateEventSeq != alternateSeqAtStart) {
+                        payload.alternateSnapshot.copy(
+                            bound = lastAlternateSnapshot.bound,
+                            previouslyBound = payload.alternateSnapshot.previouslyBound || lastAlternateSnapshot.previouslyBound,
+                        )
+                    } else {
+                        payload.alternateSnapshot
+                    }
+                    lastAlternateSnapshot = mergedAlternate
+                    if (pendingHomeSettingsReturnCheck) {
+                        pendingHomeSettingsReturnCheck = false
+                        if (payload.homeSnapshot.resolution !is HomeResolution.Mirror) {
+                            nativeSettingsInconclusive = true
+                            manualPromptRequested = false
+                        }
+                    }
+                    if (!mergedAlternate.enabled || mergedAlternate.bound) {
+                        alternateTimedOut = false
+                    }
+                    setupCard = computeSetupCard()
+                    if (cardContent(setupCard) == null &&
+                        (anchor.key == SETUP_PRIMARY_KEY || anchor.key == SETUP_SKIP_KEY || isSetupCardIndex(home.focusedIndex))) {
+                        remember(restoreCardOrigin())
+                    }
                 }.onFailure { message = R.string.home_refresh_error }
                 show(restore())
+                syncWaitingTimer()
+                completedRefreshCount++
             }
         }
     }
@@ -279,6 +690,7 @@ class HomeScreen : Activity() {
 
     override fun onPause() {
         resumed = false
+        if (::home.isInitialized) home.removeCallbacks(waitingTimeout)
         stopPanels()
         unregisterReceiver(packageChanges)
         ++generation
@@ -288,14 +700,35 @@ class HomeScreen : Activity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        unregisterAlternateObserver?.invoke()
+        unregisterAlternateObserver = null
+        super.onStop()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString("target", anchor.key)
-        outState.putInt("position", anchor.position)
-        outState.putInt("lastApp", lastApp)
+        outState.putString(STATE_TARGET, anchor.key)
+        outState.putInt(STATE_POSITION, anchor.position)
+        outState.putInt(STATE_LAST_APP, lastApp)
+        outState.putString(STATE_CARD_ORIGIN_KEY, cardOrigin.key)
+        outState.putInt(STATE_CARD_ORIGIN_POS, cardOrigin.position)
+        outState.putBoolean(STATE_DISMISSED, dismissedThisVisit)
+        outState.putBoolean(STATE_NATIVE_ACCEPTED, nativeSelectionAccepted)
+        outState.putBoolean(STATE_NATIVE_INCONCLUSIVE, nativeSettingsInconclusive)
+        outState.putBoolean(STATE_ROLE_FAILED, roleLaunchFailed)
+        outState.putBoolean(STATE_HOME_SETTINGS_FAILED, homeSettingsLaunchFailed)
+        outState.putBoolean(STATE_ALT_SETTINGS_FAILED, alternateSettingsLaunchFailed)
+        outState.putBoolean(STATE_MANUAL_PROMPT, manualPromptRequested)
+        outState.putBoolean(STATE_PENDING_HOME_SETTINGS_RETURN, pendingHomeSettingsReturnCheck)
+        outState.putString(STATE_PENDING_ACTION, pendingAction.name)
     }
 
     override fun onDestroy() {
+        unregisterAlternateObserver?.invoke()
+        unregisterAlternateObserver = null
+        unregisterBack?.invoke()
+        unregisterBack = null
         pending?.cancel(true)
         io.shutdown()
         super.onDestroy()
@@ -304,5 +737,28 @@ class HomeScreen : Activity() {
     private companion object {
         const val SETTINGS_KEY = "settings"
         const val PROFILE_KEY = "profile"
+        const val SETUP_PRIMARY_KEY = "setup_primary"
+        const val SETUP_SKIP_KEY = "setup_skip"
+
+        const val REQ_ROLE_HOME = 101
+        const val REQ_HOME_SETTINGS = 102
+        const val REQ_PROFILE = 103
+
+        const val WAITING_TIMEOUT_MS = 5000L
+
+        const val STATE_TARGET = "target"
+        const val STATE_POSITION = "position"
+        const val STATE_LAST_APP = "lastApp"
+        const val STATE_CARD_ORIGIN_KEY = "cardOriginKey"
+        const val STATE_CARD_ORIGIN_POS = "cardOriginPosition"
+        const val STATE_DISMISSED = "dismissedThisVisit"
+        const val STATE_NATIVE_ACCEPTED = "nativeSelectionAccepted"
+        const val STATE_NATIVE_INCONCLUSIVE = "nativeSettingsInconclusive"
+        const val STATE_ROLE_FAILED = "roleLaunchFailed"
+        const val STATE_HOME_SETTINGS_FAILED = "homeSettingsLaunchFailed"
+        const val STATE_ALT_SETTINGS_FAILED = "alternateSettingsLaunchFailed"
+        const val STATE_MANUAL_PROMPT = "manualPromptRequested"
+        const val STATE_PENDING_HOME_SETTINGS_RETURN = "pendingHomeSettingsReturnCheck"
+        const val STATE_PENDING_ACTION = "pendingAction"
     }
 }

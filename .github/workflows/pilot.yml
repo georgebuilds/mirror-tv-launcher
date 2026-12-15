@@ -23,7 +23,7 @@ jobs:
           java-version: '21'
       - name: Test, lint and assemble the pilot
         run: ./gradlew :core:check :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug
-      - name: Inspect both debug APKs
+      - name: Inspect debug and release APKs
         run: python3 scripts/check-variant-apks.py
       - name: Verify knowledge
         run: |

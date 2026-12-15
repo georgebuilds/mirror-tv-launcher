@@ -25,7 +25,10 @@ import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.HomeResolution
+import com.georgebuilds.tvhome.core.HomeRoleState
 import com.georgebuilds.tvhome.core.HookPanel
+import com.georgebuilds.tvhome.core.NativeSetupTarget
 import com.georgebuilds.tvhome.core.ProfileImport
 import java.io.File
 import java.io.IOException
@@ -44,10 +47,12 @@ class ProfileScreen : Activity() {
     private var busy = false
     private var currentProfile = HomeProfile()
     private var currentUndo: HomeProfile? = null
+    private var currentHomeSnapshot = HomeSnapshot(HomeResolution.Unknown, HomeRoleState.UNAVAILABLE, false)
     private var sessionStart: HomeProfile? = null
     private var sessionUndo: HomeProfile? = null
     private var reviewDialog: AlertDialog? = null
     private var homeDialog: Dialog? = null
+    private var unregisterAlternateObserver: (() -> Unit)? = null
     private val debugTransfer get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     private data class RowBinding(
@@ -224,13 +229,28 @@ class ProfileScreen : Activity() {
         renderMenu()
     }
 
+    override fun onStart() {
+        super.onStart()
+        unregisterAlternateObserver?.invoke()
+        unregisterAlternateObserver = observeAlternateRoute {
+            if (!isFinishing && !isDestroyed && !busy) renderMenu()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        if (!busy) runIo("Reading profiles…", store::state) { state ->
+        if (!busy) runIo("Reading profiles…", { store.state() to probeHomeSnapshot() }) { (state, snapshot) ->
             syncSession(state)
+            currentHomeSnapshot = snapshot
             renderMenu()
             status.setText(R.string.profile_idle_hint)
         }
+    }
+
+    override fun onStop() {
+        unregisterAlternateObserver?.invoke()
+        unregisterAlternateObserver = null
+        super.onStop()
     }
 
     private fun syncSession(state: LayoutStore.State) {
@@ -264,6 +284,7 @@ class ProfileScreen : Activity() {
         valueText: String? = null,
         onActivate: () -> Unit,
         onStep: ((Int) -> Unit)? = null,
+        viewId: Int = View.NO_ID,
     ) {
         val labelView = TextView(this).apply {
             text = label
@@ -297,6 +318,7 @@ class ProfileScreen : Activity() {
             }
         }
         val card = LinearLayout(this).apply {
+            if (viewId != View.NO_ID) this.id = viewId
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(4), dp(4), dp(4), dp(4))
             isFocusable = true
@@ -406,8 +428,36 @@ class ProfileScreen : Activity() {
             addMenuRow(ROW_UNDO, "Undo last change", onActivate = ::undoChange)
         }
         addMenuRow(ROW_RESET, "Reset to default layout", onActivate = { review(null) })
-        distributionSettings(this)?.let { (label, action) ->
-            addMenuRow(ROW_DISTRIBUTION, label, onActivate = action)
+
+        addSectionHeader(getString(R.string.profile_home_section), palette, topSpacing = 10)
+        val defaultHomeValue = when {
+            currentHomeSnapshot.resolution is HomeResolution.Mirror -> getString(R.string.profile_default_home_mirror)
+            currentHomeSnapshot.roleState == HomeRoleState.HELD -> getString(R.string.profile_default_home_role)
+            else -> getString(R.string.profile_default_home_unset)
+        }
+        addMenuRow(
+            id = ROW_DEFAULT_HOME,
+            label = getString(R.string.profile_default_home),
+            valueText = defaultHomeValue,
+            onActivate = ::openDefaultHomeSetup,
+        )
+        val distribution = distributionMenuSection(this, ::reopenHomeSetupOnHome)
+        for (action in distribution.actions) {
+            addMenuRow(action.id, action.label, onActivate = action.onActivate, viewId = action.viewId)
+        }
+        distribution.note?.let { noteText ->
+            menuContainer.addView(TextView(this).apply {
+                text = noteText
+                textSize = 14f
+                setTextColor(palette.secondaryText)
+                isFocusable = false
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(4)
+                bottomMargin = dp(8)
+            })
         }
 
         if (focusedRowId !in rows) focusedRowId = ROW_THEME
@@ -475,6 +525,26 @@ class ProfileScreen : Activity() {
         }
     }
 
+    private fun openDefaultHomeSetup() {
+        val result = when {
+            currentHomeSnapshot.roleState == HomeRoleState.UNHELD ->
+                NativeHomeLauncher.launch(this, NativeSetupTarget.ROLE_REQUEST, REQ_ROLE_HOME, REQ_HOME_SETTINGS)
+            currentHomeSnapshot.homeSettingsAvailable ->
+                NativeHomeLauncher.launch(this, NativeSetupTarget.HOME_SETTINGS, REQ_ROLE_HOME, REQ_HOME_SETTINGS)
+            else -> NativeHomeLauncher.LaunchResult.FAILED_HOME_SETTINGS
+        }
+        if (result == NativeHomeLauncher.LaunchResult.FAILED_BOTH ||
+            result == NativeHomeLauncher.LaunchResult.FAILED_HOME_SETTINGS) {
+            status.setText(R.string.profile_default_home_guidance)
+            NativeHomeLauncher.launchDeviceSettings(this)
+        }
+    }
+
+    private fun reopenHomeSetupOnHome() {
+        setResult(RESULT_OK, Intent().putExtra(EXTRA_REOPEN_HOME_SETUP, true))
+        finish()
+    }
+
     private fun undoChange() = runIo("Restoring layout…", {
         val restored = store.undo()
         restored to if (restored) null else store.state()
@@ -515,6 +585,9 @@ class ProfileScreen : Activity() {
     @Deprecated("Platform activity result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_ROLE_HOME || requestCode == REQ_HOME_SETTINGS) {
+            return
+        }
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         if (uri.scheme != "content") {
@@ -733,21 +806,26 @@ class ProfileScreen : Activity() {
     }
 
     override fun onDestroy() {
+        unregisterAlternateObserver?.invoke()
+        unregisterAlternateObserver = null
         homeDialog?.dismiss()
         reviewDialog?.dismiss()
         io.shutdown()
         super.onDestroy()
     }
 
-    private companion object {
-        const val ROW_THEME = "theme"
-        const val ROW_MODE = "mode"
-        const val ROW_EXPORT_TRANSFER = "export_transfer"
-        const val ROW_PREVIEW_TRANSFER = "preview_transfer"
-        const val ROW_EXPORT_PICKER = "export_picker"
-        const val ROW_PREVIEW_PICKER = "preview_picker"
-        const val ROW_UNDO = "undo"
-        const val ROW_RESET = "reset"
-        const val ROW_DISTRIBUTION = "distribution"
+    internal companion object {
+        const val EXTRA_REOPEN_HOME_SETUP = "reopen_home_setup"
+        private const val REQ_ROLE_HOME = 101
+        private const val REQ_HOME_SETTINGS = 102
+        private const val ROW_THEME = "theme"
+        private const val ROW_MODE = "mode"
+        private const val ROW_EXPORT_TRANSFER = "export_transfer"
+        private const val ROW_PREVIEW_TRANSFER = "preview_transfer"
+        private const val ROW_EXPORT_PICKER = "export_picker"
+        private const val ROW_PREVIEW_PICKER = "preview_picker"
+        private const val ROW_UNDO = "undo"
+        private const val ROW_RESET = "reset"
+        private const val ROW_DEFAULT_HOME = "default_home"
     }
 }

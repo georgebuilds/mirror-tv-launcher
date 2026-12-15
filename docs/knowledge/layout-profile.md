@@ -35,7 +35,7 @@ Shipped `theme` values are `lumen` (default), `hearth`, `glade`, and `filament`.
 
 Choose **Preview with file picker** to inspect an edited file. Invalid UTF-8 or JSON, unsupported fields or values, duplicate IDs, and files over 512 KiB are rejected before review. Review shows explicit `Before -> After` lines for changed fields, added/updated/removed LAN panels alongside their GET URLs and refresh intervals, a compact `Unchanged:` summary (or a match notice when identical), and any unavailable entries. **See on Home** opens a remote-navigable preview. Back returns to review. Cancel stays focused by default and leaves the active settings and Undo untouched. Apply rechecks the app catalog and stored profile before writing.
 
-**Undo last change** restores the prior order and appearance once, including after an app restart. Reset uses the same review and can be undone. A changed couch reorder clears the previous Undo.
+**Undo last change** restores the prior order and appearance once, including after an app restart. Reset uses the same review and can be undone. A changed couch reorder clears the previous Undo. Home-button onboarding preferences live in separate app-private storage and are never exported, imported, overwritten or cleared by profile operations or Undo. Manual **Default Home screen** setup (and on FOSS, the **Home button override** status row, restricted-settings note and test reopen action) remain available under **HOME SCREEN** in **Layout profile**.
 
 ## Debug transfer on TVs without a file picker
 

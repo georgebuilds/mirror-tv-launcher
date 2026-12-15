@@ -14,4 +14,16 @@
     <string name="home_saving">Saving app order…</string>
     <string name="home_save_error">Could not save app order.</string>
     <string name="panel_more">+%1$d more</string>
+    <string name="home_setup_native_title">Choose your Home screen</string>
+    <string name="home_setup_native_body">Select Mirror on the next screen, then return with Back.</string>
+    <string name="home_setup_native_action">Set as default Home</string>
+    <string name="home_setup_missing_title">Open Device settings to choose your Home app.</string>
+    <string name="home_setup_missing_body">Look under Apps → Default apps → Home app, if available.</string>
+    <string name="home_setup_skip">Skip · Don\'t ask again</string>
+    <string name="profile_home_section">HOME SCREEN</string>
+    <string name="profile_default_home">Default Home screen</string>
+    <string name="profile_default_home_mirror">Mirror</string>
+    <string name="profile_default_home_role">Default role</string>
+    <string name="profile_default_home_unset">Not set</string>
+    <string name="profile_default_home_guidance">Open Device settings and look under Apps → Default apps → Home app, if available.</string>
 </resources>

@@ -101,4 +101,33 @@ class HomeDesignTest {
         assertEquals(HomeColorMode.LIGHT, HomeColorMode.DARK.toggled())
         assertEquals(HomeColorMode.DARK, HomeColorMode.LIGHT.toggled())
     }
+
+    @Test fun setupCardNavigationEntersAndRestoresOriginAcrossLayouts() {
+        val grid = HomeNavigation(8, HomeLayout.GRID)
+        // Up from Device settings or top app row enters SETUP_PRIMARY only when card is visible.
+        assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(HomeNavigation.SETTINGS, 0, UP, hasSetupCard = true))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.PROFILE, 0, UP, hasSetupCard = true))
+        assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(0, 0, UP, hasSetupCard = true))
+        assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(2, 2, UP, hasSetupCard = true))
+        // Second row and page 2 still move up within apps instead of jumping to card.
+        assertEquals(0, grid.step(3, 3, UP, hasSetupCard = true))
+        assertEquals(3, grid.step(6, 6, UP, hasSetupCard = true))
+        // Without a setup card, Settings and top app row stay put on Up.
+        assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.SETTINGS, 0, UP, hasSetupCard = false))
+        assertEquals(0, grid.step(0, 0, UP, hasSetupCard = false))
+        // Within the setup card: Right -> Skip, Left -> Primary, Up stays put.
+        assertEquals(HomeNavigation.SETUP_SKIP, grid.step(HomeNavigation.SETUP_PRIMARY, 0, RIGHT, hasSetupCard = true))
+        assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(HomeNavigation.SETUP_PRIMARY, 0, LEFT, hasSetupCard = true))
+        assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(HomeNavigation.SETUP_PRIMARY, 0, UP, hasSetupCard = true))
+        assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(HomeNavigation.SETUP_SKIP, 0, LEFT, hasSetupCard = true))
+        assertEquals(HomeNavigation.SETUP_SKIP, grid.step(HomeNavigation.SETUP_SKIP, 0, RIGHT, hasSetupCard = true))
+        assertEquals(HomeNavigation.SETUP_SKIP, grid.step(HomeNavigation.SETUP_SKIP, 0, UP, hasSetupCard = true))
+        // Down restores originating anchor or falls back to Device settings if app vanished.
+        assertEquals(2, grid.step(HomeNavigation.SETUP_PRIMARY, 0, DOWN, hasSetupCard = true, cardOrigin = 2))
+        assertEquals(2, grid.step(HomeNavigation.SETUP_SKIP, 0, DOWN, hasSetupCard = true, cardOrigin = 2))
+        assertEquals(HomeNavigation.PROFILE, grid.step(HomeNavigation.SETUP_PRIMARY, 0, DOWN, hasSetupCard = true, cardOrigin = HomeNavigation.PROFILE))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.SETUP_PRIMARY, 0, DOWN, hasSetupCard = true, cardOrigin = HomeNavigation.SETTINGS))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.SETUP_SKIP, 0, DOWN, hasSetupCard = true, cardOrigin = 99))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.SETUP_PRIMARY, 0, DOWN, hasSetupCard = true, cardOrigin = -10))
+    }
 }
