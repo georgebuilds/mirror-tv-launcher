@@ -262,4 +262,37 @@ class HomeDesignTest {
         assertEquals(setOf("stdA", "missingStd"), v3WithShown.shown)
         assertEquals(listOf("tvA", "stdA"), v3WithShown.visibleIds(listOf("tvA", "stdA"), defaultHiddenIds = setOf("stdA")))
     }
+
+    @Test fun labelsResolveDisplayNamesAndRespectVersionedImportsAndSessionUndo() {
+        val hdmi1 = "input:com.oem/.Hdmi1/HW1"
+        val hdmi2 = "input:com.oem/.Hdmi2/HW2"
+        val absent = "input:com.oem/.Hdmi4/HW4"
+        val labeled = HomeProfile(
+            order = listOf(hdmi1, hdmi2),
+            labels = mapOf(hdmi1 to "PS5", absent to "Retro"),
+        )
+        assertEquals("PS5", labeled.displayLabel(hdmi1, "HDMI 1"))
+        assertEquals("HDMI 2", labeled.displayLabel(hdmi2, "HDMI 2"))
+
+        // v1 import clears labels even if non-empty labels were supplied.
+        val v1 = ProfileImport(
+            order = listOf(hdmi2, hdmi1),
+            appearance = null,
+            labels = mapOf(hdmi1 to "ShouldClear"),
+        ).propose(labeled, listOf(hdmi1, hdmi2))
+        assertEquals(emptyMap(), v1.labels)
+
+        // v3 import preserves available and unavailable labels.
+        val v3 = ProfileImport(
+            order = listOf(hdmi1, hdmi2),
+            appearance = HomeAppearance(),
+            labels = mapOf(hdmi1 to "PS5", absent to "Retro"),
+        ).propose(HomeProfile(), listOf(hdmi1, hdmi2))
+        assertEquals(mapOf(hdmi1 to "PS5", absent to "Retro"), v3.labels)
+
+        // SessionUndo equality includes labels.
+        val modified = labeled.copy(labels = mapOf(hdmi1 to "Console", absent to "Retro"))
+        assertEquals(labeled, SessionUndo.undoTarget(labeled, null, modified))
+        assertEquals(null, SessionUndo.undoTarget(labeled, null, labeled))
+    }
 }

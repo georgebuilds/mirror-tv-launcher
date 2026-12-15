@@ -46,7 +46,16 @@ class LayoutProfileRegressionTest {
         appInfoPackageName: String? = key.substringBefore('/'),
         banner: Drawable? = null,
         icon: Drawable? = null,
-    ) = Target(key, label, Intent(), kind, appInfoPackageName, banner, icon)
+    ) = Target(
+        key = key,
+        label = label,
+        intent = Intent(),
+        banner = banner,
+        icon = icon,
+        kind = TargetKind.APP,
+        appKind = kind,
+        owningPackageName = appInfoPackageName,
+    )
 
     private fun relativeLuminance(color: Int): Double {
         fun channel(value: Int): Double {

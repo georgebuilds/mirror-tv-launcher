@@ -60,6 +60,7 @@ python3 -u scripts/test-tv-app-return.py
 python3 -u scripts/test-tv-layout.py
 python3 -u scripts/test-tv-panels.py
 python3 -u scripts/test-tv-hidden-apps.py
+python3 -u scripts/test-tv-inputs.py
 adb install -r test-sideload-fixture/build/outputs/apk/debug/test-sideload-fixture-debug.apk
 python3 -u scripts/test-tv-sideload-appinfo.py
 python3 -u scripts/test-tv-lan-transfer.py --flavor foss

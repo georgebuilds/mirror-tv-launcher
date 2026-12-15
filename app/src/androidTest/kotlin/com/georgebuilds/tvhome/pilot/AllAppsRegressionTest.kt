@@ -340,7 +340,7 @@ class AllAppsRegressionTest {
         val catalog = context.readApps()
         val sideloadEntry = catalog.firstOrNull { it.key == sideloadFixture }
         assertNotNull("Expected sideload fixture in readApps()", sideloadEntry)
-        assertEquals(AppKind.STANDARD, checkNotNull(sideloadEntry).kind)
+        assertEquals(AppKind.STANDARD, checkNotNull(sideloadEntry).appKind)
         assertEquals("com.georgebuilds.tvhome.sideloadfixture", sideloadEntry.appInfoPackageName)
         assertFalse("Hybrid phone alias must be suppressed when package has Leanback activity", catalog.any { it.key == hybridAlias })
 

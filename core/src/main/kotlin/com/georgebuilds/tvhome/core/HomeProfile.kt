@@ -69,6 +69,7 @@ data class HomeProfile(
     val panels: List<HookPanel> = emptyList(),
     val hidden: Set<String> = emptySet(),
     val shown: Set<String> = emptySet(),
+    val labels: Map<String, String> = emptyMap(),
 ) {
     fun isVisible(id: String, defaultHidden: Boolean = false): Boolean = when {
         id in hidden -> false
@@ -94,6 +95,9 @@ data class HomeProfile(
             else copy(hidden = hidden - id, shown = shown - id)
         }
     }
+
+    fun displayLabel(id: String, defaultLabel: String): String =
+        labels[id] ?: defaultLabel
 }
 
 data class ProfileImport(
@@ -102,6 +106,7 @@ data class ProfileImport(
     val panels: List<HookPanel> = emptyList(),
     val hidden: List<String> = emptyList(),
     val shown: List<String> = emptyList(),
+    val labels: Map<String, String> = emptyMap(),
 ) {
     fun propose(active: HomeProfile, installedIds: List<String>): HomeProfile {
         return HomeProfile(
@@ -114,6 +119,7 @@ data class ProfileImport(
             panels = panels,
             hidden = if (appearance == null) emptySet() else hidden.toSet(),
             shown = if (appearance == null) emptySet() else shown.toSet(),
+            labels = if (appearance == null) emptyMap() else labels,
         )
     }
 

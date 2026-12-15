@@ -15,10 +15,11 @@ Mirror replaces ad-filled Android TV carousels with a calm, remote-first Home sc
 
 ## Key Features
 
-- Predictable D-pad navigation with permanent Device settings, All apps, and Layout profile rail controls, left or right rail placement, and component-anchored return focus
+- Predictable D-pad navigation with permanent Device settings, All apps, and Layout profile rail controls, left or right rail placement, and component/input-anchored return focus
+- Hardware TV inputs (HDMI ports, built-in system tuners, and AV jacks) surfaced as first-class Home and All apps tiles with crisp Canvas vector port badges, Hold-OK reorder, Hide/Show curation, optional custom labels, and zero-clutter omission when no hardware inputs exist
 - Sideloaded standard (`CATEGORY_LAUNCHER`-only) app discovery in All apps (hidden from Home by default until promoted, with hybrid TV/phone duplicates suppressed, centered icon-plate tiles for non-banner apps, and one-click Android system App info via the App info column or Menu/Info keys)
 - Four living-room themes (`lumen`, `hearth`, `glade`, `filament`) across `dark` and `light` color modes, in `grid` (3 columns) or `list` (1 column) view (legacy `spruce-night` and `warm-paper` profile values remain readable)
-- Portable version 3 offline JSON layout profiles (`version`, `order`, `hidden`, optional `shown`, `theme`, `colorMode`, `layout`, `railPosition`, optional `panelPlacement`, `panels`) up to 512 KiB with strict validation, on-Home preview, session-only LAN transfer, and persistent Undo
+- Portable version 3 offline JSON layout profiles (`version`, `order` supporting `package/class` and `input:<inputId>`, `hidden`, optional `shown`, optional `labels`, `theme`, `colorMode`, `layout`, `railPosition`, optional `panelPlacement`, `panels`) up to 512 KiB with strict validation, diff-aware on-Home preview, session-only LAN profile transfer (QR code + one-time code), and persistent Undo
 - Optional read-only LAN panels (`agenda` and `chips` templates, up to 2 panels, canonical private IPv4 literals in `10/8`, `172.16/12`, or `192.168/16`, 30-900 s refresh interval, unauthenticated GET via OkHttp 5.3.2, 16 KiB max response body)
 - Two product flavors (`foss` and `play`) sharing the same Kotlin core and profile format:
   - `foss`: adds an opt-in Home button override AccessibilityService (off by default, `canRequestFilterKeyEvents="true"`, `canRetrieveWindowContent="false"`) for Google TV builds where the stock launcher holds higher HOME priority

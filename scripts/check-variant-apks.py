@@ -52,6 +52,11 @@ for flavor, build_type, apk in VARIANTS:
         '"android.intent.category.LEANBACK_LAUNCHER"',
         '"android.intent.category.LAUNCHER"',
         '"android.settings.HOME_SETTINGS"',
+        '"android.intent.action.VIEW"',
+        '"vnd.android.cursor.item/channel"',
+        '"vnd.android.cursor.dir/channel"',
+        '"android.media.tv.TvInputService"',
+        '"android.media.tv"',
     ):
         assert required_query in queries, f"{apk}: missing {required_query} in merged <queries>"
 
