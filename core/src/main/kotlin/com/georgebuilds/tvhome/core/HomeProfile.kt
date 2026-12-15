@@ -68,12 +68,16 @@ data class HomeProfile(
     val appearance: HomeAppearance = HomeAppearance(),
     val panels: List<HookPanel> = emptyList(),
     val hidden: Set<String> = emptySet(),
+    val labels: Map<String, String> = emptyMap(),
 ) {
     fun visibleIds(orderedInstalledIds: List<String>): List<String> =
         orderedInstalledIds.filterNot { it in hidden }
 
     fun toggleHidden(id: String): Set<String> =
         if (id in hidden) hidden - id else hidden + id
+
+    fun displayLabel(id: String, defaultLabel: String): String =
+        labels[id] ?: defaultLabel
 }
 
 data class ProfileImport(
@@ -81,6 +85,7 @@ data class ProfileImport(
     val appearance: HomeAppearance?,
     val panels: List<HookPanel> = emptyList(),
     val hidden: List<String> = emptyList(),
+    val labels: Map<String, String> = emptyMap(),
 ) {
     fun propose(active: HomeProfile, installedIds: List<String>): HomeProfile {
         return HomeProfile(
@@ -92,6 +97,7 @@ data class ProfileImport(
             ),
             panels = panels,
             hidden = if (appearance == null) emptySet() else hidden.toSet(),
+            labels = if (appearance == null) emptyMap() else labels,
         )
     }
 
