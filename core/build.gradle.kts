@@ -13,6 +13,13 @@ java {
 dependencies { testImplementation(kotlin("test-junit")) }
 
 jacoco { toolVersion = "0.8.16" }
+tasks.jacocoTestReport {
+    dependsOn(tasks.test)
+    reports {
+        xml.required.set(true)
+        html.required.set(true)
+    }
+}
 tasks.jacocoTestCoverageVerification {
     dependsOn(tasks.test)
     violationRules {
@@ -26,4 +33,4 @@ tasks.jacocoTestCoverageVerification {
         }
     }
 }
-tasks.check { dependsOn(tasks.jacocoTestCoverageVerification) }
+tasks.check { dependsOn(tasks.jacocoTestCoverageVerification, tasks.jacocoTestReport) }

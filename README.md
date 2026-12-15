@@ -1,5 +1,7 @@
 # Mirror TV Launcher
 
+[![codecov](https://codecov.io/gh/georgebuilds/mirror-tv-launcher/graph/badge.svg?branch=main)](https://codecov.io/gh/georgebuilds/mirror-tv-launcher)
+
 Mirror is a private, offline-first Android TV launcher from George Builds. Use the remote to open a TV app, hardware TV input (HDMI or built-in tuner), or Device settings. Mirror remembers the selected app or input when the catalog changes. [Offline layout profiles](docs/knowledge/layout-profile.md) cover the grid and list, hidden items, custom input/app labels, file and LAN transfer, Undo, and optional read-only LAN panels.
 
 ## Build and test

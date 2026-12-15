@@ -22,7 +22,13 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Test, lint and assemble the pilot
-        run: ./gradlew :core:check :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug
+        run: ./gradlew :core:check :core:jacocoTestReport :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v6
+        with:
+          files: core/build/reports/jacoco/test/jacocoTestReport.xml
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
       - name: Inspect debug and release APKs
         run: python3 scripts/check-variant-apks.py
       - name: Verify knowledge
