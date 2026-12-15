@@ -80,14 +80,12 @@ jobs:
           print("Landing validation passed.")
           PY
 
-  # Gated while the repository remains a private pilot without GitHub Pages enabled.
-  # After George approves flipping the repository public and enabling GitHub Pages,
-  # change `if:` below to:
-  #   github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+  # Deploys the public GitHub Pages landing site on pushes to `main` and manual
+  # workflow dispatches while the repository remains private.
   deploy:
     name: Deploy GitHub Pages
     needs: validate
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     permissions:
       contents: read
       pages: write
