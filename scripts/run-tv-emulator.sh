@@ -36,6 +36,8 @@ prepare_device() {
     [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] &&
         timeout 10 adb shell input keyevent 82 &&
         timeout 10 adb shell settings put global stay_on_while_plugged_in 7 &&
+        timeout 10 adb shell settings put system screen_off_timeout 2147483647 &&
+        timeout 10 adb shell settings put secure sleep_timeout -1 &&
         timeout 10 adb shell settings put secure screensaver_enabled 0 &&
         timeout 10 adb shell settings put secure screensaver_activate_on_sleep 0 &&
         timeout 10 adb shell settings put secure screensaver_activate_on_dock 0 &&

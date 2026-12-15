@@ -376,6 +376,7 @@ def profiles():
     tv.press("KEYCODE_DPAD_RIGHT")
     profile_case("27-restore-dark", lambda s: "Mode set to Dark." in s["visible"])
     tv.press("KEYCODE_BACK")
+    tv.wait_for(tv.resumed_activity, lambda a: a == PILOT_ACTIVITY, "returned to Home before restart")
     restart()
     observe("28-settings", lambda s: s[1] == [tv.SETTINGS_ROW])
     print("Complete exported order, appearance quick settings, diff preview and Undo verified.", flush=True)
