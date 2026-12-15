@@ -1,10 +1,11 @@
 # Mirror TV Launcher
 
-> Offline-first Android TV launcher built with Kotlin and Android platform Views. Private pilot by George Builds; public licensing and signed releases are pending.
+> Offline-first Android TV launcher built with Kotlin and Android platform Views. Beta by George Builds; the source repository is currently private and public licensing and signed releases are pending.
 
 ## Status
 
-- Visibility: Private pilot (`georgebuilds/mirror-tv-launcher`)
+- Release stage: Beta
+- Visibility: Private repository (`georgebuilds/mirror-tv-launcher`); source access pending public licensing
 - Licensing: Public source license pending approval
 - Releases: Unsigned debug and release builds only; no public APK downloads or store listings yet
 - Application ID: `com.georgebuilds.tvhome.pilot`
@@ -36,8 +37,4 @@ Mirror replaces ad-filled Android TV carousels with a calm, remote-first Home sc
 ## Links
 
 - Studio: https://georgebuilds.com/
-- Repository (private pilot): https://github.com/georgebuilds/mirror-tv-launcher
-- Proposed Pages URL: https://georgebuilds.github.io/mirror-tv-launcher/
-- Knowledge bundle index: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/index.md
-- Architecture & provenance: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/pilot.md
-- Offline layout profiles: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/layout-profile.md
+- Landing page: https://georgebuilds.github.io/mirror-tv-launcher/

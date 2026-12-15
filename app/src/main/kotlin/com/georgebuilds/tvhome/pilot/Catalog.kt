@@ -150,3 +150,14 @@ internal fun List<Target>.orderedBy(ids: List<String>): List<Target> {
     val ranks = ids.withIndex().associate { it.value to it.index }
     return sortedBy { ranks[it.key] ?: Int.MAX_VALUE }
 }
+
+internal fun List<Target>.relabelFor(profile: HomeProfile): List<Target> {
+    val collator = Collator.getInstance()
+    val relabeled = map { target ->
+        val nextLabel = profile.displayLabel(target.key, target.defaultLabel)
+        if (nextLabel == target.label) target else target.copy(label = nextLabel)
+    }
+    val (apps, inputs) = relabeled.partition { it.kind == TargetKind.APP }
+    val sortedApps = apps.sortedWith(compareBy<Target, String>(collator) { it.label }.thenBy { it.key })
+    return sortedApps + inputs
+}

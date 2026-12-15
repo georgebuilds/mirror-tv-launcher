@@ -155,7 +155,7 @@ private fun isPlatformResolverOrChooser(packageName: String, className: String):
         className == "com.android.intentresolver.ChooserActivity"
 
 @Suppress("DEPRECATION")
-private fun resolveDefaultActivity(pm: PackageManager, intent: Intent): ResolveInfo? =
+internal fun resolveDefaultActivity(pm: PackageManager, intent: Intent): ResolveInfo? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
     } else {

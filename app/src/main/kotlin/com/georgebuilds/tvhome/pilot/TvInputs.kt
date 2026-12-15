@@ -58,7 +58,7 @@ internal object PlatformTvInputDataSource : TvInputDataSource {
             val rawId = info.id ?: continue
             if (!TargetId.isInputId(TargetId.inputKey(rawId))) continue
             val intent = buildLaunchIntent(rawId, passthrough)
-            if (runCatching { pm.resolveActivity(intent, 0) }.getOrNull() == null) continue
+            if (runCatching { resolveDefaultActivity(pm, intent) }.getOrNull() == null) continue
             val label = runCatching { info.loadCustomLabel(context) }.getOrNull()
                 ?.toString()?.trim()?.ifBlank { null }
                 ?: runCatching { info.loadLabel(context) }.getOrNull()
@@ -129,7 +129,7 @@ internal object DebugTvInputFixture {
             val rawLabel = obj.optString("label", "").trim().ifBlank { TvInputPort.fallbackLabel(typeCode) }
             val intent = PlatformTvInputDataSource.buildLaunchIntent(rawId, passthrough)
                 .setPackage(FIXTURE_PACKAGE)
-            if (runCatching { pm.resolveActivity(intent, 0) }.getOrNull() == null) continue
+            if (runCatching { resolveDefaultActivity(pm, intent) }.getOrNull() == null) continue
             result += DiscoveredTvInput(
                 rawId = rawId,
                 typeCode = typeCode,

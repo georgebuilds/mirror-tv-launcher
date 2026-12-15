@@ -63,9 +63,13 @@ class ProfileScreen : Activity() {
     private var reviewDialog: AlertDialog? = null
     private var homeDialog: Dialog? = null
     private var lanTransferDialog: LanTransferDialog? = null
-    private var pendingPermissionDenied = false
+    private var pendingStatusMessage: String? = null
+    private var pendingLanImport: ProfileImport? = null
     private var unregisterAlternateObserver: (() -> Unit)? = null
     internal var tvInputDataSource: TvInputDataSource = defaultTvInputDataSource(this)
+    internal val statusText: String get() = status.text.toString()
+    internal val isBusy: Boolean get() = busy
+    internal val isReviewShowing: Boolean get() = reviewDialog?.isShowing == true
     private val debugTransfer get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     private data class RowBinding(
@@ -416,19 +420,20 @@ class ProfileScreen : Activity() {
         super.onStart()
         unregisterAlternateObserver?.invoke()
         unregisterAlternateObserver = observeAlternateRoute {
-            if (!isFinishing && !isDestroyed && !busy) renderMenu()
+            if (!isFinishing && !isDestroyed && !busy && lanTransferDialog == null) renderMenu()
         }
     }
 
     override fun onResume() {
         super.onResume()
-        if (!busy) runIo("Reading profiles…", { store.state() to probeHomeSnapshot() }) { (state, snapshot) ->
+        if (!busy && lanTransferDialog == null) runIo("Reading profiles…", { store.state() to probeHomeSnapshot() }) { (state, snapshot) ->
             syncSession(state)
             currentHomeSnapshot = snapshot
             renderMenu()
-            if (pendingPermissionDenied) {
-                pendingPermissionDenied = false
-                status.setText(R.string.lan_transfer_permission_denied)
+            val pending = pendingStatusMessage
+            pendingStatusMessage = null
+            if (pending != null) {
+                status.text = pending
             } else {
                 status.setText(R.string.profile_idle_hint)
             }
@@ -756,6 +761,7 @@ class ProfileScreen : Activity() {
                 }.onFailure {
                     status.text = "Profile error: ${it.localizedMessage ?: "Could not save screen rest setting."}"
                 }
+                drainPendingLanImport()
             }
         }
     }
@@ -803,6 +809,7 @@ class ProfileScreen : Activity() {
                 }.onFailure {
                     status.text = "Profile error: ${it.localizedMessage ?: "Could not save appearance."}"
                 }
+                drainPendingLanImport()
             }
         }
     }
@@ -885,7 +892,7 @@ class ProfileScreen : Activity() {
             parseProfile = { bytes -> LayoutProfile.read(ByteArrayInputStream(bytes)) },
             onProfileReceived = { imported ->
                 lanTransferDialog = null
-                if (!isFinishing && !isDestroyed) review(imported)
+                if (!isFinishing && !isDestroyed) handleLanProfileReceived(imported)
             },
             onClosed = { handoff ->
                 lanTransferDialog = null
@@ -903,6 +910,21 @@ class ProfileScreen : Activity() {
         lanTransferDialog = null
     }
 
+    internal fun handleLanProfileReceived(imported: ProfileImport) {
+        if (busy) {
+            pendingLanImport = imported
+        } else {
+            review(imported)
+        }
+    }
+
+    private fun drainPendingLanImport() {
+        val queued = pendingLanImport ?: return
+        if (busy || isFinishing || isDestroyed) return
+        pendingLanImport = null
+        review(queued)
+    }
+
     private fun exportCurrentProfileBytes(): ByteArray {
         val profile = store.active()
         val ids = readCatalog(profile, artwork = false, inputSource = tvInputDataSource)
@@ -915,13 +937,19 @@ class ProfileScreen : Activity() {
     @Deprecated("Platform activity result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        handlePickerResult(requestCode, resultCode, data)
+    }
+
+    internal fun handlePickerResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == REQ_ROLE_HOME || requestCode == REQ_HOME_SETTINGS) {
             return
         }
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         if (uri.scheme != "content") {
-            status.text = "Select a document from a local file provider."
+            val message = "Select a document from a local file provider."
+            pendingStatusMessage = message
+            status.text = message
             return
         }
         if (requestCode == 1) export(uri) else if (requestCode == 2) load(uri)
@@ -939,6 +967,7 @@ class ProfileScreen : Activity() {
                 result.onSuccess(done).onFailure {
                     status.text = "Profile error: ${it.localizedMessage ?: "Could not read or write the file."}"
                 }
+                drainPendingLanImport()
             }
         }
     }
@@ -980,10 +1009,7 @@ class ProfileScreen : Activity() {
         val orderedBefore = catalog.orderedBy(current.order)
         val installedIds = orderedBefore.map { it.key }
         val proposed = imported?.propose(current, installedIds) ?: HomeProfile()
-        val catalogAfter = catalog.map { target ->
-            val nextLabel = proposed.displayLabel(target.key, target.defaultLabel)
-            if (nextLabel == target.label) target else target.copy(label = nextLabel)
-        }
+        val catalogAfter = catalog.relabelFor(proposed)
         val orderedAfter = catalogAfter.orderedBy(proposed.order)
         val defaultHiddenIds = catalog.filter { it.defaultHiddenOnHome }.mapTo(hashSetOf()) { it.key }
         val beforeVisible = orderedBefore.filter { current.isVisible(it.key, it.key in defaultHiddenIds) }
@@ -1188,9 +1214,10 @@ class ProfileScreen : Activity() {
                 if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
                     launchLanTransferDialog()
                 } else {
-                    pendingPermissionDenied = true
+                    val deniedMessage = getString(R.string.lan_transfer_permission_denied)
+                    pendingStatusMessage = deniedMessage
                     focusedRowId = ROW_LAN_TRANSFER
-                    status.setText(R.string.lan_transfer_permission_denied)
+                    status.text = deniedMessage
                     decorateRows()
                     rows[ROW_LAN_TRANSFER]?.card?.requestFocus()
                 }

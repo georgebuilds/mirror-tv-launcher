@@ -1,5 +1,6 @@
 package com.georgebuilds.tvhome.pilot
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -24,12 +25,17 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -56,6 +62,7 @@ class LanTransferRegressionTest {
         val received = AtomicReference<ProfileImport?>(null)
         val receivedLatch = CountDownLatch(1)
         val lockedLatch = CountDownLatch(1)
+        val stoppedLatch = CountDownLatch(1)
 
         override fun onDownloaded(count: Int) {
             downloads.set(count)
@@ -75,7 +82,9 @@ class LanTransferRegressionTest {
             lockedLatch.countDown()
         }
 
-        override fun onStopped() = Unit
+        override fun onStopped() {
+            stoppedLatch.countDown()
+        }
     }
 
     private fun assertSocketClosed(port: Int, message: String) {
@@ -402,6 +411,187 @@ class LanTransferRegressionTest {
             assertEquals(Color.BLACK, bitmap.getPixel(origin + 3 * 8 + 4, origin + 3 * 8 + 4))
             assertEquals(Color.WHITE, bitmap.getPixel(origin + 8 + 4, origin + 8 + 4))
             bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun terminalHandoffAndLockoutStillNotifyAndShutDownWhenPeerResetsConnection() {
+        val handoffListener = RecordingListener()
+        val handoffParsing = CountDownLatch(1)
+        val allowHandoffFinish = CountDownLatch(1)
+        val handoffServer = startLoopbackServer(handoffListener) { bytes ->
+            val parsed = LayoutProfile.read(ByteArrayInputStream(bytes))
+            handoffParsing.countDown()
+            assertTrue(allowHandoffFinish.await(5, TimeUnit.SECONDS))
+            parsed
+        }
+        try {
+            val payload = """{"version":3,"theme":"hearth","colorMode":"light","layout":"list","order":[]}"""
+            val raw = "POST /t/${creds.token}/profile.json HTTP/1.1\r\n" +
+                "Host: 127.0.0.1:${handoffServer.port}\r\n" +
+                "Content-Type: application/json\r\n" +
+                "Content-Length: ${payload.toByteArray(Charsets.UTF_8).size}\r\n\r\n" +
+                payload
+            Socket("127.0.0.1", handoffServer.port).use { socket ->
+                socket.setSoLinger(true, 0)
+                socket.getOutputStream().write(raw.toByteArray(Charsets.UTF_8))
+                socket.getOutputStream().flush()
+                assertTrue(handoffParsing.await(5, TimeUnit.SECONDS))
+            }
+            allowHandoffFinish.countDown()
+            assertTrue("Expected onProfileReceived even after peer TCP reset", handoffListener.receivedLatch.await(5, TimeUnit.SECONDS))
+            assertSocketClosed(handoffServer.port, "Expected closed socket after reset handoff")
+        } finally {
+            handoffServer.close()
+        }
+
+        val expiryListener = RecordingListener()
+        val expiryServer = LanTransferServer(
+            bindAddress = LanTransferServer.IPV4_LOOPBACK,
+            credentials = creds,
+            webTokens = webTokens,
+            enableDebugLoopbackBridge = true,
+            exportProfile = { LayoutProfile.encode(storedProfile) },
+            parseProfile = { LayoutProfile.read(ByteArrayInputStream(it)) },
+            listener = expiryListener,
+            ttlMs = 150L,
+        ).apply { start() }
+        try {
+            assertTrue("Expected accept-loop expiry to notify onStopped", expiryListener.stoppedLatch.await(5, TimeUnit.SECONDS))
+            assertSocketClosed(expiryServer.port, "Expected closed socket after accept-loop expiry")
+        } finally {
+            expiryServer.close()
+        }
+    }
+
+    @Test
+    fun bindSocketsClosesDiscardedPrimarySocketOnBridgeRetryAndFailure() {
+        val lanIp = InetAddress.getByAddress(byteArrayOf(10, 0, 2, 15)) as Inet4Address
+        val openedMainSockets = mutableListOf<ServerSocket>()
+        var attempts = 0
+        val (primary, bridge) = LanTransferServer.bindSockets(
+            ipv4 = lanIp,
+            isLoopback = false,
+            enableDebugLoopbackBridge = true,
+        ) { addr, port ->
+            if (addr == lanIp) {
+                attempts++
+                ServerSocket(0).also { openedMainSockets += it }
+            } else {
+                if (attempts == 1) throw IOException("Simulated bridge port collision on port $port")
+                ServerSocket(0)
+            }
+        }
+        try {
+            assertEquals(2, openedMainSockets.size)
+            assertTrue("First discarded primary socket must be closed", openedMainSockets[0].isClosed)
+            assertFalse("Winning primary socket must stay open", primary.isClosed)
+            assertNotNull(bridge)
+            assertFalse(checkNotNull(bridge).isClosed)
+        } finally {
+            primary.close()
+            bridge?.close()
+            openedMainSockets.forEach { runCatching { it.close() } }
+        }
+
+        val leakedOnFailure = mutableListOf<ServerSocket>()
+        var failAttempts = 0
+        try {
+            LanTransferServer.bindSockets(
+                ipv4 = lanIp,
+                isLoopback = false,
+                enableDebugLoopbackBridge = true,
+            ) { addr, _ ->
+                if (addr == lanIp) {
+                    failAttempts++
+                    if (failAttempts == 1) ServerSocket(0).also { leakedOnFailure += it }
+                    else throw IOException("Simulated second bind failure")
+                } else {
+                    throw IOException("Simulated bridge collision")
+                }
+            }
+            fail("Expected IOException from second primary bind")
+        } catch (_: IOException) {
+            assertEquals(1, leakedOnFailure.size)
+            assertTrue("Primary socket must be closed when retry throws IOException", leakedOnFailure[0].isClosed)
+        }
+    }
+
+    @Test
+    fun abortedDialogStartClosesServerWithoutUsingShutdownActivityExecutor() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val activity = instrumentation.startActivitySync(
+            Intent(context, ProfileScreen::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as ProfileScreen
+        val exec = Executors.newSingleThreadExecutor()
+        val workerFinished = CountDownLatch(1)
+        try {
+            instrumentation.runOnMainSync {
+                val dialog = LanTransferDialog(
+                    activity = activity,
+                    appearance = storedProfile.appearance,
+                    enableDebugLoopbackBridge = true,
+                    io = Executor { task ->
+                        exec.execute {
+                            try {
+                                task.run()
+                            } finally {
+                                workerFinished.countDown()
+                            }
+                        }
+                    },
+                    exportProfile = { LayoutProfile.encode(storedProfile) },
+                    parseProfile = { LayoutProfile.read(ByteArrayInputStream(it)) },
+                    onProfileReceived = {},
+                    onClosed = {},
+                )
+                dialog.show()
+                assertTrue("startSession worker did not finish", workerFinished.await(10, TimeUnit.SECONDS))
+                dialog.stopAndDismiss()
+                exec.shutdown()
+            }
+            instrumentation.waitForIdleSync()
+        } finally {
+            exec.shutdownNow()
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
+    @Test
+    fun concurrentInvalidUploadRacingWithValidHandoffDoesNotPreemptProfileDelivery() {
+        val listener = RecordingListener()
+        val bothParsing = CountDownLatch(2)
+        val allowInvalidThrow = CountDownLatch(1)
+
+        val server = startLoopbackServer(listener) { bytes ->
+            val raw = bytes.toString(Charsets.UTF_8)
+            bothParsing.countDown()
+            assertTrue(bothParsing.await(5, TimeUnit.SECONDS))
+            if ("\"version\":4" in raw) {
+                assertTrue(allowInvalidThrow.await(5, TimeUnit.SECONDS))
+            }
+            LayoutProfile.read(ByteArrayInputStream(bytes))
+        }
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val url = "http://127.0.0.1:${server.port}/t/${creds.token}/profile.json"
+            val validPayload = """{"version":3,"theme":"glade","colorMode":"dark","layout":"grid","order":[]}"""
+            val invalidPayload = """{"version":4,"order":[]}"""
+
+            val validFuture = pool.submit<Int> { httpPost(url, validPayload, "application/json").first }
+            val invalidFuture = pool.submit<Int> { httpPost(url, invalidPayload, "application/json").first }
+
+            assertTrue(bothParsing.await(5, TimeUnit.SECONDS))
+            assertTrue("Valid upload must deliver onProfileReceived", listener.receivedLatch.await(5, TimeUnit.SECONDS))
+            allowInvalidThrow.countDown()
+
+            assertEquals(200, validFuture.get(5, TimeUnit.SECONDS))
+            assertEquals(409, invalidFuture.get(5, TimeUnit.SECONDS))
+            assertNull("Raced invalid upload must not emit onValidationError after HANDOFF", listener.validationError.get())
+            assertEquals("Raced invalid upload must not invoke onStopped after HANDOFF", 1L, listener.stoppedLatch.count)
+        } finally {
+            pool.shutdownNow()
+            server.close()
         }
     }
 }

@@ -21,6 +21,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -429,5 +430,20 @@ class TvInputsRegressionTest {
             instrumentation.runOnMainSync { home.finish() }
             resetStore()
         }
+    }
+
+    @Test fun resolveDefaultActivityEnforcesCategoryDefaultForImplicitTvInputIntents() {
+        val pm = context.packageManager
+        val validInputIntent = PlatformTvInputDataSource.buildLaunchIntent(hdmi1Raw, passthrough = true)
+            .setPackage(DebugTvInputFixture.FIXTURE_PACKAGE)
+        assertNotNull("Expected TvInputFixtureScreen with CATEGORY_DEFAULT to resolve", resolveDefaultActivity(pm, validInputIntent))
+
+        // FixtureScreen declares MAIN/LEANBACK_LAUNCHER without CATEGORY_DEFAULT.
+        val noDefaultCategoryIntent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+            .setPackage(DebugTvInputFixture.FIXTURE_PACKAGE)
+        @Suppress("DEPRECATION")
+        assertNotNull("Expected flag 0 resolution to match non-DEFAULT activity", pm.resolveActivity(noDefaultCategoryIntent, 0))
+        assertNull("Expected MATCH_DEFAULT_ONLY to reject activity missing CATEGORY_DEFAULT", resolveDefaultActivity(pm, noDefaultCategoryIntent))
     }
 }
