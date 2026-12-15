@@ -8,12 +8,24 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.georgebuilds.tvhome.core.AmbientConfig
+import com.georgebuilds.tvhome.core.AmbientController
+import com.georgebuilds.tvhome.core.AmbientDrift
+import com.georgebuilds.tvhome.core.AmbientGuards
+import com.georgebuilds.tvhome.core.AmbientState
 import com.georgebuilds.tvhome.core.FocusAnchor
 import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeEmptyState
@@ -24,6 +36,10 @@ import com.georgebuilds.tvhome.core.HomeRoleState
 import com.georgebuilds.tvhome.core.HomeSetupCard
 import com.georgebuilds.tvhome.core.HomeSetupDecision
 import com.georgebuilds.tvhome.core.HomeSetupInput
+import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.HookPanel
+import com.georgebuilds.tvhome.core.KeyAction
+import com.georgebuilds.tvhome.core.KeyDisposition
 import com.georgebuilds.tvhome.core.NativeSetupTarget
 import com.georgebuilds.tvhome.core.ProfileImport
 import java.util.concurrent.Executors
@@ -31,6 +47,16 @@ import java.util.concurrent.Future
 import java.util.function.IntConsumer
 
 class HomeScreen : Activity() {
+    internal interface AmbientClock {
+        fun elapsedRealtimeMs(): Long
+        fun currentTimeMillis(): Long
+    }
+
+    internal interface AmbientScheduler {
+        fun postDelayed(runnable: Runnable, delayMs: Long)
+        fun removeCallbacks(runnable: Runnable)
+    }
+
     private enum class ExternalAction {
         NONE,
         ROLE_REQUEST,
@@ -50,9 +76,28 @@ class HomeScreen : Activity() {
     )
 
     private lateinit var home: HomeView
+    private lateinit var ambientView: AmbientGlanceView
     private val store by lazy { LayoutStore(this) }
     private val setupPrefs by lazy { HomeSetupPrefs(this) }
     private val io = Executors.newSingleThreadExecutor()
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val ambientController = AmbientController()
+    internal var ambientClock: AmbientClock = object : AmbientClock {
+        override fun elapsedRealtimeMs(): Long = SystemClock.elapsedRealtime()
+        override fun currentTimeMillis(): Long = System.currentTimeMillis()
+    }
+    internal var ambientScheduler: AmbientScheduler = object : AmbientScheduler {
+        override fun postDelayed(runnable: Runnable, delayMs: Long) {
+            mainHandler.postDelayed(runnable, delayMs)
+        }
+
+        override fun removeCallbacks(runnable: Runnable) {
+            mainHandler.removeCallbacks(runnable)
+        }
+    }
+    internal val isAmbientResting: Boolean get() = ambientController.isResting
+    internal val ambientState: AmbientState get() = ambientController.state
+    internal val ambientOverlay: AmbientGlanceView get() = ambientView
     private var pending: Future<*>? = null
     private var generation = 0
     private var resumed = false
@@ -63,6 +108,11 @@ class HomeScreen : Activity() {
     internal var homeSnapshotProvider: () -> HomeSnapshot = { probeHomeSnapshot() }
     internal var alternateSnapshotProvider: () -> AlternateRouteSnapshot = { readAlternateRoute(this) }
     private var panelSession: HomePanels? = null
+    private var lastPanelScope: LayoutStore.PanelScope? = null
+    private val latestPanels = mutableMapOf<String, PanelContent?>()
+    private var pendingManualAmbientRest = false
+    private var ambientRenderedBlackout: Boolean? = null
+    private var timeReceiverRegistered = false
     private var active = HomeProfile()
     private var anchor = FocusAnchor(SETTINGS_KEY, 0)
     private var cardOrigin = FocusAnchor(SETTINGS_KEY, 0)
@@ -102,6 +152,7 @@ class HomeScreen : Activity() {
         if (selected.key == pressTarget && beforeMove == null && !saving) {
             held = true
             beforeMove = apps
+            syncAmbientIdleTimer()
             syncBackHandler()
             show(home.focusedIndex)
         }
@@ -112,6 +163,47 @@ class HomeScreen : Activity() {
         if (setupCard == HomeSetupCard.AlternateWaiting && !alternateTimedOut) {
             alternateTimedOut = true
             updateSetupCardOnly()
+        }
+    }
+
+    private val ambientIdleRunnable = Runnable {
+        if (!resumed || isDestroyed) return@Runnable
+        if (ambientController.onIdleTimeout(active.ambient, currentAmbientGuards(), ambientClock.elapsedRealtimeMs())) {
+            enterAmbientUi()
+        }
+    }
+
+    private val ambientMinuteRunnable = Runnable {
+        if (!resumed || isDestroyed || !ambientController.isResting) return@Runnable
+        if (ambientController.onMinuteTick(ambientClock.elapsedRealtimeMs())) {
+            ambientView.updateClockAndDrift(ambientClock.currentTimeMillis(), ambientController.state.drift)
+            syncKeepScreenOn()
+            scheduleNextAmbientMinute()
+        }
+    }
+
+    private val ambientKeepScreenOnExpiryRunnable = Runnable {
+        if (!resumed || isDestroyed || !ambientController.isResting) return@Runnable
+        if (ambientController.onKeepScreenOnTimeout(ambientClock.elapsedRealtimeMs())) {
+            syncKeepScreenOn()
+        }
+    }
+
+    private val ambientBlackoutHintRunnable = Runnable {
+        if (!resumed || isDestroyed || !ambientController.isResting) return@Runnable
+        if (ambientController.dismissBlackoutHint()) {
+            ambientView.hideBlackoutHint()
+        }
+    }
+
+    private val timeChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!resumed || isDestroyed || !ambientController.isResting) return
+            ambientView.updateClockAndDrift(ambientClock.currentTimeMillis(), ambientController.state.drift)
+            if (ambientRenderedBlackout == false) {
+                ambientScheduler.removeCallbacks(ambientMinuteRunnable)
+                scheduleNextAmbientMinute()
+            }
         }
     }
 
@@ -163,12 +255,23 @@ class HomeScreen : Activity() {
             }
         }
         setContentView(home)
+        ambientView = AmbientGlanceView(this)
+        addContentView(
+            ambientView,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
         show(HomeNavigation.SETTINGS)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        ambientController.clearSwallowedInput()
+        if (ambientController.wake()) {
+            exitAmbientUi(announce = true)
+        } else {
+            syncAmbientIdleTimer()
+        }
         if (resumed && beforeMove == null && !saving) refresh()
     }
 
@@ -355,7 +458,178 @@ class HomeScreen : Activity() {
         }
     }
 
+    private fun currentAmbientGuards(): AmbientGuards = AmbientGuards(
+        resumed = resumed,
+        isMoving = beforeMove != null,
+        isSaving = saving,
+        isPreview = false,
+    )
+
+    internal fun syncAmbientIdleTimer() {
+        ambientScheduler.removeCallbacks(ambientIdleRunnable)
+        val delay = ambientController.nextIdleDelayMs(active.ambient, currentAmbientGuards())
+        if (delay != null) {
+            ambientScheduler.postDelayed(ambientIdleRunnable, delay)
+        }
+    }
+
+    internal fun enterAmbientManual(): Boolean {
+        val entered = ambientController.enterManual(
+            config = active.ambient,
+            hasPanels = active.panels.isNotEmpty(),
+            guards = currentAmbientGuards(),
+            nowElapsedMs = ambientClock.elapsedRealtimeMs(),
+        )
+        if (entered) enterAmbientUi()
+        return entered
+    }
+
+    private fun enterAmbientUi() {
+        cancelAllAmbientCallbacks()
+        clearPress()
+        home.visibility = View.INVISIBLE
+        home.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        if (!active.ambient.showPanels) {
+            pausePanelsOnly()
+        }
+        val effectiveBlackout = active.ambient.isEffectiveBlackout(active.panels.isNotEmpty())
+        ambientRenderedBlackout = effectiveBlackout
+        ambientView.visibility = View.VISIBLE
+        ambientView.render(
+            theme = active.appearance.theme,
+            config = active.ambient,
+            state = ambientController.state,
+            nowWallMs = ambientClock.currentTimeMillis(),
+            panels = active.panels,
+            panelContents = latestPanels,
+            announce = true,
+        )
+        ambientView.requestFocus()
+        registerTimeReceiver()
+        syncKeepScreenOn()
+        syncBackHandler()
+        if (!effectiveBlackout) {
+            scheduleNextAmbientMinute()
+        } else if (ambientController.state.keepScreenOn) {
+            scheduleKeepScreenOnExpiry()
+        }
+        if (ambientController.state.showBlackoutHint) {
+            ambientScheduler.postDelayed(ambientBlackoutHintRunnable, AmbientController.BLACKOUT_HINT_MS)
+        }
+    }
+
+    private fun reRenderAmbientInPlace() {
+        if (!ambientController.isResting || !::ambientView.isInitialized) return
+        if (!active.ambient.showPanels) {
+            pausePanelsOnly()
+        }
+        val effectiveBlackout = active.ambient.isEffectiveBlackout(active.panels.isNotEmpty())
+        ambientView.render(
+            theme = active.appearance.theme,
+            config = active.ambient,
+            state = ambientController.state,
+            nowWallMs = ambientClock.currentTimeMillis(),
+            panels = active.panels,
+            panelContents = latestPanels,
+            announce = false,
+        )
+        if (effectiveBlackout != ambientRenderedBlackout) {
+            ambientRenderedBlackout = effectiveBlackout
+            ambientScheduler.removeCallbacks(ambientMinuteRunnable)
+            ambientScheduler.removeCallbacks(ambientKeepScreenOnExpiryRunnable)
+            if (!effectiveBlackout) {
+                scheduleNextAmbientMinute()
+            } else if (ambientController.state.keepScreenOn) {
+                scheduleKeepScreenOnExpiry()
+            }
+        }
+        syncKeepScreenOn()
+        ambientView.requestFocus()
+    }
+
+    private fun exitAmbientUi(announce: Boolean) {
+        cancelAllAmbientCallbacks()
+        ambientRenderedBlackout = null
+        unregisterTimeReceiver()
+        if (::ambientView.isInitialized) {
+            ambientView.hide()
+        }
+        if (::home.isInitialized) {
+            home.visibility = View.VISIBLE
+            home.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            home.select(restore())
+            if (announce) {
+                home.announceAmbientWake(getString(R.string.ambient_woke_announcement))
+            }
+        }
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        syncBackHandler()
+        if (resumed && panelSession == null) {
+            lastPanelScope?.let(::bindPanels)
+        }
+        syncAmbientIdleTimer()
+    }
+
+    private fun scheduleNextAmbientMinute() {
+        ambientScheduler.removeCallbacks(ambientMinuteRunnable)
+        val delay = AmbientDrift.msUntilNextMinute(ambientClock.currentTimeMillis())
+        ambientScheduler.postDelayed(ambientMinuteRunnable, delay)
+    }
+
+    private fun scheduleKeepScreenOnExpiry() {
+        ambientScheduler.removeCallbacks(ambientKeepScreenOnExpiryRunnable)
+        val elapsed = (ambientClock.elapsedRealtimeMs() - ambientController.state.enteredElapsedMs).coerceAtLeast(0L)
+        val remaining = (AmbientController.MAX_KEEP_SCREEN_ON_MS - elapsed).coerceAtLeast(0L)
+        ambientScheduler.postDelayed(ambientKeepScreenOnExpiryRunnable, remaining)
+    }
+
+    private fun syncKeepScreenOn() {
+        if (ambientController.isResting && ambientController.state.keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun cancelAllAmbientCallbacks() {
+        ambientScheduler.removeCallbacks(ambientIdleRunnable)
+        ambientScheduler.removeCallbacks(ambientMinuteRunnable)
+        ambientScheduler.removeCallbacks(ambientKeepScreenOnExpiryRunnable)
+        ambientScheduler.removeCallbacks(ambientBlackoutHintRunnable)
+    }
+
+    private fun registerTimeReceiver() {
+        if (timeReceiverRegistered) return
+        registerReceiver(timeChanges, IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        })
+        timeReceiverRegistered = true
+    }
+
+    private fun unregisterTimeReceiver() {
+        if (!timeReceiverRegistered) return
+        timeReceiverRegistered = false
+        runCatching { unregisterReceiver(timeChanges) }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val action = when (event.action) {
+            KeyEvent.ACTION_DOWN -> KeyAction.DOWN
+            KeyEvent.ACTION_UP -> KeyAction.UP
+            else -> KeyAction.OTHER
+        }
+        when (ambientController.onKeyEvent(event.keyCode, action, event.repeatCount)) {
+            KeyDisposition.PASS_THROUGH_SYSTEM -> return super.dispatchKeyEvent(event)
+            KeyDisposition.WAKE_AND_CONSUME -> {
+                exitAmbientUi(announce = true)
+                return true
+            }
+            KeyDisposition.CONSUME -> return true
+            KeyDisposition.PASS_TO_HOME -> {
+                if (action == KeyAction.DOWN) syncAmbientIdleTimer()
+            }
+        }
         val code = event.keyCode
         if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
             code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
@@ -389,6 +663,22 @@ class HomeScreen : Activity() {
         return true
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val isDown = ev.actionMasked == MotionEvent.ACTION_DOWN
+        val isUpOrCancel = ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL
+        when (ambientController.onTouchWake(isDown, isUpOrCancel)) {
+            KeyDisposition.WAKE_AND_CONSUME -> {
+                exitAmbientUi(announce = true)
+                return true
+            }
+            KeyDisposition.CONSUME -> return true
+            KeyDisposition.PASS_TO_HOME, KeyDisposition.PASS_THROUGH_SYSTEM -> {
+                if (isDown) syncAmbientIdleTimer()
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     private fun clearPress() {
         home.removeCallbacks(beginMove)
         press = null
@@ -398,7 +688,7 @@ class HomeScreen : Activity() {
 
     private fun syncBackHandler() {
         if (Build.VERSION.SDK_INT < 33 || !::home.isInitialized) return
-        val needsCustomBack = beforeMove != null || isSetupCardIndex(home.focusedIndex)
+        val needsCustomBack = ambientController.isResting || beforeMove != null || isSetupCardIndex(home.focusedIndex)
         if (needsCustomBack && unregisterBack == null) {
             registerBackCallback()
         } else if (!needsCustomBack && unregisterBack != null) {
@@ -411,6 +701,7 @@ class HomeScreen : Activity() {
     private fun registerBackCallback() {
         val callback = OnBackInvokedCallback {
             when {
+                ambientController.wake() -> exitAmbientUi(announce = true)
                 beforeMove != null -> finishMove(save = false)
                 isSetupCardIndex(home.focusedIndex) -> dismissSetupCardForVisit()
             }
@@ -436,10 +727,12 @@ class HomeScreen : Activity() {
         if (!save || apps == previous) {
             apps = previous
             show(restore())
+            syncAmbientIdleTimer()
             if (resumed) refresh()
             return
         }
         saving = true
+        syncAmbientIdleTimer()
         show(restore())
         val expected = active
         val result = expected.copy(order = ProfileImport(apps.map { it.key }, null).mergeOrder(expected, apps.map { it.key }))
@@ -454,6 +747,7 @@ class HomeScreen : Activity() {
                     Toast.makeText(this, R.string.home_save_error, Toast.LENGTH_LONG).show()
                 }
                 show(restore())
+                syncAmbientIdleTimer()
                 if (resumed) refresh()
             }
         }
@@ -463,6 +757,7 @@ class HomeScreen : Activity() {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         when {
+            ambientController.wake() -> exitAmbientUi(announce = true)
             beforeMove != null -> finishMove(save = false)
             isSetupCardIndex(home.focusedIndex) -> dismissSetupCardForVisit()
             else -> super.onBackPressed()
@@ -619,6 +914,27 @@ class HomeScreen : Activity() {
                     alternateSettingsLaunchFailed = false
                     alternateTimedOut = false
                 }
+                if (resultCode == RESULT_OK && data?.getBooleanExtra(ProfileScreen.EXTRA_ENTER_AMBIENT_REST, false) == true) {
+                    val returnedTheme = data.getStringExtra(ProfileScreen.EXTRA_AMBIENT_THEME)
+                        ?.let { value -> HomeTheme.entries.firstOrNull { it.value == value } }
+                    val returnedIdle = data.getIntExtra(ProfileScreen.EXTRA_AMBIENT_IDLE_MINUTES, active.ambient.idleMinutes)
+                        .takeIf(AmbientConfig::isAllowedIdleMinutes) ?: active.ambient.idleMinutes
+                    val returnedClock = data.getBooleanExtra(ProfileScreen.EXTRA_AMBIENT_SHOW_CLOCK, active.ambient.showClock)
+                    val returnedPanels = data.getBooleanExtra(ProfileScreen.EXTRA_AMBIENT_SHOW_PANELS, active.ambient.showPanels)
+                    active = active.copy(
+                        appearance = if (returnedTheme != null) active.appearance.copy(theme = returnedTheme) else active.appearance,
+                        ambient = AmbientConfig(
+                            idleMinutes = returnedIdle,
+                            showClock = returnedClock,
+                            showPanels = returnedPanels,
+                        ),
+                    )
+                    pendingManualAmbientRest = true
+                    if (resumed && beforeMove == null && !saving) {
+                        pendingManualAmbientRest = false
+                        enterAmbientManual()
+                    }
+                }
                 if (resumed && beforeMove == null && !saving) refresh()
             }
         }
@@ -645,6 +961,10 @@ class HomeScreen : Activity() {
             addAction(Intent.ACTION_PACKAGE_REPLACED)
             addDataScheme("package")
         })
+        if (pendingManualAmbientRest) {
+            pendingManualAmbientRest = false
+            enterAmbientManual()
+        }
         if (!saving) refresh()
     }
 
@@ -702,35 +1022,78 @@ class HomeScreen : Activity() {
                     }
                 }.onFailure { message = R.string.home_refresh_error }
                 show(restore())
+                if (ambientController.isResting) {
+                    reRenderAmbientInPlace()
+                } else {
+                    syncAmbientIdleTimer()
+                }
                 syncWaitingTimer()
                 completedRefreshCount++
             }
         }
     }
 
+    internal fun onPanelUpdated(panel: HookPanel, content: PanelContent?) {
+        latestPanels[panel.id] = content
+        home.updatePanel(panel, content)
+        if (ambientController.isResting && active.ambient.showPanels) {
+            ambientView.updatePanel(panel, content)
+        }
+    }
+
+    private fun pausePanelsOnly() {
+        panelSession?.close()
+        panelSession = null
+    }
+
     private fun bindPanels(scope: LayoutStore.PanelScope) {
+        val scopeChanged = lastPanelScope != scope
+        lastPanelScope = scope
+        if (ambientController.isResting && !scope.profile.ambient.showPanels) {
+            if (scopeChanged) {
+                stopPanels()
+            } else {
+                pausePanelsOnly()
+            }
+            return
+        }
         if (panelSession?.scope == scope) return
         stopPanels()
         if (scope.profile.panels.isEmpty()) return
         if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
             != android.content.pm.PackageManager.PERMISSION_GRANTED) return
-        panelSession = HomePanels(scope, store, home::updatePanel).also { it.start() }
+        panelSession = HomePanels(scope, store, ::onPanelUpdated).also { it.start() }
     }
 
     private fun stopPanels() {
         panelSession?.close()
         panelSession = null
+        latestPanels.clear()
         home.clearPanels()
+        if (::ambientView.isInitialized) ambientView.clearPanels()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus && ::home.isInitialized) clearPress()
+        if (!hasFocus && ::home.isInitialized) {
+            clearPress()
+            ambientController.clearSwallowedInput()
+        }
     }
 
     override fun onPause() {
         resumed = false
-        if (::home.isInitialized) home.removeCallbacks(waitingTimeout)
+        if (::home.isInitialized) {
+            home.removeCallbacks(waitingTimeout)
+            home.clearAmbientWakeAnnouncement()
+        }
+        cancelAllAmbientCallbacks()
+        unregisterTimeReceiver()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (ambientController.wake()) {
+            exitAmbientUi(announce = false)
+        }
+        ambientController.clearSwallowedInput()
         stopPanels()
         unregisterReceiver(packageChanges)
         ++generation
@@ -741,6 +1104,9 @@ class HomeScreen : Activity() {
     }
 
     override fun onStop() {
+        cancelAllAmbientCallbacks()
+        unregisterTimeReceiver()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         unregisterAlternateObserver?.invoke()
         unregisterAlternateObserver = null
         super.onStop()
@@ -767,6 +1133,9 @@ class HomeScreen : Activity() {
     }
 
     override fun onDestroy() {
+        cancelAllAmbientCallbacks()
+        unregisterTimeReceiver()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         unregisterAlternateObserver?.invoke()
         unregisterAlternateObserver = null
         unregisterBack?.invoke()

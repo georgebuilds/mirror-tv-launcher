@@ -14,4 +14,13 @@
     <item name="lan_transfer_stop" type="id" />
     <item name="lan_transfer_rotate" type="id" />
     <item name="lan_transfer_switch_net" type="id" />
+    <item name="ambient_overlay" type="id" />
+    <item name="ambient_stage" type="id" />
+    <item name="ambient_clock" type="id" />
+    <item name="ambient_date" type="id" />
+    <item name="ambient_panels" type="id" />
+    <item name="ambient_blackout_hint" type="id" />
+    <item name="profile_rest_now" type="id" />
+    <item name="profile_ambient_timer" type="id" />
+    <item name="profile_ambient_display" type="id" />
 </resources>

@@ -1,5 +1,9 @@
 # Activity log
 
+## 2026-12-15
+
+- Added OLED-Safe Ambient Glance and Screen Rest Mode across `:core`, `foss`, and `play` with zero added dependencies or manifest permissions: optional v3 `ambient` config (`idleMinutes`, `showClock`, `showPanels`, omitted from canonical exports when default), 100%-covered pure JVM `AmbientConfig`, `AmbientDrift` (`17x23` coprime `+-16dp` minute drift), `AmbientKeyPolicy`, and `AmbientController` state machine; attached `#000000` `AmbientGlanceView` overlay across all 8 theme/mode combinations with WCAG-verified dimmed tokens, optional dimmed LAN panels, single-shot timers, 60-minute `FLAG_KEEP_SCREEN_ON` ceiling, full wake-gesture swallowing, and **SCREEN REST** controls in **Layout profile** with session-aware Undo; plus `:core` unit tests, `:app` instrumentation regressions, and API 26/36 FOSS and Play emulator journeys in [pilot architecture](pilot.md) and [offline layout profiles](layout-profile.md).
+
 ## 2026-12-14
 
 - Added session-only LAN profile transfer (**Transfer over LAN** in **Layout profile**) across FOSS and Play with zero added dependencies or manifest permissions: pure Kotlin HTTP/1.1 protocol, dual auth (128-bit QR token and 8-character manual/`curl` code), 5-strike lockout, DNS-rebinding/CSRF defenses, RFC 1918 interface ranking, and ISO/IEC 18004 Byte-mode ECC M QR encoder at 100% `:core` JaCoCo line and branch coverage; fullscreen themed TV transfer dialog with forced white quiet-zone QR rendering, API 37+ `ACCESS_LOCAL_NETWORK` pre-flight, and direct in-memory handoff into **Preview layout**; plus loopback instrumentation and API 26/36 emulator journeys in [offline layout profiles](layout-profile.md) and [pilot architecture](pilot.md).

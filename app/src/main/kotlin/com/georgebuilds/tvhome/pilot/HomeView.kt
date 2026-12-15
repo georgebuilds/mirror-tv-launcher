@@ -1,6 +1,7 @@
 package com.georgebuilds.tvhome.pilot
 
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -90,6 +91,14 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private val panelBodies = mutableMapOf<String, LinearLayout>()
     private val panelContent = mutableMapOf<String, PanelContent?>()
     private val counter = text(15f).apply { gravity = Gravity.END }
+    private val ambientWakeAnnouncer = TextView(context).apply {
+        setTextColor(Color.TRANSPARENT)
+        textSize = 1f
+        text = ""
+        isFocusable = false
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+    }
     private val tiles = mutableMapOf<Int, Tile>()
     private var palette = HomePalette.of(HomeTheme.LUMEN, HomeColorMode.DARK)
     private var currentSetupContent: HomeSetupCardContent? = null
@@ -115,6 +124,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         addView(panelRow)
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
         addView(counter)
+        addView(ambientWakeAnnouncer, LayoutParams(1, 1))
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -558,5 +568,14 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         focus = index
         tiles[index]?.view?.requestFocus()
         decorate()
+    }
+
+    fun announceAmbientWake(message: CharSequence) {
+        ambientWakeAnnouncer.text = ""
+        ambientWakeAnnouncer.text = message
+    }
+
+    fun clearAmbientWakeAnnouncement() {
+        ambientWakeAnnouncer.text = ""
     }
 }

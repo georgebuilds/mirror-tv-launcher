@@ -57,6 +57,9 @@ def profile_rows():
 PROFILE_ORDER = [
     "Theme",
     "Mode",
+    "Rest screen now",
+    "Ambient timer",
+    "Ambient display",
     "Export transfer file",
     "Preview transfer file",
     "Transfer over LAN",
@@ -68,7 +71,7 @@ PROFILE_ORDER = [
 
 
 def seek_profile_action(label):
-    for _ in range(16):
+    for _ in range(20):
         rows, selected = tv.wait_for(
             profile_rows,
             lambda state: state[1] is not None and bool(state[0]),

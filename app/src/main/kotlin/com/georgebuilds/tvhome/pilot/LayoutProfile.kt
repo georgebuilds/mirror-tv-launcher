@@ -2,6 +2,7 @@ package com.georgebuilds.tvhome.pilot
 
 import android.util.JsonReader
 import android.util.JsonToken
+import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
@@ -56,6 +57,17 @@ internal object LayoutProfile {
         .put("railPosition", profile.appearance.railPosition.value)
         .apply { if (profile.appearance.panelPlacement != PanelPlacement.TOP) put("panelPlacement", profile.appearance.panelPlacement.value) }
         .put("panels", JSONArray(profile.panels.map(PanelJson::document)))
+        .apply {
+            if (!profile.ambient.isDefault) {
+                put(
+                    "ambient",
+                    JSONObject()
+                        .put("idleMinutes", profile.ambient.idleMinutes)
+                        .put("showClock", profile.ambient.showClock)
+                        .put("showPanels", profile.ambient.showPanels),
+                )
+            }
+        }
 
     fun encode(profile: HomeProfile): ByteArray =
         (document(profile).toString(2) + "\n").toByteArray(Charsets.UTF_8)
@@ -72,6 +84,14 @@ internal object LayoutProfile {
         } else {
             resolvedTheme.defaultMode
         }
+        val ambient = document.optJSONObject("ambient")?.let { obj ->
+            val minutes = obj.optInt("idleMinutes", 0).takeIf(AmbientConfig::isAllowedIdleMinutes) ?: 0
+            AmbientConfig(
+                idleMinutes = minutes,
+                showClock = obj.optBoolean("showClock", true),
+                showPanels = obj.optBoolean("showPanels", true),
+            )
+        } ?: AmbientConfig.DEFAULT
         return HomeProfile(
             List(order.length(), order::getString),
             HomeAppearance(
@@ -83,6 +103,7 @@ internal object LayoutProfile {
             ),
             document.optJSONArray("panels")?.let { JsonReader(it.toString().reader()).use(PanelJson::panels) }.orEmpty(),
             document.optJSONArray("hidden")?.let { arr -> List(arr.length(), arr::getString).toSet() }.orEmpty(),
+            ambient,
         )
     }
 
@@ -106,6 +127,43 @@ internal object LayoutProfile {
         }
     }
 
+    private fun readAmbient(reader: JsonReader): AmbientConfig {
+        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected an ambient object." }
+        var idleMinutes = 0
+        var showClock = true
+        var showPanels = true
+        val seen = mutableSetOf<String>()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val field = reader.nextName()
+            require(seen.add(field)) { "Unknown or duplicate ambient field." }
+            when (field) {
+                "idleMinutes" -> {
+                    require(reader.peek() == JsonToken.NUMBER) { "Unsupported ambient idleMinutes." }
+                    idleMinutes = when (reader.nextString()) {
+                        "0" -> 0
+                        "5" -> 5
+                        "10" -> 10
+                        "15" -> 15
+                        "30" -> 30
+                        else -> throw IllegalArgumentException("Unsupported ambient idleMinutes.")
+                    }
+                }
+                "showClock" -> {
+                    require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for showClock." }
+                    showClock = reader.nextBoolean()
+                }
+                "showPanels" -> {
+                    require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for showPanels." }
+                    showPanels = reader.nextBoolean()
+                }
+                else -> throw IllegalArgumentException("Unknown or duplicate ambient field.")
+            }
+        }
+        reader.endObject()
+        return AmbientConfig(idleMinutes = idleMinutes, showClock = showClock, showPanels = showPanels)
+    }
+
     fun read(stream: InputStream): ProfileImport {
         val bytes = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
@@ -126,6 +184,7 @@ internal object LayoutProfile {
         var rail = RailPosition.LEFT
         var placement = PanelPlacement.TOP
         var panels = emptyList<HookPanel>()
+        var ambient = AmbientConfig.DEFAULT
         val fields = mutableSetOf<String>()
         JsonReader(source.reader()).use { reader ->
             reader.beginObject()
@@ -172,6 +231,7 @@ internal object LayoutProfile {
                             ?: throw IllegalArgumentException("Unknown panel placement.")
                     }
                     "panels" -> panels = PanelJson.panels(reader)
+                    "ambient" -> ambient = readAmbient(reader)
                     "theme" -> {
                         require(reader.peek() == JsonToken.STRING) { "Expected a theme name." }
                         resolvedTheme = resolveTheme(reader.nextString())
@@ -195,6 +255,7 @@ internal object LayoutProfile {
         require(version == 3 || fields.none { it == "hidden" || it == "railPosition" || it == "panels" || it == "panelPlacement" }) {
             "Hidden apps, panels, placement and rail position require v3."
         }
+        require(version == 3 || "ambient" !in fields) { "Ambient rest requires v3." }
         require(version != 1 || (resolvedTheme == null && colorMode == null && layout == null)) { "Version 1 accepts app order only." }
         val effectiveTheme = resolvedTheme ?: ResolvedTheme(HomeTheme.LUMEN, HomeColorMode.DARK)
         val appearance = if (version == 1) null
@@ -205,6 +266,6 @@ internal object LayoutProfile {
                 railPosition = rail,
                 panelPlacement = placement,
             )
-        return ProfileImport(ids.toList(), appearance, panels, hiddenIds.toList())
+        return ProfileImport(ids.toList(), appearance, panels, hiddenIds.toList(), ambient)
     }
 }

@@ -57,6 +57,7 @@ python3 -u scripts/test-tv-layout.py
 python3 -u scripts/test-tv-panels.py
 python3 -u scripts/test-tv-hidden-apps.py
 python3 -u scripts/test-tv-lan-transfer.py --flavor foss
+python3 -u scripts/test-tv-ambient.py --flavor foss
 # Exercise the APKs signed and built together, with the fixture still installed.
 adb install -r -t app/build/outputs/apk/androidTest/foss/debug/app-foss-debug-androidTest.apk
 result=$(adb shell am instrument -w com.georgebuilds.tvhome.pilot.test/androidx.test.runner.AndroidJUnitRunner)
@@ -69,4 +70,5 @@ python3 -u scripts/test-tv-home-button.py
 if [ -f app/build/outputs/apk/play/debug/app-play-debug.apk ]; then
     adb install -r app/build/outputs/apk/play/debug/app-play-debug.apk
     python3 -u scripts/test-tv-lan-transfer.py --flavor play
+    python3 -u scripts/test-tv-ambient.py --flavor play
 fi

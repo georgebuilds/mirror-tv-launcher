@@ -4,6 +4,18 @@ import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeTheme
 
+internal data class AmbientPalette(
+    val background: Int,
+    val clock: Int,
+    val date: Int,
+    val panelText: Int,
+    val meta: Int,
+    val accent: Int,
+    val border: Int,
+    val good: Int,
+    val warning: Int,
+)
+
 internal data class HomePalette(
     val background: Int,
     val surface: Int,
@@ -161,6 +173,54 @@ internal data class HomePalette(
             danger = 0xFFD43545.toInt(),
         )
 
+        private val AMBIENT_LUMEN = AmbientPalette(
+            background = 0xFF000000.toInt(),
+            clock = 0xFF9AA4BA.toInt(),
+            date = 0xFF7B859C.toInt(),
+            panelText = 0xFF8D97AE.toInt(),
+            meta = 0xFF768096.toInt(),
+            accent = 0xFF6F83AA.toInt(),
+            border = 0xFF1D2436.toInt(),
+            good = 0xFF668C72.toInt(),
+            warning = 0xFFB08B58.toInt(),
+        )
+
+        private val AMBIENT_HEARTH = AmbientPalette(
+            background = 0xFF000000.toInt(),
+            clock = 0xFFB5AA9C.toInt(),
+            date = 0xFF8F8578.toInt(),
+            panelText = 0xFFA3998C.toInt(),
+            meta = 0xFF877D71.toInt(),
+            accent = 0xFFB87456.toInt(),
+            border = 0xFF2A241E.toInt(),
+            good = 0xFF6E965C.toInt(),
+            warning = 0xFFB89154.toInt(),
+        )
+
+        private val AMBIENT_GLADE = AmbientPalette(
+            background = 0xFF000000.toInt(),
+            clock = 0xFF99AA9B.toInt(),
+            date = 0xFF7A8C7D.toInt(),
+            panelText = 0xFF8B9C8E.toInt(),
+            meta = 0xFF748577.toInt(),
+            accent = 0xFF688A6E.toInt(),
+            border = 0xFF1E2922.toInt(),
+            good = 0xFF688A6E.toInt(),
+            warning = 0xFFA8724B.toInt(),
+        )
+
+        private val AMBIENT_FILAMENT = AmbientPalette(
+            background = 0xFF000000.toInt(),
+            clock = 0xFFA6A6B4.toInt(),
+            date = 0xFF848494.toInt(),
+            panelText = 0xFF9696A6.toInt(),
+            meta = 0xFF7B7B8C.toInt(),
+            accent = 0xFFCC5588.toInt(),
+            border = 0xFF23202E.toInt(),
+            good = 0xFF3C9E82.toInt(),
+            warning = 0xFFB88C30.toInt(),
+        )
+
         fun of(appearance: HomeAppearance): HomePalette = of(appearance.theme, appearance.colorMode)
 
         fun of(theme: HomeTheme, colorMode: HomeColorMode): HomePalette = when (theme) {
@@ -168,6 +228,13 @@ internal data class HomePalette(
             HomeTheme.HEARTH -> if (colorMode == HomeColorMode.DARK) HEARTH_DARK else HEARTH_LIGHT
             HomeTheme.GLADE -> if (colorMode == HomeColorMode.DARK) GLADE_DARK else GLADE_LIGHT
             HomeTheme.FILAMENT -> if (colorMode == HomeColorMode.DARK) FILAMENT_DARK else FILAMENT_LIGHT
+        }
+
+        fun ambientOf(theme: HomeTheme): AmbientPalette = when (theme) {
+            HomeTheme.LUMEN -> AMBIENT_LUMEN
+            HomeTheme.HEARTH -> AMBIENT_HEARTH
+            HomeTheme.GLADE -> AMBIENT_GLADE
+            HomeTheme.FILAMENT -> AMBIENT_FILAMENT
         }
     }
 }

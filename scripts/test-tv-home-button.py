@@ -95,7 +95,7 @@ def check_menu(status, open_settings=True):
             lambda views: views.get("home_button_row_on", (None, False))[0] == "V",
             "On status row in Layout profile",
         )
-        for _ in range(14):
+        for _ in range(18):
             if top_activity_views(profile).get("home_button_row_on") == ("V", True):
                 break
             tv.press("KEYCODE_DPAD_DOWN")
@@ -106,7 +106,7 @@ def check_menu(status, open_settings=True):
             return next((node.get("text") for node in tv.window_nodes()
                          if node.get("selected") == "true" and node.get("text")), None)
 
-        for _ in range(14):
+        for _ in range(18):
             if selected() == label:
                 break
             tv.press("KEYCODE_DPAD_DOWN")
