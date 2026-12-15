@@ -37,14 +37,16 @@ class AllAppsScreen : Activity() {
         val appCard: LinearLayout,
         val appInner: LinearLayout,
         val artView: View,
+        val badgeView: InputBadgeView?,
         val appLabel: TextView,
+        val subtitleView: TextView?,
         val toggleCard: LinearLayout,
         val pillView: TextView,
     )
 
     private data class RefreshPayload(
         val state: LayoutStore.State,
-        val installed: List<Target>,
+        val catalog: CatalogSnapshot,
     )
 
     private val store by lazy { LayoutStore(this) }
@@ -68,7 +70,15 @@ class AllAppsScreen : Activity() {
     private var sessionStart: HomeProfile? = null
     private var sessionUndo: HomeProfile? = null
     private var apps = emptyList<Target>()
+    private var inputCount = 0
+    private var appCount = 0
     private val rows = mutableListOf<RowBinding>()
+    internal var tvInputDataSource: TvInputDataSource = defaultTvInputDataSource(this)
+        set(value) {
+            field = value
+            if (resumed && !isFinishing && !isDestroyed) bindTvInputObserver()
+        }
+    private var unregisterTvInputs: (() -> Unit)? = null
     private var focusAnchor = FocusAnchor(null, 0)
     private var focus: AllAppsFocus? = null
     private var preferredColumn = AllAppsColumn.APP
@@ -184,6 +194,13 @@ class AllAppsScreen : Activity() {
         applyPaletteChrome()
     }
 
+    private fun bindTvInputObserver() {
+        unregisterTvInputs?.invoke()
+        unregisterTvInputs = tvInputDataSource.observe(this) {
+            if (resumed && !busy && !isFinishing && !isDestroyed) refresh()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
@@ -195,12 +212,15 @@ class AllAppsScreen : Activity() {
             addAction(Intent.ACTION_PACKAGE_REPLACED)
             addDataScheme("package")
         })
+        bindTvInputObserver()
         if (!busy) refresh()
     }
 
     override fun onPause() {
         resumed = false
         clearPress()
+        unregisterTvInputs?.invoke()
+        unregisterTvInputs = null
         unregisterReceiver(packageChanges)
         ++generation
         pending?.cancel(true)
@@ -224,6 +244,8 @@ class AllAppsScreen : Activity() {
     }
 
     override fun onDestroy() {
+        unregisterTvInputs?.invoke()
+        unregisterTvInputs = null
         pending?.cancel(true)
         io.shutdown()
         super.onDestroy()
@@ -243,13 +265,16 @@ class AllAppsScreen : Activity() {
         val request = ++generation
         pending = io.submit {
             val result = runCatching {
-                RefreshPayload(store.state(), readApps(artwork = true))
+                val state = store.state()
+                RefreshPayload(state, readCatalog(state.active, artwork = true, inputSource = tvInputDataSource))
             }
             runOnUiThread {
                 if (request != generation || !resumed || busy || isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess { payload ->
                     syncSession(payload.state)
-                    apps = payload.installed
+                    inputCount = payload.catalog.inputs.size
+                    appCount = payload.catalog.apps.size
+                    apps = payload.catalog.allAppsOrder
                     renderAll()
                     if (!hasAnnouncement) {
                         statusView.setText(if (apps.isEmpty()) R.string.home_empty else R.string.all_apps_hint)
@@ -275,8 +300,12 @@ class AllAppsScreen : Activity() {
         val hiddenCount = apps.count { it.key in currentProfile.hidden }
         summaryView.text = when {
             apps.isEmpty() -> "0 apps"
-            hiddenCount == 0 -> getString(R.string.all_apps_summary_all_on_home, apps.size)
-            else -> getString(R.string.all_apps_summary, apps.size, hiddenCount)
+            inputCount == 0 && hiddenCount == 0 -> getString(R.string.all_apps_summary_all_on_home, appCount)
+            inputCount == 0 -> getString(R.string.all_apps_summary, appCount, hiddenCount)
+            appCount == 0 && hiddenCount == 0 -> getString(R.string.all_apps_summary_inputs_only_all_on_home, inputCount)
+            appCount == 0 -> getString(R.string.all_apps_summary_inputs_only, inputCount, hiddenCount)
+            hiddenCount == 0 -> getString(R.string.all_apps_summary_with_inputs_all_on_home, appCount, inputCount)
+            else -> getString(R.string.all_apps_summary_with_inputs, appCount, inputCount, hiddenCount)
         }
     }
 
@@ -289,10 +318,23 @@ class AllAppsScreen : Activity() {
         }
     }
 
-    private fun buildArtView(app: Target, palette: HomePalette): View {
+    private fun buildArtView(app: Target, palette: HomePalette): Pair<View, InputBadgeView?> {
+        var badgeView: InputBadgeView? = null
         val frame = FrameLayout(this).apply {
             background = cardDrawable(palette.art, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 4)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        if (app.kind == TargetKind.TV_INPUT && app.inputBadge != null) {
+            badgeView = InputBadgeView(this, app.inputBadge, InputBadgeView.Style.ALL_APPS, palette)
+            frame.addView(
+                badgeView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    Gravity.CENTER,
+                ),
+            )
+            return frame to badgeView
         }
         val drawable = app.banner ?: app.icon
         if (drawable == null) {
@@ -315,7 +357,26 @@ class AllAppsScreen : Activity() {
                 scaleType = if (isBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
             }, FrameLayout.LayoutParams(imageSize, imageSize, Gravity.CENTER))
         }
-        return frame
+        return frame to null
+    }
+
+    private fun addSectionHeader(labelRes: Int, palette: HomePalette, topSpacing: Int) {
+        listContainer.addView(
+            TextView(this).apply {
+                text = getString(labelRes)
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.secondaryText)
+                isFocusable = false
+            },
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(topSpacing)
+                bottomMargin = dp(4)
+            },
+        )
     }
 
     private fun renderAll() {
@@ -366,7 +427,12 @@ class AllAppsScreen : Activity() {
 
         val toggleMinWidth = dp(176)
         apps.forEachIndexed { index, app ->
-            val artView = buildArtView(app, palette)
+            if (inputCount > 0 && index == 0) {
+                addSectionHeader(R.string.all_apps_section_inputs, palette, topSpacing = 0)
+            } else if (inputCount > 0 && appCount > 0 && index == inputCount) {
+                addSectionHeader(R.string.all_apps_section_apps, palette, topSpacing = 8)
+            }
+            val (artView, badgeView) = buildArtView(app, palette)
             val appLabel = TextView(this).apply {
                 text = app.label
                 textSize = 17f
@@ -375,12 +441,30 @@ class AllAppsScreen : Activity() {
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER_VERTICAL
             }
+            val subtitleView = if (app.hasCustomLabel) {
+                TextView(this).apply {
+                    text = app.defaultLabel
+                    textSize = 13f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+            } else null
             val appInner = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), dp(5), dp(8), dp(5))
                 addView(artView, LinearLayout.LayoutParams(dp(48), dp(34)).apply { marginEnd = dp(10) })
                 addView(appLabel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                if (subtitleView != null) {
+                    addView(
+                        subtitleView,
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply { marginStart = dp(10) },
+                    )
+                }
             }
             val appCard = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -452,7 +536,7 @@ class AllAppsScreen : Activity() {
                 ))
             }
 
-            rows += RowBinding(app, rowView, appCard, appInner, artView, appLabel, toggleCard, pillView)
+            rows += RowBinding(app, rowView, appCard, appInner, artView, badgeView, appLabel, subtitleView, toggleCard, pillView)
             listContainer.addView(rowView, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -526,6 +610,7 @@ class AllAppsScreen : Activity() {
                 null
             }
             binding.artView.alpha = if (isHidden && !appSelected) 0.6f else 1f
+            binding.badgeView?.updateStyle(appSelected, palette)
             binding.appLabel.setTextColor(
                 when {
                     appSelected -> palette.accentText
@@ -533,6 +618,21 @@ class AllAppsScreen : Activity() {
                     else -> palette.text
                 },
             )
+            binding.subtitleView?.apply {
+                if (appSelected) {
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(palette.text)
+                    background = cardDrawable(palette.surface, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 4)
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                } else {
+                    textSize = 13f
+                    setTypeface(null, Typeface.NORMAL)
+                    setTextColor(palette.secondaryText)
+                    background = null
+                    setPadding(0, 0, 0, 0)
+                }
+            }
 
             val pillLabel = if (isHidden) hiddenText else onHomeText
             binding.pillView.text = pillLabel
@@ -615,13 +715,14 @@ class AllAppsScreen : Activity() {
             preferredColumn = AllAppsColumn.APP
             focusAnchor = FocusAnchor(app.key, index)
         }
+        val unavailableRes = if (app.kind == TargetKind.TV_INPUT) R.string.input_unavailable else R.string.unavailable
         try {
             startActivity(app.intent)
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, R.string.unavailable, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, unavailableRes, Toast.LENGTH_SHORT).show()
             refresh()
         } catch (_: SecurityException) {
-            Toast.makeText(this, R.string.unavailable, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, unavailableRes, Toast.LENGTH_SHORT).show()
             refresh()
         }
     }

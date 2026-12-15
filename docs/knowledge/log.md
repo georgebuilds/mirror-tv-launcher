@@ -1,5 +1,9 @@
 # Activity log
 
+## 2026-12-15
+
+- Added Hardware TV Inputs on Home (`HDMI` and built-in system tuner tiles with optional v3 custom labels) across `:core`, `:app` (`foss` and `play`), and `:test-fixture` with zero added permissions or dependencies: 100%-covered pure JVM `TargetId`, `ProfileLabels`, `LabelsDiff`, and `TvInputPort`; additive v3 `input:<inputId>` targets and optional `"labels"` map (omitted on export when empty, rejected in v1/v2, preserved when unavailable, diffed in **Preview layout**, and round-tripped over LAN transfer and Undo); live `TvInputManager` discovery and `TvInputCallback` refresh with narrow `<queries>` and zero-clutter omission when no hardware inputs exist; Canvas vector port badges (`HDMI`, `TUNER`, `DP`, `AV`) and WCAG-verified custom-label subtitles across Grid, List, `See on Home`, and `All apps`; plus `TvInputFixtureScreen`, instrumentation tests, and the API 26/36 `scripts/test-tv-inputs.py` emulator journey in [pilot architecture](pilot.md) and [offline layout profiles](layout-profile.md).
+
 ## 2026-12-14
 
 - Added session-only LAN profile transfer (**Transfer over LAN** in **Layout profile**) across FOSS and Play with zero added dependencies or manifest permissions: pure Kotlin HTTP/1.1 protocol, dual auth (128-bit QR token and 8-character manual/`curl` code), 5-strike lockout, DNS-rebinding/CSRF defenses, RFC 1918 interface ranking, and ISO/IEC 18004 Byte-mode ECC M QR encoder at 100% `:core` JaCoCo line and branch coverage; fullscreen themed TV transfer dialog with forced white quiet-zone QR rendering, API 37+ `ACCESS_LOCAL_NETWORK` pre-flight, and direct in-memory handoff into **Preview layout**; plus loopback instrumentation and API 26/36 emulator journeys in [offline layout profiles](layout-profile.md) and [pilot architecture](pilot.md).
