@@ -38,8 +38,14 @@ class LanTransferSessionTest {
         assertEquals(AuthResult.UNAVAILABLE, session.verifyCode(creds.formattedCode, 301_000L))
         assertEquals(AuthResult.UNAVAILABLE, session.recordAuthFailure(301_000L))
         assertFalse(session.recordDownload(301_000L))
-        assertFalse(session.recordValidationError(301_000L))
+        assertEquals(ValidationErrorResult.UNAVAILABLE, session.recordValidationError(301_000L))
         assertFalse(session.tryClaimHandoff(301_000L))
+
+        val expiringOnValidation = newSession(expiresAtMs = 300_000L)
+        assertEquals(ValidationErrorResult.EXPIRED, expiringOnValidation.recordValidationError(300_000L))
+        assertEquals(TransferPhase.EXPIRED, expiringOnValidation.phase())
+        assertEquals(0, expiringOnValidation.validationErrors())
+        assertEquals(ValidationErrorResult.UNAVAILABLE, expiringOnValidation.recordValidationError(301_000L))
     }
 
     @Test
@@ -76,24 +82,28 @@ class LanTransferSessionTest {
 
         // Up to 19 validation errors keep session alive.
         repeat(LanTransferSession.MAX_VALIDATION_ERRORS - 1) {
-            assertTrue(session.recordValidationError(3_000L))
+            assertEquals(ValidationErrorResult.KEEP_OPEN, session.recordValidationError(3_000L))
         }
         assertEquals(19, session.validationErrors())
         assertEquals(TransferPhase.LISTENING, session.phase())
 
-        // Claim handoff atomically; second concurrent claim fails.
+        // Claim handoff atomically; second concurrent claim or validation error sees UNAVAILABLE.
         assertTrue(session.tryClaimHandoff(4_000L))
         assertEquals(TransferPhase.HANDOFF, session.phase())
         assertFalse(session.tryClaimHandoff(4_000L))
         assertFalse(session.recordDownload(4_000L))
+        assertEquals(ValidationErrorResult.UNAVAILABLE, session.recordValidationError(4_000L))
+        assertEquals(19, session.validationErrors())
+        assertEquals(TransferPhase.HANDOFF, session.phase())
 
         // Separate session hits 20th validation error and closes.
         val errSession = newSession()
         repeat(LanTransferSession.MAX_VALIDATION_ERRORS - 1) {
-            assertTrue(errSession.recordValidationError(1_000L))
+            assertEquals(ValidationErrorResult.KEEP_OPEN, errSession.recordValidationError(1_000L))
         }
-        assertFalse(errSession.recordValidationError(1_000L))
+        assertEquals(ValidationErrorResult.CLOSED_BY_LIMIT, errSession.recordValidationError(1_000L))
         assertEquals(TransferPhase.CLOSED, errSession.phase())
+        assertEquals(ValidationErrorResult.UNAVAILABLE, errSession.recordValidationError(1_000L))
 
         // Explicit close is idempotent.
         val closeSession = newSession()

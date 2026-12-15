@@ -15,6 +15,7 @@ import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.RouteAction
 import com.georgebuilds.tvhome.core.SelectedLanAddress
 import com.georgebuilds.tvhome.core.TransferPhase
+import com.georgebuilds.tvhome.core.ValidationErrorResult
 import com.georgebuilds.tvhome.core.WebThemeTokens
 import java.io.Closeable
 import java.io.IOException
@@ -294,13 +295,31 @@ internal class LanTransferServer(
             parseProfile(body)
         } catch (error: Exception) {
             val reason = LanTransferHtml.sanitizeError(error.message)
-            val keepOpen = session.recordValidationError(nowMs())
-            if (!keepOpen) closeServerSockets()
-            listener.onValidationError(reason)
-            try {
-                writeResponse(socket, output, LanTransferHttp.jsonError(400, "Bad Request", reason))
-            } finally {
-                if (!keepOpen) shutdownAfterTerminal(notifyLocked = false)
+            when (session.recordValidationError(nowMs())) {
+                ValidationErrorResult.KEEP_OPEN -> {
+                    listener.onValidationError(reason)
+                    writeResponse(socket, output, LanTransferHttp.jsonError(400, "Bad Request", reason))
+                }
+                ValidationErrorResult.CLOSED_BY_LIMIT -> {
+                    closeServerSockets()
+                    listener.onValidationError(reason)
+                    try {
+                        writeResponse(socket, output, LanTransferHttp.jsonError(400, "Bad Request", reason))
+                    } finally {
+                        shutdownAfterTerminal(notifyLocked = false)
+                    }
+                }
+                ValidationErrorResult.EXPIRED -> {
+                    closeServerSockets()
+                    try {
+                        writeResponse(socket, output, LanTransferHttp.unavailableResponse(TransferPhase.EXPIRED))
+                    } finally {
+                        shutdownAfterTerminal(notifyLocked = false)
+                    }
+                }
+                ValidationErrorResult.UNAVAILABLE -> {
+                    writeResponse(socket, output, LanTransferHttp.unavailableResponse(session.phase()))
+                }
             }
             return
         }

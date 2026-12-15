@@ -4,7 +4,8 @@
 
 ## Status
 
-- Release stage: Beta (source repository `georgebuilds/mirror-tv-launcher` is currently private)
+- Release stage: Beta
+- Visibility: Private repository (`georgebuilds/mirror-tv-launcher`); source access pending public licensing
 - Licensing: Public source license pending approval
 - Releases: Unsigned debug and release builds only; no public APK downloads or store listings yet
 - Application ID: `com.georgebuilds.tvhome.pilot`
@@ -37,7 +38,3 @@ Mirror replaces ad-filled Android TV carousels with a calm, remote-first Home sc
 
 - Studio: https://georgebuilds.com/
 - Landing page: https://georgebuilds.github.io/mirror-tv-launcher/
-- Repository (currently private): https://github.com/georgebuilds/mirror-tv-launcher
-- Knowledge bundle index: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/index.md
-- Architecture & provenance: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/pilot.md
-- Offline layout profiles: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/layout-profile.md

@@ -15,6 +15,13 @@ enum class AuthResult {
     UNAVAILABLE,
 }
 
+enum class ValidationErrorResult {
+    KEEP_OPEN,
+    CLOSED_BY_LIMIT,
+    EXPIRED,
+    UNAVAILABLE,
+}
+
 class LanTransferSession(
     val credentials: LanCredentials,
     val bindIp: String,
@@ -84,15 +91,18 @@ class LanTransferSession(
     }
 
     @Synchronized
-    fun recordValidationError(nowMs: Long): Boolean {
-        checkExpiry(nowMs)
-        if (phase != TransferPhase.LISTENING) return false
+    fun recordValidationError(nowMs: Long): ValidationErrorResult {
+        val wasListening = phase == TransferPhase.LISTENING
+        if (checkExpiry(nowMs)) {
+            return if (wasListening) ValidationErrorResult.EXPIRED else ValidationErrorResult.UNAVAILABLE
+        }
+        if (!wasListening) return ValidationErrorResult.UNAVAILABLE
         validationErrors++
         if (validationErrors >= MAX_VALIDATION_ERRORS) {
             phase = TransferPhase.CLOSED
-            return false
+            return ValidationErrorResult.CLOSED_BY_LIMIT
         }
-        return true
+        return ValidationErrorResult.KEEP_OPEN
     }
 
     @Synchronized

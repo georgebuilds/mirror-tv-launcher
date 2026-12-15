@@ -556,4 +556,42 @@ class LanTransferRegressionTest {
             instrumentation.runOnMainSync { activity.finish() }
         }
     }
+
+    @Test
+    fun concurrentInvalidUploadRacingWithValidHandoffDoesNotPreemptProfileDelivery() {
+        val listener = RecordingListener()
+        val bothParsing = CountDownLatch(2)
+        val allowInvalidThrow = CountDownLatch(1)
+
+        val server = startLoopbackServer(listener) { bytes ->
+            val raw = bytes.toString(Charsets.UTF_8)
+            bothParsing.countDown()
+            assertTrue(bothParsing.await(5, TimeUnit.SECONDS))
+            if ("\"version\":4" in raw) {
+                assertTrue(allowInvalidThrow.await(5, TimeUnit.SECONDS))
+            }
+            LayoutProfile.read(ByteArrayInputStream(bytes))
+        }
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val url = "http://127.0.0.1:${server.port}/t/${creds.token}/profile.json"
+            val validPayload = """{"version":3,"theme":"glade","colorMode":"dark","layout":"grid","order":[]}"""
+            val invalidPayload = """{"version":4,"order":[]}"""
+
+            val validFuture = pool.submit<Int> { httpPost(url, validPayload, "application/json").first }
+            val invalidFuture = pool.submit<Int> { httpPost(url, invalidPayload, "application/json").first }
+
+            assertTrue(bothParsing.await(5, TimeUnit.SECONDS))
+            assertTrue("Valid upload must deliver onProfileReceived", listener.receivedLatch.await(5, TimeUnit.SECONDS))
+            allowInvalidThrow.countDown()
+
+            assertEquals(200, validFuture.get(5, TimeUnit.SECONDS))
+            assertEquals(409, invalidFuture.get(5, TimeUnit.SECONDS))
+            assertNull("Raced invalid upload must not emit onValidationError after HANDOFF", listener.validationError.get())
+            assertEquals("Raced invalid upload must not invoke onStopped after HANDOFF", 1L, listener.stoppedLatch.count)
+        } finally {
+            pool.shutdownNow()
+            server.close()
+        }
+    }
 }
