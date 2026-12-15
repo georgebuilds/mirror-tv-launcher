@@ -39,7 +39,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
 
     /** Fit whole feed rows, reserving the last line for a count when space runs out. */
     private inner class RailItems : LinearLayout(context) {
-        private val overflow = panelLabel("")
+        private val overflow = panelLabel("", size = 13f, color = palette.secondaryText)
 
         init { orientation = VERTICAL }
 
@@ -361,22 +361,25 @@ internal class HomeView(context: Context) : LinearLayout(context) {
 
     private fun renderItems(body: LinearLayout, content: PanelContent?) {
         body.removeAllViews()
+        val inRail = body is RailItems
+        val itemSize = if (inRail) 14f else 16f
+        val subSize = if (inRail) 13f else 16f
         if (content == null) {
-            body.addView(panelLabel("Unavailable", color = palette.secondaryText))
+            body.addView(panelLabel("Unavailable", size = itemSize, color = palette.secondaryText))
             return
         }
         if (content.stale) {
             val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(content.saved))
-            body.addView(panelLabel("Cached · $time", color = palette.secondaryText))
+            body.addView(panelLabel("Cached · $time", size = subSize, color = palette.secondaryText))
         }
-        if (content.items.isEmpty()) body.addView(panelLabel("No items", color = palette.secondaryText))
+        if (content.items.isEmpty()) body.addView(panelLabel("No items", size = itemSize, color = palette.secondaryText))
         for (item in content.items) {
             when (item) {
-                is PanelItem.Agenda -> if (body is RailItems) {
+                is PanelItem.Agenda -> if (inRail) {
                     body.addView(LinearLayout(context).apply {
                         orientation = VERTICAL
-                        addView(panelLabel(item.title, bold = true))
-                        addView(panelLabel("${item.time} · ${item.status}", color = palette.secondaryText))
+                        addView(panelLabel(item.title, size = itemSize, bold = true))
+                        addView(panelLabel("${item.time} · ${item.status}", size = subSize, color = palette.secondaryText))
                     })
                 } else body.addView(LinearLayout(context).apply {
                     addView(panelLabel(item.time, bold = true))
@@ -397,7 +400,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                         "good" -> palette.success
                         else -> palette.border
                     }
-                    body.addView(panelLabel("${item.label}   ${item.value}$mark").apply {
+                    body.addView(panelLabel("${item.label}   ${item.value}$mark", size = itemSize).apply {
                         background = surface(palette.art, stroke = chipStroke)
                         setPadding(dp(8), 0, dp(8), 0)
                     }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
@@ -413,9 +416,9 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         for (panel in panels) {
             val body = if (inRail) RailItems() else LinearLayout(context).apply { orientation = VERTICAL }
             panelBodies[panel.id] = body
-            if (preview) body.addView(panelLabel("Preview · ${panel.template.value}"))
+            if (preview) body.addView(panelLabel("Preview · ${panel.template.value}", size = if (inRail) 14f else 16f))
             else renderItems(body, panelContent[panel.id])
-            val params = if (inRail) LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(8) }
+            val params = if (inRail) LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(6) }
                 else LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) }
             parent.addView(LinearLayout(context).apply {
                 descendantFocusability = FOCUS_BLOCK_DESCENDANTS
@@ -423,7 +426,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 orientation = VERTICAL
                 background = surface(palette.surface)
                 setPadding(dp(10), dp(4), dp(10), dp(4))
-                addView(panelLabel(panel.title, 18f, bold = true))
+                addView(panelLabel(panel.title, if (inRail) 16f else 18f, bold = true))
                 if (inRail) addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)) else addView(body)
             }, params)
         }
