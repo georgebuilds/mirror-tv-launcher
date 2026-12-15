@@ -57,6 +57,9 @@ def profile_rows():
 PROFILE_ORDER = [
     "Theme",
     "Mode",
+    "Rest screen now",
+    "Ambient timer",
+    "Ambient display",
     "Export transfer file",
     "Preview transfer file",
     "Transfer over LAN",
@@ -68,7 +71,7 @@ PROFILE_ORDER = [
 
 
 def seek_profile_action(label):
-    for _ in range(16):
+    for _ in range(20):
         rows, selected = tv.wait_for(
             profile_rows,
             lambda state: state[1] is not None and bool(state[0]),
@@ -84,8 +87,16 @@ def seek_profile_action(label):
             return
         want = PROFILE_ORDER.index(label) if label in PROFILE_ORDER else len(PROFILE_ORDER)
         have = PROFILE_ORDER.index(selected) if selected in PROFILE_ORDER else len(PROFILE_ORDER)
-        tv.press("KEYCODE_DPAD_UP" if want < have else "KEYCODE_DPAD_DOWN")
+        key = "KEYCODE_DPAD_UP" if want < have else "KEYCODE_DPAD_DOWN"
+        step = max(1, min(abs(want - have) - 1, 5))
+        tv.adb("shell", "input", "keyevent", *([key] * step))
     raise AssertionError(f"Could not focus profile row {label!r}")
+
+
+def has_profile_action(label):
+    seek_profile_action("Reset to default layout")
+    rows, _ = profile_rows()
+    return label in rows
 
 
 def launch_count():
@@ -312,16 +323,20 @@ def profiles():
     observe("17-undo-reopened", lambda s: order(s, B, A) and s[1] == [A])
     profiles_menu()
     assert export() == before
-    assert "Undo last change" not in screen()["visible"]
+    assert not has_profile_action("Undo last change")
 
     # Couch quick-settings journey: Theme/Mode toggles -> Export -> Diff Preview -> Apply -> Undo.
     seek_profile_action("Theme")
     tv.press("KEYCODE_DPAD_CENTER")
     profile_case("18-theme-hearth", lambda s: "Theme set to Hearth." in s["visible"]
-                 and "Hearth" in s["visible"] and "Undo last change" in s["visible"])
+                 and "Hearth" in s["visible"])
+    assert has_profile_action("Undo last change")
+    seek_profile_action("Theme")
     tv.press("KEYCODE_DPAD_LEFT")
     profile_case("19-theme-back-to-start", lambda s: "Theme set to Lumen." in s["visible"]
-                 and "Lumen" in s["visible"] and "Undo last change" not in s["visible"])
+                 and "Lumen" in s["visible"])
+    assert not has_profile_action("Undo last change")
+    seek_profile_action("Theme")
     tv.press("KEYCODE_DPAD_LEFT")
     profile_case("20-theme-wrap-filament", lambda s: "Theme set to Filament." in s["visible"]
                  and "Filament" in s["visible"])
@@ -351,7 +366,7 @@ def profiles():
     profiles_menu()
     restored_quick = export()
     assert (restored_quick["theme"], restored_quick["colorMode"]) == ("hearth", "light"), restored_quick
-    assert "Undo last change" not in screen()["visible"]
+    assert not has_profile_action("Undo last change")
 
     # Return to default Lumen Dark so subsequent test suites start cleanly.
     seek_profile_action("Theme")
@@ -361,6 +376,7 @@ def profiles():
     tv.press("KEYCODE_DPAD_RIGHT")
     profile_case("27-restore-dark", lambda s: "Mode set to Dark." in s["visible"])
     tv.press("KEYCODE_BACK")
+    tv.wait_for(tv.resumed_activity, lambda a: a == PILOT_ACTIVITY, "returned to Home before restart")
     restart()
     observe("28-settings", lambda s: s[1] == [tv.SETTINGS_ROW])
     print("Complete exported order, appearance quick settings, diff preview and Undo verified.", flush=True)

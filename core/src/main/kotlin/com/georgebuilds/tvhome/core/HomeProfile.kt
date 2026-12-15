@@ -70,6 +70,7 @@ data class HomeProfile(
     val hidden: Set<String> = emptySet(),
     val shown: Set<String> = emptySet(),
     val labels: Map<String, String> = emptyMap(),
+    val ambient: AmbientConfig = AmbientConfig.DEFAULT,
 ) {
     fun isVisible(id: String, defaultHidden: Boolean = false): Boolean = when {
         id in hidden -> false
@@ -107,6 +108,7 @@ data class ProfileImport(
     val hidden: List<String> = emptyList(),
     val shown: List<String> = emptyList(),
     val labels: Map<String, String> = emptyMap(),
+    val ambient: AmbientConfig = AmbientConfig.DEFAULT,
 ) {
     fun propose(active: HomeProfile, installedIds: List<String>): HomeProfile {
         return HomeProfile(
@@ -120,6 +122,7 @@ data class ProfileImport(
             hidden = if (appearance == null) emptySet() else hidden.toSet(),
             shown = if (appearance == null) emptySet() else shown.toSet(),
             labels = if (appearance == null) emptyMap() else labels,
+            ambient = if (appearance == null) AmbientConfig.DEFAULT else ambient,
         )
     }
 

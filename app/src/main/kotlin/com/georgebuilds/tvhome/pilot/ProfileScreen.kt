@@ -24,6 +24,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.HiddenAppsDiff
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeDirection
@@ -272,6 +273,12 @@ class ProfileScreen : Activity() {
                 }
             } else if (proposed.labels.isNotEmpty()) {
                 unchanged += "Custom labels (${proposed.labels.size})"
+            }
+
+            if (current.ambient != proposed.ambient) {
+                changes += "• Ambient rest: ${current.ambient.summaryLabel} -> ${proposed.ambient.summaryLabel}"
+            } else {
+                unchanged += "Ambient rest (${proposed.ambient.summaryLabel})"
             }
 
             if (changes.isEmpty()) {
@@ -599,6 +606,30 @@ class ProfileScreen : Activity() {
             onStep = { toggleMode() },
         )
 
+        addSectionHeader(getString(R.string.profile_ambient_section), palette, topSpacing = 6)
+        addMenuRow(
+            id = ROW_REST_NOW,
+            label = getString(R.string.profile_rest_now),
+            onActivate = ::restScreenNow,
+            viewId = R.id.profile_rest_now,
+        )
+        addMenuRow(
+            id = ROW_AMBIENT_TIMER,
+            label = getString(R.string.profile_ambient_timer),
+            valueText = currentProfile.ambient.timerLabel,
+            onActivate = { stepAmbientTimer(1) },
+            onStep = ::stepAmbientTimer,
+            viewId = R.id.profile_ambient_timer,
+        )
+        addMenuRow(
+            id = ROW_AMBIENT_DISPLAY,
+            label = getString(R.string.profile_ambient_display),
+            valueText = currentProfile.ambient.displayLabel,
+            onActivate = { stepAmbientDisplay(1) },
+            onStep = ::stepAmbientDisplay,
+            viewId = R.id.profile_ambient_display,
+        )
+
         addSectionHeader("PROFILE FILE", palette, topSpacing = 6)
         if (debugTransfer) {
             addMenuRow(ROW_EXPORT_TRANSFER, "Export transfer file", onActivate = { export(null) })
@@ -659,6 +690,74 @@ class ProfileScreen : Activity() {
         val nextMode = currentProfile.appearance.colorMode.toggled()
         val nextAppearance = currentProfile.appearance.copy(colorMode = nextMode)
         commitAppearance(nextAppearance, "Mode set to ${nextMode.label}.")
+    }
+
+    private fun restScreenNow() {
+        val result = Intent()
+            .putExtra(EXTRA_ENTER_AMBIENT_REST, true)
+            .putExtra(EXTRA_AMBIENT_THEME, currentProfile.appearance.theme.value)
+            .putExtra(EXTRA_AMBIENT_IDLE_MINUTES, currentProfile.ambient.idleMinutes)
+            .putExtra(EXTRA_AMBIENT_SHOW_CLOCK, currentProfile.ambient.showClock)
+            .putExtra(EXTRA_AMBIENT_SHOW_PANELS, currentProfile.ambient.showPanels)
+        setResult(RESULT_OK, result)
+        finish()
+    }
+
+    private fun stepAmbientTimer(delta: Int) {
+        val nextAmbient = currentProfile.ambient.stepIdleMinutes(delta)
+        commitAmbient(nextAmbient, getString(R.string.profile_ambient_timer_announcement, nextAmbient.timerLabel))
+    }
+
+    private fun stepAmbientDisplay(delta: Int) {
+        val nextAmbient = currentProfile.ambient.stepDisplay(delta)
+        commitAmbient(nextAmbient, getString(R.string.profile_ambient_display_announcement, nextAmbient.displayLabel))
+    }
+
+    private fun commitAmbient(nextAmbient: AmbientConfig, announcement: String) {
+        if (busy) return
+        val expected = currentProfile
+        val start = sessionStart ?: expected
+        val nextProfile = expected.copy(ambient = nextAmbient)
+        val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
+        busy = true
+        io.execute {
+            val result = runCatching {
+                val saveResult = store.saveAmbient(expected, nextAmbient, undoTarget)
+                val latest = if (saveResult == LayoutStore.Result.SAVED) {
+                    LayoutStore.State(nextProfile, undoTarget)
+                } else {
+                    store.state()
+                }
+                saveResult to latest
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                busy = false
+                result.onSuccess { (saveResult, latest) ->
+                    when (saveResult) {
+                        LayoutStore.Result.SAVED -> {
+                            currentProfile = latest.active
+                            currentUndo = latest.undo
+                            renderMenu()
+                            status.text = announcement
+                        }
+                        LayoutStore.Result.CHANGED -> {
+                            sessionStart = latest.active
+                            sessionUndo = latest.undo
+                            currentProfile = latest.active
+                            currentUndo = latest.undo
+                            renderMenu()
+                            status.text = "Profile changed elsewhere. Updated view."
+                        }
+                        LayoutStore.Result.FAILED -> {
+                            status.setText(R.string.profile_ambient_save_error)
+                        }
+                    }
+                }.onFailure {
+                    status.text = "Profile error: ${it.localizedMessage ?: "Could not save screen rest setting."}"
+                }
+            }
+        }
     }
 
     private fun commitAppearance(nextAppearance: HomeAppearance, announcement: String) {
@@ -1111,11 +1210,19 @@ class ProfileScreen : Activity() {
 
     internal companion object {
         const val EXTRA_REOPEN_HOME_SETUP = "reopen_home_setup"
+        const val EXTRA_ENTER_AMBIENT_REST = "enter_ambient_rest"
+        const val EXTRA_AMBIENT_THEME = "ambient_theme"
+        const val EXTRA_AMBIENT_IDLE_MINUTES = "ambient_idle_minutes"
+        const val EXTRA_AMBIENT_SHOW_CLOCK = "ambient_show_clock"
+        const val EXTRA_AMBIENT_SHOW_PANELS = "ambient_show_panels"
         private const val REQ_LOCAL_NETWORK_TRANSFER = 38
         private const val REQ_ROLE_HOME = 101
         private const val REQ_HOME_SETTINGS = 102
         private const val ROW_THEME = "theme"
         private const val ROW_MODE = "mode"
+        private const val ROW_REST_NOW = "rest_now"
+        private const val ROW_AMBIENT_TIMER = "ambient_timer"
+        private const val ROW_AMBIENT_DISPLAY = "ambient_display"
         private const val ROW_EXPORT_TRANSFER = "export_transfer"
         private const val ROW_PREVIEW_TRANSFER = "preview_transfer"
         private const val ROW_LAN_TRANSFER = "lan_transfer"

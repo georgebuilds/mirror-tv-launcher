@@ -2,6 +2,7 @@ package com.georgebuilds.tvhome.pilot
 
 import android.content.Context
 import android.os.Looper
+import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeProfile
 import org.json.JSONArray
@@ -147,6 +148,21 @@ internal class LayoutStore(context: Context) {
         hidden: Set<String>,
         undoTarget: HomeProfile?,
     ): Result = saveVisibility(expected, hidden, expected.shown, undoTarget)
+
+    fun saveAmbient(
+        expected: HomeProfile,
+        ambient: AmbientConfig,
+        undoTarget: HomeProfile?,
+    ): Result = transaction {
+        val current = read()
+        val next = current.active.copy(ambient = ambient)
+        when {
+            expected != current.active -> Result.CHANGED
+            next == current.active && undoTarget == current.undo -> Result.SAVED
+            write(Snapshot(next, undoTarget)) -> Result.SAVED
+            else -> Result.FAILED
+        }
+    }
 
     fun undo(): Boolean = transaction {
         val previous = read().undo

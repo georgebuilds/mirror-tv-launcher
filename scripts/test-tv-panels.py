@@ -107,8 +107,11 @@ def run(server):
     assert_placement("right")
     layout.capture("right-grid-preview")
     tv.press("KEYCODE_BACK")
+    layout.profile_case("panel-back-to-review", lambda s: [t.lower() for t in s["focused"]] == ["see on home"])
     key("RIGHT")
+    layout.profile_case("panel-back-to-cancel", lambda s: [t.lower() for t in s["focused"]] == ["cancel"])
     key("CENTER")
+    layout.profile_case("panel-canceled", lambda s: "Preview layout" not in s["visible"] and bool(s["selected"]))
     assert not server.requests
     review(profile, "panel-apply", profile["panels"][0]["source"])
     layout.applies()

@@ -101,4 +101,15 @@
     <string name="lan_transfer_action_restart_hint">5:00</string>
     <string name="lan_transfer_action_retry">Retry</string>
     <string name="lan_transfer_action_retry_hint">Rescan LAN</string>
+    <string name="profile_ambient_section">SCREEN REST</string>
+    <string name="profile_rest_now">Rest screen now</string>
+    <string name="profile_ambient_timer">Ambient timer</string>
+    <string name="profile_ambient_display">Ambient display</string>
+    <string name="profile_ambient_timer_announcement">Ambient timer set to %1$s.</string>
+    <string name="profile_ambient_display_announcement">Ambient display set to %1$s.</string>
+    <string name="profile_ambient_save_error">Profile error: Could not save screen rest setting.</string>
+    <string name="ambient_overlay_description">Screen resting. Press any button to wake.</string>
+    <string name="ambient_blackout_hint">Screen resting · Press any button to wake</string>
+    <string name="ambient_entered_announcement">Screen resting. Press any button to wake.</string>
+    <string name="ambient_woke_announcement">Screen awake.</string>
 </resources>

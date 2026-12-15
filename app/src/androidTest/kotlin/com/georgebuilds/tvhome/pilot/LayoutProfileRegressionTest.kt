@@ -8,6 +8,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
+import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.AppKind
 import com.georgebuilds.tvhome.core.HiddenAppsDiff
 import com.georgebuilds.tvhome.core.HomeAppearance
@@ -225,6 +226,196 @@ class LayoutProfileRegressionTest {
                 assertTrue("$tag ring/surface", contrastRatio(palette.ring, palette.surface) >= 3.0)
             }
         }
+    }
+
+    @Test fun allAmbientPalettesUsePureBlackAndPassWcagContrast() {
+        val expected = mapOf(
+            HomeTheme.LUMEN to AmbientPalette(
+                background = Color.BLACK,
+                clock = 0xFF9AA4BA.toInt(),
+                date = 0xFF7B859C.toInt(),
+                panelText = 0xFF8D97AE.toInt(),
+                meta = 0xFF768096.toInt(),
+                accent = 0xFF6F83AA.toInt(),
+                border = 0xFF1D2436.toInt(),
+                good = 0xFF668C72.toInt(),
+                warning = 0xFFB08B58.toInt(),
+            ),
+            HomeTheme.HEARTH to AmbientPalette(
+                background = Color.BLACK,
+                clock = 0xFFB5AA9C.toInt(),
+                date = 0xFF8F8578.toInt(),
+                panelText = 0xFFA3998C.toInt(),
+                meta = 0xFF877D71.toInt(),
+                accent = 0xFFB87456.toInt(),
+                border = 0xFF2A241E.toInt(),
+                good = 0xFF6E965C.toInt(),
+                warning = 0xFFB89154.toInt(),
+            ),
+            HomeTheme.GLADE to AmbientPalette(
+                background = Color.BLACK,
+                clock = 0xFF99AA9B.toInt(),
+                date = 0xFF7A8C7D.toInt(),
+                panelText = 0xFF8B9C8E.toInt(),
+                meta = 0xFF748577.toInt(),
+                accent = 0xFF688A6E.toInt(),
+                border = 0xFF1E2922.toInt(),
+                good = 0xFF688A6E.toInt(),
+                warning = 0xFFA8724B.toInt(),
+            ),
+            HomeTheme.FILAMENT to AmbientPalette(
+                background = Color.BLACK,
+                clock = 0xFFA6A6B4.toInt(),
+                date = 0xFF848494.toInt(),
+                panelText = 0xFF9696A6.toInt(),
+                meta = 0xFF7B7B8C.toInt(),
+                accent = 0xFFCC5588.toInt(),
+                border = 0xFF23202E.toInt(),
+                good = 0xFF3C9E82.toInt(),
+                warning = 0xFFB88C30.toInt(),
+            ),
+        )
+        assertEquals(4, expected.size)
+        for (theme in HomeTheme.entries) {
+            val palette = HomePalette.ambientOf(theme)
+            assertEquals(theme.value, expected[theme], palette)
+            assertEquals(Color.BLACK, palette.background)
+            val tag = theme.value
+            assertTrue("$tag clock/black", contrastRatio(palette.clock, palette.background) >= 7.0)
+            assertTrue("$tag panelText/black", contrastRatio(palette.panelText, palette.background) >= 7.0)
+            assertTrue("$tag date/black", contrastRatio(palette.date, palette.background) >= 4.5)
+            assertTrue("$tag meta/black", contrastRatio(palette.meta, palette.background) >= 4.5)
+            assertTrue("$tag accent/black", contrastRatio(palette.accent, palette.background) >= 4.5)
+            assertTrue("$tag good/black", contrastRatio(palette.good, palette.background) >= 4.5)
+            assertTrue("$tag warning/black", contrastRatio(palette.warning, palette.background) >= 4.5)
+        }
+    }
+
+    @Test fun ambientSchemaValidationRoundTripDiffsAndSessionUndoWorkEndToEnd() = withStore { store, _, _ ->
+        val versionRejected = listOf(
+            """{"version":1,"order":[],"ambient":{"idleMinutes":10}}""",
+            """{"version":2,"order":[],"ambient":{"idleMinutes":10}}""",
+        )
+        for (json in versionRejected) {
+            val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
+            assertTrue(json, error != null)
+            assertEquals("Ambient rest requires v3.", error?.message)
+        }
+
+        val malformedAmbient = listOf(
+            """{"version":3,"order":[],"ambient":null}""",
+            """{"version":3,"order":[],"ambient":[]}""",
+            """{"version":3,"order":[],"ambient":10}""",
+            """{"version":3,"order":[],"ambient":"off"}""",
+            """{"version":3,"order":[],"ambient":{},"ambient":{}}""",
+            """{"version":3,"order":[],"ambient":{"unknown":true}}""",
+            """{"version":3,"order":[],"ambient":{"idleMinutes":5,"idleMinutes":10}}""",
+            """{"version":3,"order":[],"ambient":{"idleMinutes":7}}""",
+            """{"version":3,"order":[],"ambient":{"idleMinutes":-5}}""",
+            """{"version":3,"order":[],"ambient":{"idleMinutes":10.0}}""",
+            """{"version":3,"order":[],"ambient":{"idleMinutes":1e1}}""",
+            """{"version":3,"order":[],"ambient":{"idleMinutes":"10"}}""",
+            """{"version":3,"order":[],"ambient":{"idleMinutes":null}}""",
+            """{"version":3,"order":[],"ambient":{"showClock":"true"}}""",
+            """{"version":3,"order":[],"ambient":{"showClock":1}}""",
+            """{"version":3,"order":[],"ambient":{"showClock":null}}""",
+            """{"version":3,"order":[],"ambient":{"showPanels":"false"}}""",
+            """{"version":3,"order":[],"ambient":{"showPanels":0}}""",
+            """{"version":3,"order":[],"ambient":{"showPanels":null}}""",
+        )
+        for (json in malformedAmbient) {
+            assertTrue(json, runCatching { LayoutProfile.read(json.byteInputStream()) }.isFailure)
+        }
+
+        // Empty and partial ambient objects resolve defaults cleanly.
+        assertEquals(
+            AmbientConfig.DEFAULT,
+            LayoutProfile.read("""{"version":3,"order":[],"ambient":{}}""".byteInputStream()).ambient,
+        )
+        assertEquals(
+            AmbientConfig(idleMinutes = 10, showClock = true, showPanels = true),
+            LayoutProfile.read("""{"version":3,"order":[],"ambient":{"idleMinutes":10}}""".byteInputStream()).ambient,
+        )
+
+        // Canonical export omits "ambient" when at default, and emits all three fields when non-default.
+        val defaultJson = JSONObject(LayoutProfile.encode(HomeProfile()).toString(Charsets.UTF_8))
+        assertFalse(defaultJson.has("ambient"))
+
+        val blackoutOff = HomeProfile(
+            order = listOf(a, b),
+            ambient = AmbientConfig(idleMinutes = 0, showClock = false, showPanels = false),
+        )
+        val blackoutJson = JSONObject(LayoutProfile.encode(blackoutOff).toString(Charsets.UTF_8))
+        assertTrue(blackoutJson.has("ambient"))
+        val blackoutObj = blackoutJson.getJSONObject("ambient")
+        assertEquals(0, blackoutObj.getInt("idleMinutes"))
+        assertFalse(blackoutObj.getBoolean("showClock"))
+        assertFalse(blackoutObj.getBoolean("showPanels"))
+        assertEquals(blackoutOff, LayoutProfile.readStored(LayoutProfile.document(blackoutOff)))
+        assertEquals(blackoutOff, LayoutProfile.read(LayoutProfile.encode(blackoutOff).inputStream()).propose(HomeProfile(), listOf(a, b)))
+
+        val timedClockOnly = HomeProfile(
+            order = listOf(a, b),
+            ambient = AmbientConfig(idleMinutes = 15, showClock = true, showPanels = false),
+        )
+        assertEquals(timedClockOnly, LayoutProfile.readStored(LayoutProfile.document(timedClockOnly)))
+        assertEquals(
+            timedClockOnly,
+            LayoutProfile.read(LayoutProfile.encode(timedClockOnly).inputStream()).propose(HomeProfile(), listOf(a, b)),
+        )
+
+        // Stored prefs with an unsupported idleMinutes falls back safely to 0.
+        val badStored = LayoutProfile.document(timedClockOnly).apply {
+            getJSONObject("ambient").put("idleMinutes", 99)
+        }
+        assertEquals(AmbientConfig(idleMinutes = 0, showClock = true, showPanels = false), LayoutProfile.readStored(badStored).ambient)
+
+        // Proposal.description(): ambient-only diff, reset-to-default diff, and unchanged suffix.
+        val first = target(a, "First App")
+        val second = target(b, "Second App")
+        val base = HomeProfile(order = listOf(a, b))
+        val ambientOnlyText = ProfileScreen.Proposal(base, timedClockOnly, listOf(first, second), listOf(first, second), emptyList()).description(0)
+        assertTrue(ambientOnlyText, ambientOnlyText.contains("• Ambient rest: Off -> 15 min (Clock only)"))
+        assertTrue(ambientOnlyText, ambientOnlyText.contains("Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), App order, Hidden apps (None)"))
+
+        val resetToDefaultText = ProfileScreen.Proposal(timedClockOnly, base, listOf(first, second), listOf(first, second), emptyList()).description(0)
+        assertTrue(resetToDefaultText, resetToDefaultText.contains("• Ambient rest: 15 min (Clock only) -> Off"))
+
+        // saveAmbient: optimistic concurrency, SessionUndo collapsing, revision rotation + cache invalidation.
+        val panel = HookPanel("demo", "Demo", PanelTemplate.CHIPS, "http://10.0.2.2/chips", 30)
+        val priorImport = HomeProfile(order = listOf(a), ambient = AmbientConfig(idleMinutes = 5))
+        val start = HomeProfile(order = listOf(a, b), panels = listOf(panel))
+        assertEquals(LayoutStore.Result.SAVED, store.apply(HomeProfile(), priorImport))
+        assertEquals(LayoutStore.Result.SAVED, store.apply(priorImport, start))
+        assertEquals(priorImport, store.undoSnapshot())
+
+        val initialScope = store.panelScope()
+        val feed = LayoutStore.CachedFeed(123L, """{"items":[]}""")
+        store.cache(initialScope, "demo", feed)
+        assertEquals(feed, store.cached(initialScope, "demo"))
+
+        val sessionStart = store.active()
+        val sessionUndo = store.undoSnapshot()
+        val tenMin = AmbientConfig(idleMinutes = 10)
+        assertEquals(LayoutStore.Result.SAVED, store.saveAmbient(sessionStart, tenMin, sessionStart))
+        val afterFirst = store.active()
+        assertEquals(tenMin, afterFirst.ambient)
+        assertEquals(sessionStart, store.undoSnapshot())
+        assertNotEquals(initialScope.revision, store.panelScope().revision)
+        assertNull(store.cached(initialScope, "demo"))
+
+        assertEquals(LayoutStore.Result.CHANGED, store.saveAmbient(sessionStart, AmbientConfig(idleMinutes = 15), sessionStart))
+        assertEquals(afterFirst, store.active())
+
+        val blackoutTimed = AmbientConfig(idleMinutes = 10, showClock = false, showPanels = false)
+        assertEquals(LayoutStore.Result.SAVED, store.saveAmbient(afterFirst, blackoutTimed, sessionStart))
+        val afterSecond = store.active()
+        assertEquals(blackoutTimed, afterSecond.ambient)
+        assertEquals(sessionStart, store.undoSnapshot())
+
+        assertEquals(LayoutStore.Result.SAVED, store.saveAmbient(afterSecond, AmbientConfig.DEFAULT, sessionUndo))
+        assertEquals(sessionStart, store.active())
+        assertEquals(priorImport, store.undoSnapshot())
     }
 
     @Test fun legacyThemesAndOfficeTvProfileUpgradeInPlace() = withStore { store, prefs, _ ->
@@ -883,6 +1074,7 @@ class LayoutProfileRegressionTest {
             { store.saveAppearance(applied, HomeAppearance(HomeTheme.FILAMENT, HomeColorMode.DARK), applied) == LayoutStore.Result.SAVED },
             { store.saveHidden(applied, setOf(a), applied) == LayoutStore.Result.SAVED },
             { store.saveVisibility(applied, setOf(a), setOf(b), applied) == LayoutStore.Result.SAVED },
+            { store.saveAmbient(applied, AmbientConfig(idleMinutes = 10), applied) == LayoutStore.Result.SAVED },
             { store.apply(applied, original) == LayoutStore.Result.SAVED },
             { store.undo() },
         )

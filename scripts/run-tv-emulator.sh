@@ -36,6 +36,8 @@ prepare_device() {
     [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] &&
         timeout 10 adb shell input keyevent 82 &&
         timeout 10 adb shell settings put global stay_on_while_plugged_in 7 &&
+        timeout 10 adb shell settings put system screen_off_timeout 2147483647 &&
+        timeout 10 adb shell settings put secure sleep_timeout -1 &&
         timeout 10 adb shell settings put secure screensaver_enabled 0 &&
         timeout 10 adb shell settings put secure screensaver_activate_on_sleep 0 &&
         timeout 10 adb shell settings put secure screensaver_activate_on_dock 0 &&
@@ -64,6 +66,7 @@ python3 -u scripts/test-tv-inputs.py
 adb install -r test-sideload-fixture/build/outputs/apk/debug/test-sideload-fixture-debug.apk
 python3 -u scripts/test-tv-sideload-appinfo.py
 python3 -u scripts/test-tv-lan-transfer.py --flavor foss
+python3 -u scripts/test-tv-ambient.py --flavor foss
 # Exercise the APKs signed and built together, with both fixtures still installed.
 adb install -r -t app/build/outputs/apk/androidTest/foss/debug/app-foss-debug-androidTest.apk
 result=$(adb shell am instrument -w com.georgebuilds.tvhome.pilot.test/androidx.test.runner.AndroidJUnitRunner)
@@ -76,4 +79,5 @@ python3 -u scripts/test-tv-home-button.py
 if [ -f app/build/outputs/apk/play/debug/app-play-debug.apk ]; then
     adb install -r app/build/outputs/apk/play/debug/app-play-debug.apk
     python3 -u scripts/test-tv-lan-transfer.py --flavor play
+    python3 -u scripts/test-tv-ambient.py --flavor play
 fi
