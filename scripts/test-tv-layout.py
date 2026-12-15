@@ -91,6 +91,12 @@ def seek_profile_action(label):
     raise AssertionError(f"Could not focus profile row {label!r}")
 
 
+def has_profile_action(label):
+    seek_profile_action("Reset to default layout")
+    rows, _ = profile_rows()
+    return label in rows
+
+
 def launch_count():
     events = tv.adb("logcat", "-b", "events", "-d", "-v", "brief")
     lines = [line for line in events.splitlines()
@@ -315,16 +321,20 @@ def profiles():
     observe("17-undo-reopened", lambda s: order(s, B, A) and s[1] == [A])
     profiles_menu()
     assert export() == before
-    assert "Undo last change" not in screen()["visible"]
+    assert not has_profile_action("Undo last change")
 
     # Couch quick-settings journey: Theme/Mode toggles -> Export -> Diff Preview -> Apply -> Undo.
     seek_profile_action("Theme")
     tv.press("KEYCODE_DPAD_CENTER")
     profile_case("18-theme-hearth", lambda s: "Theme set to Hearth." in s["visible"]
-                 and "Hearth" in s["visible"] and "Undo last change" in s["visible"])
+                 and "Hearth" in s["visible"])
+    assert has_profile_action("Undo last change")
+    seek_profile_action("Theme")
     tv.press("KEYCODE_DPAD_LEFT")
     profile_case("19-theme-back-to-start", lambda s: "Theme set to Lumen." in s["visible"]
-                 and "Lumen" in s["visible"] and "Undo last change" not in s["visible"])
+                 and "Lumen" in s["visible"])
+    assert not has_profile_action("Undo last change")
+    seek_profile_action("Theme")
     tv.press("KEYCODE_DPAD_LEFT")
     profile_case("20-theme-wrap-filament", lambda s: "Theme set to Filament." in s["visible"]
                  and "Filament" in s["visible"])
@@ -354,7 +364,7 @@ def profiles():
     profiles_menu()
     restored_quick = export()
     assert (restored_quick["theme"], restored_quick["colorMode"]) == ("hearth", "light"), restored_quick
-    assert "Undo last change" not in screen()["visible"]
+    assert not has_profile_action("Undo last change")
 
     # Return to default Lumen Dark so subsequent test suites start cleanly.
     seek_profile_action("Theme")

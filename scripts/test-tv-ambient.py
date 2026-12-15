@@ -133,10 +133,10 @@ def run_journey(flavor):
     tv.press("KEYCODE_DPAD_CENTER")
     layout.profile_case(
         f"ambient-timer-5m-{flavor}",
-        lambda s: "Ambient timer set to 5 min." in s["visible"]
-        and "5 min" in s["visible"]
-        and "Undo last change" in s["visible"],
+        lambda s: "Ambient timer set to 5 min." in s["visible"] and "5 min" in s["visible"],
     )
+    assert layout.has_profile_action("Undo last change")
+    layout.seek_profile_action("Ambient timer")
     tv.press("KEYCODE_DPAD_RIGHT")
     layout.profile_case(
         f"ambient-timer-10m-{flavor}",

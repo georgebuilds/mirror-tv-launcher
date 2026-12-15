@@ -292,7 +292,7 @@ def run_journey(flavor):
     layout.profiles_menu(columns=1 if next_layout == "list" else 3)
     layout.profile_case(
         f"lan-applied-persisted-{flavor}",
-        lambda s: "Hearth" in s["visible"] and "Light" in s["visible"] and "Undo last change" in s["visible"],
+        lambda s: "Hearth" in s["visible"] and "Light" in s["visible"],
     )
 
     # Verify Undo restores full prior layout.
@@ -302,8 +302,9 @@ def run_journey(flavor):
     layout.profiles_menu(columns=1 if current_profile["layout"] == "list" else 3)
     layout.profile_case(
         f"lan-undone-{flavor}",
-        lambda s: "Lumen" in s["visible"] and "Dark" in s["visible"] and "Undo last change" not in s["visible"],
+        lambda s: "Lumen" in s["visible"] and "Dark" in s["visible"],
     )
+    assert not layout.has_profile_action("Undo last change")
     tv.press("KEYCODE_BACK")
     tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "Returned to Home")
     print(f"[{flavor}] Complete LAN profile transfer journey verified.", flush=True)
