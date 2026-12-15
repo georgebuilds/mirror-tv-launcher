@@ -17,8 +17,9 @@ Mirror replaces ad-filled Android TV carousels with a calm, remote-first Home sc
 
 - Predictable D-pad navigation with permanent Device settings, All apps, and Layout profile rail controls, left or right rail placement, and component/input-anchored return focus
 - Hardware TV inputs (HDMI ports, built-in system tuners, and AV jacks) surfaced as first-class Home and All apps tiles with crisp Canvas vector port badges, Hold-OK reorder, Hide/Show curation, optional custom labels, and zero-clutter omission when no hardware inputs exist
+- Sideloaded standard (`CATEGORY_LAUNCHER`-only) app discovery in All apps (hidden from Home by default until promoted, with hybrid TV/phone duplicates suppressed, centered icon-plate tiles for non-banner apps, and one-click Android system App info via the App info column or Menu/Info keys)
 - Four living-room themes (`lumen`, `hearth`, `glade`, `filament`) across `dark` and `light` color modes, in `grid` (3 columns) or `list` (1 column) view (legacy `spruce-night` and `warm-paper` profile values remain readable)
-- Portable version 3 offline JSON layout profiles (`version`, `order` supporting `package/class` and `input:<inputId>`, `hidden`, optional `labels`, `theme`, `colorMode`, `layout`, `railPosition`, optional `panelPlacement`, `panels`) up to 512 KiB with strict validation, diff-aware on-Home preview, session-only LAN profile transfer (QR code + one-time code), and persistent Undo
+- Portable version 3 offline JSON layout profiles (`version`, `order` supporting `package/class` and `input:<inputId>`, `hidden`, optional `shown`, optional `labels`, `theme`, `colorMode`, `layout`, `railPosition`, optional `panelPlacement`, `panels`) up to 512 KiB with strict validation, diff-aware on-Home preview, session-only LAN profile transfer (QR code + one-time code), and persistent Undo
 - Optional read-only LAN panels (`agenda` and `chips` templates, up to 2 panels, canonical private IPv4 literals in `10/8`, `172.16/12`, or `192.168/16`, 30-900 s refresh interval, unauthenticated GET via OkHttp 5.3.2, 16 KiB max response body)
 - Two product flavors (`foss` and `play`) sharing the same Kotlin core and profile format:
   - `foss`: adds an opt-in Home button override AccessibilityService (off by default, `canRequestFilterKeyEvents="true"`, `canRetrieveWindowContent="false"`) for Google TV builds where the stock launcher holds higher HOME priority
@@ -27,9 +28,9 @@ Mirror replaces ad-filled Android TV carousels with a calm, remote-first Home sc
 ## Architecture & Build
 
 - Language & UI: Kotlin and Android platform Views (no Compose)
-- Modules: `:core` (pure Kotlin/JVM focus anchor, navigation, and profile merge logic), `:app` (Android TV launcher with `foss` and `play` flavors), `:test-fixture` (Android TV return-focus instrumentation fixture)
+- Modules: `:core` (pure Kotlin/JVM catalog deduplication, focus anchor, navigation, diff, LAN transfer, and profile merge logic), `:app` (Android TV launcher with `foss` and `play` flavors), `:test-fixture` (Android TV return-focus and hybrid-alias instrumentation fixture), `:test-sideload-fixture` (`CATEGORY_LAUNCHER`-only sideload instrumentation fixture)
 - Android SDK: `minSdk = 26`, `targetSdk = 37`, `compileSdk = 37`, Build Tools `36.0.0`, Temurin 21
-- CI verification: `./gradlew :core:check :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug`, variant APK checks, OKF v0.3 knowledge bundle validation (`knp`), and Android TV emulator journeys on API 26 (`x86`) and API 36 (`x86_64`)
+- CI verification: `./gradlew :core:check :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug`, variant APK checks, OKF v0.3 knowledge bundle validation (`knp`), and Android TV emulator journeys on API 26 (`x86`) and API 36 (`x86_64`)
 
 ## Links
 

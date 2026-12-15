@@ -68,13 +68,33 @@ data class HomeProfile(
     val appearance: HomeAppearance = HomeAppearance(),
     val panels: List<HookPanel> = emptyList(),
     val hidden: Set<String> = emptySet(),
+    val shown: Set<String> = emptySet(),
     val labels: Map<String, String> = emptyMap(),
 ) {
-    fun visibleIds(orderedInstalledIds: List<String>): List<String> =
-        orderedInstalledIds.filterNot { it in hidden }
+    fun isVisible(id: String, defaultHidden: Boolean = false): Boolean = when {
+        id in hidden -> false
+        defaultHidden -> id in shown
+        else -> true
+    }
+
+    fun visibleIds(
+        orderedInstalledIds: List<String>,
+        defaultHiddenIds: Set<String> = emptySet(),
+    ): List<String> = orderedInstalledIds.filter { isVisible(it, it in defaultHiddenIds) }
 
     fun toggleHidden(id: String): Set<String> =
         if (id in hidden) hidden - id else hidden + id
+
+    fun toggleVisibility(id: String, defaultHidden: Boolean): HomeProfile = when {
+        defaultHidden -> {
+            if (isVisible(id, defaultHidden = true)) copy(hidden = hidden - id, shown = shown - id)
+            else copy(hidden = hidden - id, shown = shown + id)
+        }
+        else -> {
+            if (isVisible(id, defaultHidden = false)) copy(hidden = hidden + id, shown = shown - id)
+            else copy(hidden = hidden - id, shown = shown - id)
+        }
+    }
 
     fun displayLabel(id: String, defaultLabel: String): String =
         labels[id] ?: defaultLabel
@@ -85,6 +105,7 @@ data class ProfileImport(
     val appearance: HomeAppearance?,
     val panels: List<HookPanel> = emptyList(),
     val hidden: List<String> = emptyList(),
+    val shown: List<String> = emptyList(),
     val labels: Map<String, String> = emptyMap(),
 ) {
     fun propose(active: HomeProfile, installedIds: List<String>): HomeProfile {
@@ -97,6 +118,7 @@ data class ProfileImport(
             ),
             panels = panels,
             hidden = if (appearance == null) emptySet() else hidden.toSet(),
+            shown = if (appearance == null) emptySet() else shown.toSet(),
             labels = if (appearance == null) emptyMap() else labels,
         )
     }

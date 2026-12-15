@@ -131,7 +131,7 @@ def run():
         layout.restart()
         layout.observe(
             "inputs-00-zero-home",
-            lambda s: s[1] == [tv.SETTINGS_ROW] and "OK opens an app. Hold OK to move it." in s[0],
+            lambda s: s[1] == [tv.SETTINGS_ROW] and "OK opens an app. Hold OK to move it. Menu opens App info." in s[0],
         )
         hidden.open_all_apps_from_home()
         zero_all_apps = hidden.wait_all_apps(
@@ -147,7 +147,7 @@ def run():
         layout.restart()
         layout.observe(
             "inputs-02-discovered-home",
-            lambda s: s[1] == [tv.SETTINGS_ROW] and "OK opens an app or input. Hold OK to move it." in s[0],
+            lambda s: s[1] == [tv.SETTINGS_ROW] and "OK opens an app or input. Hold OK to move it. Menu opens App info." in s[0],
         )
         hidden.open_all_apps_from_home()
         hidden.wait_all_apps(
@@ -217,7 +217,8 @@ def run():
         launch_input_and_verify_return("TV Tuner", ["content://android.media.tv/channel", RAW_TUNER])
 
         # 5. All apps Hide HDMI 2 -> Home footer "· 1 hidden" -> launch hidden HDMI 2 -> Back restores row -> Undo restores slot.
-        hidden.open_all_apps_from_home()
+        opened_all_apps = hidden.open_all_apps_from_home()
+        baseline_hidden = hidden.parse_hidden_count(opened_all_apps["summary"]) or 0
         hidden.seek_all_apps("HDMI 2")
         tv.press("KEYCODE_DPAD_RIGHT")
         hidden.wait_all_apps("inputs-13-hdmi2-vis", lambda s: s["focused"] == "HDMI 2: ✓ On Home")
@@ -226,7 +227,7 @@ def run():
             "inputs-14-hdmi2-hidden",
             lambda s: s["focused"] == "HDMI 2: ○ Hidden"
             and s["status"] == "HDMI 2 hidden from Home."
-            and "1 hidden from Home" in s["summary"],
+            and hidden.parse_hidden_count(s["summary"]) == baseline_hidden + 1,
         )
         tv.press("KEYCODE_BACK")
         layout.observe(

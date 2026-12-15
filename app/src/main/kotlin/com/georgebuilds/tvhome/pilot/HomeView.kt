@@ -2,7 +2,6 @@ package com.georgebuilds.tvhome.pilot
 
 import android.content.Context
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
@@ -185,6 +184,12 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         }
     }
 
+    private fun artSurface(fill: Int, radiusDp: Int) = GradientDrawable().apply {
+        cornerRadius = dp(radiusDp).toFloat()
+        setColor(fill)
+        setStroke(dp(1), palette.border)
+    }
+
     private fun pillBackground(fill: Int, radiusDp: Int = 4) = GradientDrawable().apply {
         cornerRadius = dp(radiusDp).toFloat()
         setColor(fill)
@@ -193,14 +198,15 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private fun art(target: Target, compact: Boolean): Pair<View, InputBadgeView?> {
         var badgeView: InputBadgeView? = null
         val frame = FrameLayout(context).apply {
-            val surface = if (compact) FrameLayout(context) else BannerFrame(context)
+            val container = if (compact) FrameLayout(context) else BannerFrame(context)
             val size = if (compact) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT
-            addView(surface, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
-            surface.setBackgroundColor(palette.art)
+            addView(container, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+            container.clipToOutline = true
             if (target.kind == TargetKind.TV_INPUT && target.inputBadge != null) {
+                container.background = artSurface(palette.art, radiusDp = 6)
                 val style = if (compact) InputBadgeView.Style.LIST else InputBadgeView.Style.GRID
                 badgeView = InputBadgeView(context, target.inputBadge, style, palette)
-                surface.addView(
+                container.addView(
                     badgeView,
                     FrameLayout.LayoutParams(
                         LayoutParams.MATCH_PARENT,
@@ -208,24 +214,58 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                         Gravity.CENTER,
                     ),
                 )
-            } else {
-                val drawable: Drawable? = if (compact) null else target.banner ?: target.icon
-                if (drawable == null) {
-                    surface.addView(text(if (compact) 20f else 26f, bold = true).apply {
+            } else if (compact) {
+                val useIconPlate = target.banner == null && target.icon != null
+                container.background = artSurface(if (useIconPlate) palette.surface3 else palette.art, radiusDp = 6)
+                if (useIconPlate) {
+                    container.id = R.id.home_icon_plate
+                    container.addView(ImageView(context).apply {
+                        setImageDrawable(target.icon)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
+                } else {
+                    container.addView(text(20f, bold = true).apply {
                         text = target.label.split(Regex("\\s+")).filter(String::isNotBlank)
                             .take(2).mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
                         setTextColor(palette.text)
                         gravity = Gravity.CENTER
                         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                     }, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-                } else {
-                    val isBanner = target.banner != null
-                    val drawableSize = if (isBanner) LayoutParams.MATCH_PARENT else dp(46)
-                    surface.addView(ImageView(context).apply {
-                        setImageDrawable(drawable)
-                        scaleType = if (isBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
-                        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }, FrameLayout.LayoutParams(drawableSize, drawableSize, Gravity.CENTER))
+                }
+            } else {
+                container.background = artSurface(palette.art, radiusDp = 6)
+                when {
+                    target.banner != null -> {
+                        container.addView(ImageView(context).apply {
+                            setImageDrawable(target.banner)
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                        }, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                    }
+                    target.icon != null -> {
+                        val plate = FrameLayout(context).apply {
+                            id = R.id.home_icon_plate
+                            background = artSurface(palette.surface3, radiusDp = 14)
+                            clipToOutline = true
+                            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                            addView(ImageView(context).apply {
+                                setImageDrawable(target.icon)
+                                scaleType = ImageView.ScaleType.FIT_CENTER
+                                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                            }, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
+                        }
+                        container.addView(plate, FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER))
+                    }
+                    else -> {
+                        container.addView(text(26f, bold = true).apply {
+                            text = target.label.split(Regex("\\s+")).filter(String::isNotBlank)
+                                .take(2).mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
+                            setTextColor(palette.text)
+                            gravity = Gravity.CENTER
+                            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                        }, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                    }
                 }
             }
         }

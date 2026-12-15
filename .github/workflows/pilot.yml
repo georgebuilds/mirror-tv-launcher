@@ -22,7 +22,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Test, lint and assemble the pilot
-        run: ./gradlew :core:check :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug
+        run: ./gradlew :core:check :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug
       - name: Inspect debug and release APKs
         run: python3 scripts/check-variant-apks.py
       - name: Verify knowledge
@@ -59,7 +59,7 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
           fi
       - name: Build the app, instrumentation, and fixture APKs
-        run: ./gradlew :app:assembleFossDebug :app:assemblePlayDebug :app:assembleFossDebugAndroidTest :test-fixture:assembleDebug
+        run: ./gradlew :app:assembleFossDebug :app:assemblePlayDebug :app:assembleFossDebugAndroidTest :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug
       - name: Reclaim space from unused preinstalled native toolchains
         run: |
           sudo rm -rf -- "${ANDROID_HOME:?}/ndk"

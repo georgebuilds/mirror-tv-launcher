@@ -50,6 +50,7 @@ for flavor, build_type, apk in VARIANTS:
         '"android.intent.action.MAIN"',
         '"android.intent.category.HOME"',
         '"android.intent.category.LEANBACK_LAUNCHER"',
+        '"android.intent.category.LAUNCHER"',
         '"android.settings.HOME_SETTINGS"',
         '"android.intent.action.VIEW"',
         '"vnd.android.cursor.item/channel"',
