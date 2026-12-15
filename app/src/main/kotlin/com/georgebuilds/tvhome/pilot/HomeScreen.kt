@@ -626,9 +626,17 @@ class HomeScreen : Activity() {
                 exitAmbientUi(announce = true)
                 return true
             }
-            KeyDisposition.CONSUME -> return true
+            KeyDisposition.CONSUME -> {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK && action == KeyAction.UP) {
+                    home.post { if (!isDestroyed) syncBackHandler() }
+                }
+                return true
+            }
             KeyDisposition.PASS_TO_HOME -> {
-                if (action == KeyAction.DOWN) syncAmbientIdleTimer()
+                if (action == KeyAction.DOWN) {
+                    syncBackHandler()
+                    syncAmbientIdleTimer()
+                }
             }
         }
         val code = event.keyCode
@@ -689,7 +697,10 @@ class HomeScreen : Activity() {
 
     private fun syncBackHandler() {
         if (Build.VERSION.SDK_INT < 33 || !::home.isInitialized) return
-        val needsCustomBack = ambientController.isResting || beforeMove != null || isSetupCardIndex(home.focusedIndex)
+        val needsCustomBack = ambientController.isResting ||
+            ambientController.isSwallowingKey(KeyEvent.KEYCODE_BACK) ||
+            beforeMove != null ||
+            isSetupCardIndex(home.focusedIndex)
         if (needsCustomBack && unregisterBack == null) {
             registerBackCallback()
         } else if (!needsCustomBack && unregisterBack != null) {
@@ -703,6 +714,10 @@ class HomeScreen : Activity() {
         val callback = OnBackInvokedCallback {
             when {
                 ambientController.wake() -> exitAmbientUi(announce = true)
+                ambientController.isSwallowingKey(KeyEvent.KEYCODE_BACK) -> {
+                    ambientController.clearSwallowedInput()
+                    syncBackHandler()
+                }
                 beforeMove != null -> finishMove(save = false)
                 isSetupCardIndex(home.focusedIndex) -> dismissSetupCardForVisit()
             }
@@ -759,6 +774,10 @@ class HomeScreen : Activity() {
     override fun onBackPressed() {
         when {
             ambientController.wake() -> exitAmbientUi(announce = true)
+            ambientController.isSwallowingKey(KeyEvent.KEYCODE_BACK) -> {
+                ambientController.clearSwallowedInput()
+                syncBackHandler()
+            }
             beforeMove != null -> finishMove(save = false)
             isSetupCardIndex(home.focusedIndex) -> dismissSetupCardForVisit()
             else -> super.onBackPressed()
@@ -1079,6 +1098,7 @@ class HomeScreen : Activity() {
         if (!hasFocus && ::home.isInitialized) {
             clearPress()
             ambientController.clearSwallowedInput()
+            syncBackHandler()
         }
     }
 

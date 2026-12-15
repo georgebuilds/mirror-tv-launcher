@@ -37,6 +37,8 @@ class AmbientController(private val maxKeepScreenOnMs: Long = MAX_KEEP_SCREEN_ON
     val state: AmbientState get() = current
     val isResting: Boolean get() = current.isResting
 
+    fun isSwallowingKey(keyCode: Int): Boolean = keyCode in swallowedKeys
+
     fun nextIdleDelayMs(config: AmbientConfig, guards: AmbientGuards): Long? {
         if (current.isResting || !config.isAutoEnabled || !guards.canRest) return null
         return config.idleTimeoutMs

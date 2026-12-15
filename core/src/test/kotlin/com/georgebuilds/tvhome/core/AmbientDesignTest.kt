@@ -227,11 +227,15 @@ class AmbientDesignTest {
         assertTrue(controller.isResting)
 
         // Wake with OK DOWN (repeat 0), swallow repeats and matching UP, then resume normal dispatch.
+        assertFalse(controller.isSwallowingKey(ok))
         assertEquals(KeyDisposition.WAKE_AND_CONSUME, controller.onKeyEvent(ok, KeyAction.DOWN, 0))
         assertFalse(controller.isResting)
+        assertTrue(controller.isSwallowingKey(ok))
+        assertFalse(controller.isSwallowingKey(back))
         assertEquals(KeyDisposition.CONSUME, controller.onKeyEvent(ok, KeyAction.DOWN, 1))
         assertEquals(KeyDisposition.CONSUME, controller.onKeyEvent(ok, KeyAction.OTHER, 0))
         assertEquals(KeyDisposition.CONSUME, controller.onKeyEvent(ok, KeyAction.UP, 0))
+        assertFalse(controller.isSwallowingKey(ok))
         assertEquals(KeyDisposition.PASS_TO_HOME, controller.onKeyEvent(ok, KeyAction.UP, 0))
         assertEquals(KeyDisposition.PASS_TO_HOME, controller.onKeyEvent(ok, KeyAction.DOWN, 0))
 
