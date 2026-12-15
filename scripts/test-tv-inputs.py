@@ -73,11 +73,11 @@ def hold_and_release_tile(name, tile_label):
     predicate = move_mode_for(tile_label)
     if int(tv.adb("shell", "getprop", "ro.build.version.sdk")) >= 36:
         with subprocess.Popen(
-            ["adb", "shell", "input", "dpad", "keyevent", "--duration", "60000", "KEYCODE_DPAD_CENTER"]
+            ["adb", "shell", "input", "dpad", "keyevent", "--duration", "12000", "KEYCODE_DPAD_CENTER"]
         ) as key:
             layout.observe(name, predicate)
             assert key.poll() is None, "Hold ended before the move-mode observation"
-            assert key.wait(timeout=100) == 0
+            assert key.wait(timeout=30) == 0
         return
     tv.adb("emu", "event", "send", "1:232:1", "0:0:0")
     try:
