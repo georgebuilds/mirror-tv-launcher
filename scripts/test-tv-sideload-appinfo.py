@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("hidden", Path(__file__).with_name("test-tv-hidden-apps.py"))
@@ -213,6 +214,11 @@ def run():
         tv.press("KEYCODE_DPAD_CENTER")
         tv.wait_for(app_info_foreground, bool, "system App info before uninstall")
         tv.adb("uninstall", SIDELOAD_PKG)
+        # Android TV Settings auto-finishes AppManagementActivity asynchronously when its target package is uninstalled.
+        # Wait for automatic return first so we never send a spurious Back to AllAppsScreen.
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and tv.resumed_activity() != hidden.ALL_APPS_ACTIVITY:
+            time.sleep(0.5)
         if tv.resumed_activity() != hidden.ALL_APPS_ACTIVITY:
             tv.press("KEYCODE_BACK")
         expected_pos = min(pos_before_uninstall, total_before_uninstall - 1)
