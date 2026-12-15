@@ -1,0 +1,423 @@
+package com.georgebuilds.tvhome.pilot
+
+import com.georgebuilds.tvhome.core.BodyReadResult
+import com.georgebuilds.tvhome.core.HeadParseResult
+import com.georgebuilds.tvhome.core.HomeAppearance
+import com.georgebuilds.tvhome.core.HomeColorMode
+import com.georgebuilds.tvhome.core.LanAddressSelector
+import com.georgebuilds.tvhome.core.LanCredentials
+import com.georgebuilds.tvhome.core.LanTransferHtml
+import com.georgebuilds.tvhome.core.LanTransferHttp
+import com.georgebuilds.tvhome.core.LanTransferSession
+import com.georgebuilds.tvhome.core.NetworkInterfaceCandidate
+import com.georgebuilds.tvhome.core.PrivateIpv4
+import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.RouteAction
+import com.georgebuilds.tvhome.core.SelectedLanAddress
+import com.georgebuilds.tvhome.core.TransferPhase
+import com.georgebuilds.tvhome.core.WebThemeTokens
+import java.io.Closeable
+import java.io.IOException
+import java.io.InputStream
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.util.Collections
+import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+internal object LanInterfaces {
+    fun discover(): List<SelectedLanAddress> {
+        val interfaces = try {
+            NetworkInterface.getNetworkInterfaces()?.let { Collections.list(it) }.orEmpty()
+        } catch (_: SocketException) {
+            return emptyList()
+        }
+        val candidates = mutableListOf<NetworkInterfaceCandidate>()
+        for (iface in interfaces) {
+            val candidate = try {
+                val ipv4s = Collections.list(iface.inetAddresses)
+                    .filterIsInstance<Inet4Address>()
+                    .mapNotNull { it.hostAddress }
+                NetworkInterfaceCandidate(
+                    name = iface.name.orEmpty(),
+                    isUp = iface.isUp,
+                    isLoopback = iface.isLoopback,
+                    isVirtual = iface.isVirtual,
+                    isPointToPoint = iface.isPointToPoint,
+                    ipv4Addresses = ipv4s,
+                )
+            } catch (_: SocketException) {
+                null
+            }
+            if (candidate != null) candidates += candidate
+        }
+        return LanAddressSelector.selectAll(candidates)
+    }
+}
+
+internal fun HomePalette.toWebThemeTokens(appearance: HomeAppearance): WebThemeTokens = WebThemeTokens(
+    isDark = appearance.colorMode == HomeColorMode.DARK,
+    bg = colorHex(background),
+    surface = colorHex(surface),
+    art = colorHex(art),
+    border = colorHex(border),
+    text = colorHex(text),
+    secondary = colorHex(secondaryText),
+    ring = colorHex(ring),
+    accentDeep = colorHex(accentDeep),
+    accentText = colorHex(accentText),
+    success = colorHex(success),
+    danger = colorHex(danger),
+)
+
+private fun colorHex(argb: Int): String = String.format(Locale.US, "#%06X", argb and 0xFFFFFF)
+
+internal class LanTransferServer(
+    bindAddress: InetAddress,
+    credentials: LanCredentials,
+    private val webTokens: WebThemeTokens,
+    enableDebugLoopbackBridge: Boolean,
+    private val exportProfile: () -> ByteArray,
+    private val parseProfile: (ByteArray) -> ProfileImport,
+    private val listener: Listener,
+    ttlMs: Long = LanTransferSession.DEFAULT_TTL_MS,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) : Closeable {
+
+    interface Listener {
+        fun onDownloaded(count: Int)
+        fun onValidationError(reason: String)
+        fun onProfileReceived(imported: ProfileImport)
+        fun onLocked()
+        fun onStopped()
+    }
+
+    private val primaryIsLoopback: Boolean
+    private val primarySocket: ServerSocket
+    private val debugLoopbackSocket: ServerSocket?
+    val session: LanTransferSession
+
+    private val workers = ThreadPoolExecutor(
+        WORKER_THREADS,
+        WORKER_THREADS,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(QUEUE_CAPACITY),
+    ) { runnable ->
+        Thread(runnable, "mirror-lan-worker").apply { isDaemon = true }
+    }
+
+    private val activeClients = mutableSetOf<Socket>()
+    private val acceptThreads = mutableListOf<Thread>()
+
+    @Volatile
+    private var closed = false
+
+    @Volatile
+    private var stoppedNotified = false
+
+    init {
+        val ipv4 = bindAddress as? Inet4Address
+            ?: throw IllegalArgumentException("LAN transfer requires an IPv4 address.")
+        val isLoopback = PrivateIpv4.isLoopback(ipv4.address)
+        require(PrivateIpv4.isRfc1918(ipv4.address) || (enableDebugLoopbackBridge && isLoopback)) {
+            "LAN transfer requires a private IPv4 interface."
+        }
+        primaryIsLoopback = isLoopback
+
+        val (mainSock, bridgeSock) = bindSockets(ipv4, isLoopback, enableDebugLoopbackBridge)
+        primarySocket = mainSock
+        debugLoopbackSocket = bridgeSock
+
+        val bindIp = ipv4.hostAddress ?: throw IOException("Missing IPv4 address.")
+        session = LanTransferSession(
+            credentials = credentials,
+            bindIp = bindIp,
+            port = primarySocket.localPort,
+            expiresAtMs = nowMs() + ttlMs,
+        )
+    }
+
+    val port: Int get() = session.port
+    val localAddressUrl: String get() = "http://${session.bindIp}:${session.port}"
+    val qrUrl: String get() = "$localAddressUrl/t/${session.credentials.token}"
+
+    fun start() {
+        startAcceptLoop(primarySocket, fromLoopback = primaryIsLoopback, name = "mirror-lan-accept")
+        debugLoopbackSocket?.let { loopback ->
+            startAcceptLoop(loopback, fromLoopback = true, name = "mirror-lan-accept-debug")
+        }
+    }
+
+    private fun startAcceptLoop(serverSocket: ServerSocket, fromLoopback: Boolean, name: String) {
+        val thread = Thread({
+            while (!closed && !serverSocket.isClosed) {
+                val client = try {
+                    serverSocket.accept()
+                } catch (_: SocketTimeoutException) {
+                    if (session.checkExpiry(nowMs())) {
+                        closeServerSockets()
+                        break
+                    }
+                    continue
+                } catch (_: IOException) {
+                    break
+                }
+                if (closed) {
+                    closeQuietly(client)
+                    break
+                }
+                try {
+                    workers.execute { handleClient(client, fromLoopback) }
+                } catch (_: RejectedExecutionException) {
+                    closeQuietly(client)
+                }
+            }
+        }, name).apply { isDaemon = true }
+        synchronized(acceptThreads) { acceptThreads += thread }
+        thread.start()
+    }
+
+    private fun handleClient(socket: Socket, fromLoopback: Boolean) {
+        synchronized(activeClients) {
+            if (closed) {
+                closeQuietly(socket)
+                return
+            }
+            activeClients += socket
+        }
+        try {
+            val peer = socket.inetAddress as? Inet4Address
+            val peerAllowed = peer != null && if (fromLoopback) {
+                PrivateIpv4.isLoopback(peer.address)
+            } else {
+                PrivateIpv4.isRfc1918(peer.address)
+            }
+            if (!peerAllowed) return
+
+            socket.soTimeout = SOCKET_IO_TIMEOUT_MS
+            val deadlineNanos = System.nanoTime() + REQUEST_DEADLINE_NANOS
+            val input = DeadlineInputStream(socket.getInputStream(), socket, deadlineNanos)
+            val output = socket.getOutputStream()
+
+            val head = when (val parsed = LanTransferHttp.readRequestHead(input)) {
+                is HeadParseResult.Error -> {
+                    writeResponse(output, parsed.response)
+                    return
+                }
+                is HeadParseResult.Ok -> parsed.head
+            }
+
+            val primaryHost = "${session.bindIp}:${session.port}"
+            val loopbackHost = "127.0.0.1:${session.port}"
+            val allowedHost = if (fromLoopback && head.headers["host"] == loopbackHost) {
+                loopbackHost
+            } else {
+                primaryHost
+            }
+
+            when (val action = LanTransferHttp.evaluateHead(head, allowedHost, session, webTokens, nowMs())) {
+                is RouteAction.Respond -> {
+                    if (action.shouldCloseServer) closeServerSockets()
+                    writeResponse(output, action.response)
+                    if (action.shouldCloseServer) {
+                        val locked = session.phase() == TransferPhase.LOCKED
+                        shutdownAfterTerminal(notifyLocked = locked)
+                    }
+                }
+                RouteAction.ExportProfile -> {
+                    if (!session.recordDownload(nowMs())) {
+                        writeResponse(output, LanTransferHttp.unavailableResponse(session.phase()))
+                        return
+                    }
+                    val bytes = exportProfile()
+                    listener.onDownloaded(session.downloadedCount())
+                    writeResponse(output, LanTransferHttp.profileDownloadResponse(bytes))
+                }
+                is RouteAction.ReadUnlockBody -> {
+                    if (action.expectContinue) {
+                        output.write(LanTransferHttp.CONTINUE_100_BYTES)
+                        output.flush()
+                    }
+                    when (val body = LanTransferHttp.readBody(input, action.framing, action.contentLength, LanTransferHttp.MAX_UNLOCK_BODY_BYTES)) {
+                        is BodyReadResult.Error -> writeResponse(output, body.response)
+                        is BodyReadResult.Ok -> {
+                            val result = LanTransferHttp.handleUnlockBody(body.bytes, allowedHost, session, webTokens, nowMs())
+                            if (result.shouldCloseServer) closeServerSockets()
+                            writeResponse(output, result.response)
+                            if (result.shouldCloseServer) {
+                                shutdownAfterTerminal(notifyLocked = session.phase() == TransferPhase.LOCKED)
+                            }
+                        }
+                    }
+                }
+                is RouteAction.ReadProfileBody -> {
+                    if (action.expectContinue) {
+                        output.write(LanTransferHttp.CONTINUE_100_BYTES)
+                        output.flush()
+                    }
+                    when (val body = LanTransferHttp.readBody(input, action.framing, action.contentLength, LanTransferHttp.MAX_PROFILE_BODY_BYTES)) {
+                        is BodyReadResult.Error -> writeResponse(output, body.response)
+                        is BodyReadResult.Ok -> handleProfileUpload(output, body.bytes)
+                    }
+                }
+            }
+        } catch (_: IOException) {
+            // Peer closed early or timed out.
+        } finally {
+            synchronized(activeClients) { activeClients.remove(socket) }
+            closeQuietly(socket)
+        }
+    }
+
+    private fun handleProfileUpload(output: java.io.OutputStream, body: ByteArray) {
+        val imported = try {
+            parseProfile(body)
+        } catch (error: Exception) {
+            val reason = LanTransferHtml.sanitizeError(error.message)
+            val keepOpen = session.recordValidationError(nowMs())
+            if (!keepOpen) closeServerSockets()
+            listener.onValidationError(reason)
+            writeResponse(output, LanTransferHttp.jsonError(400, "Bad Request", reason))
+            if (!keepOpen) shutdownAfterTerminal(notifyLocked = false)
+            return
+        }
+
+        if (!session.tryClaimHandoff(nowMs())) {
+            writeResponse(output, LanTransferHttp.unavailableResponse(session.phase()))
+            return
+        }
+
+        // Close listening sockets before flushing 200 OK so immediate follow-up connects see ConnectionRefused.
+        closeServerSockets()
+        writeResponse(output, LanTransferHttp.jsonOk("Sent to TV for review."))
+        closed = true
+        workers.shutdown()
+        listener.onProfileReceived(imported)
+    }
+
+    private fun writeResponse(output: java.io.OutputStream, response: com.georgebuilds.tvhome.core.HttpResponse) {
+        output.write(LanTransferHttp.serializeResponse(response))
+        output.flush()
+    }
+
+    private fun closeServerSockets() {
+        closeQuietly(primarySocket)
+        debugLoopbackSocket?.let(::closeQuietly)
+    }
+
+    private fun shutdownAfterTerminal(notifyLocked: Boolean) {
+        closed = true
+        closeServerSockets()
+        workers.shutdown()
+        if (notifyLocked) {
+            listener.onLocked()
+        } else {
+            notifyStoppedOnce()
+        }
+    }
+
+    override fun close() {
+        closed = true
+        session.close()
+        closeServerSockets()
+        val clients = synchronized(activeClients) {
+            activeClients.toList().also { activeClients.clear() }
+        }
+        clients.forEach(::closeQuietly)
+        workers.shutdownNow()
+        notifyStoppedOnce()
+    }
+
+    private fun notifyStoppedOnce() {
+        val shouldNotify = synchronized(this) {
+            if (stoppedNotified) false else {
+                stoppedNotified = true
+                true
+            }
+        }
+        if (shouldNotify) listener.onStopped()
+    }
+
+    private class DeadlineInputStream(
+        private val delegate: InputStream,
+        private val socket: Socket,
+        private val deadlineNanos: Long,
+    ) : InputStream() {
+        private fun enforceDeadline() {
+            val remainingNanos = deadlineNanos - System.nanoTime()
+            if (remainingNanos <= 0L) throw SocketTimeoutException("Request deadline exceeded.")
+            val remainingMs = ((remainingNanos + 999_999L) / 1_000_000L).toInt().coerceAtLeast(1)
+            socket.soTimeout = minOf(SOCKET_IO_TIMEOUT_MS, remainingMs)
+        }
+
+        override fun read(): Int {
+            enforceDeadline()
+            return delegate.read()
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            enforceDeadline()
+            return delegate.read(b, off, len)
+        }
+    }
+
+    companion object {
+        private const val BACKLOG = 8
+        private const val ACCEPT_POLL_TIMEOUT_MS = 1_000
+        private const val SOCKET_IO_TIMEOUT_MS = 5_000
+        private const val REQUEST_DEADLINE_NANOS = 10_000_000_000L
+        private const val WORKER_THREADS = 2
+        private const val QUEUE_CAPACITY = 4
+        private const val BRIDGE_PORT_RETRIES = 3
+
+        internal val IPV4_LOOPBACK: Inet4Address =
+            InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)) as Inet4Address
+
+        private fun openServerSocket(address: InetAddress, port: Int): ServerSocket =
+            ServerSocket().apply {
+                reuseAddress = true
+                soTimeout = ACCEPT_POLL_TIMEOUT_MS
+                bind(InetSocketAddress(address, port), BACKLOG)
+            }
+
+        private fun bindSockets(
+            ipv4: Inet4Address,
+            isLoopback: Boolean,
+            enableDebugLoopbackBridge: Boolean,
+        ): Pair<ServerSocket, ServerSocket?> {
+            if (!enableDebugLoopbackBridge || isLoopback) {
+                return openServerSocket(ipv4, 0) to null
+            }
+            var main: ServerSocket? = null
+            repeat(BRIDGE_PORT_RETRIES) {
+                val candidate = openServerSocket(ipv4, 0)
+                val bridge = try {
+                    openServerSocket(IPV4_LOOPBACK, candidate.localPort)
+                } catch (_: IOException) {
+                    null
+                }
+                if (bridge != null) return candidate to bridge
+                main?.let(::closeQuietly)
+                main = candidate
+            }
+            return (main ?: openServerSocket(ipv4, 0)) to null
+        }
+
+        private fun closeQuietly(closeable: Closeable) {
+            try {
+                closeable.close()
+            } catch (_: IOException) {
+            }
+        }
+    }
+}

@@ -59,6 +59,7 @@ PROFILE_ORDER = [
     "Mode",
     "Export transfer file",
     "Preview transfer file",
+    "Transfer over LAN",
     "Export with file picker",
     "Preview with file picker",
     "Undo last change",

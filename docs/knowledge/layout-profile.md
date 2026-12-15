@@ -44,6 +44,23 @@ Choose **Preview with file picker** to inspect an edited file. Invalid UTF-8 or 
 
 **Undo last change** restores the prior order, hidden apps, and appearance once, including after an app restart. Reset uses the same review and can be undone. A changed couch reorder clears the previous Undo. Home-button onboarding preferences live in separate app-private storage and are never exported, imported, overwritten or cleared by profile operations or Undo. Manual **Default Home screen** setup (and on FOSS, the **Home button override** status row, restricted-settings note and test reopen action) remain available under **HOME SCREEN** in **Layout profile**.
 
+## Session-only LAN profile transfer
+
+Choose **Transfer over LAN** under **PROFILE FILE** in **Layout profile** to move your JSON profile between the TV and a phone, laptop, or local assistant over home Wi-Fi or Ethernet without a USB drive or file picker. Mirror never opens a listening socket at boot, on Home, or while browsing menus; the socket binds only after you activate **Transfer over LAN** and closes immediately on Back, leaving the screen (`onStop`/`onDestroy`), 5-minute expiry, 5 failed code/token attempts, or receipt of a valid upload.
+
+On Android 17 (API 37) and later, Mirror checks `ACCESS_LOCAL_NETWORK` before binding and keeps focus on **Transfer over LAN** with guidance if denied. Interface selection uses `java.net.NetworkInterface` (zero extra manifest permissions) to rank active RFC 1918 IPv4 interfaces (Ethernet, Wi-Fi, then other private interfaces) while excluding VPN, cellular, loopback, virtual, and P2P interfaces. When more than one private interface is active, **Switch network** cycles interfaces with rotated credentials. Release builds bind strictly to the selected private IPv4 address (never `0.0.0.0`); debug builds add an optional companion `127.0.0.1` bridge solely for `adb forward` emulator testing.
+
+Each session generates a fresh 128-bit Base64URL QR capability token (`/t/<token>`) and a 40-bit 8-character Crockford-style code (`XXXX-XXXX`, using `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`). The TV renders an ISO/IEC 18004 Byte-mode ECC M QR code (Versions 1 to 6) on a forced `#FFFFFF` quiet-zone plate alongside the local URL and session code, with **Stop and close** focused by default and **New code** one step down.
+
+Scanning the QR code opens a self-contained browser page (zero external requests, strict CSP, themed in the active `HomePalette`) to download `mirror-layout.json`, choose/drop/paste an edited JSON file, or copy `curl` commands:
+
+```sh
+curl -fsS -H 'X-Mirror-Code: XXXX-XXXX' http://TV_IP:PORT/profile.json -o mirror-layout.json
+curl -fsS -X POST -H 'X-Mirror-Code: XXXX-XXXX' -H 'Content-Type: application/json' --data-binary @mirror-layout.json http://TV_IP:PORT/profile.json
+```
+
+Opening `http://TV_IP:PORT/` shows a code-entry page that exposes zero profile data until the 8-character code is verified via `POST /unlock`. Every request enforces strict `Host == <bindIp>:<port>` (blocking DNS rebinding), constant-time credential verification, `Origin` and `Sec-Fetch-Site` checks on `POST`, `Content-Type: application/json` on profile uploads, 512 KiB size limits, 5-second socket / 10-second total timeouts, `Connection: close`, and no CORS headers. Invalid JSON returns HTTP `400` and keeps the session open for retry (capped at 20 bad uploads). The first valid upload passes through `LayoutProfile.read`, claims an atomic handoff lock (`409` on concurrent races), closes the listening socket, dismisses the transfer dialog, and opens **Preview layout** directly in memory (zero temp files) with **Cancel** focused by default, **See on Home**, **Apply**, and **Undo last change**.
+
 ## Debug transfer on TVs without a file picker
 
 The private debug build exposes transfer file actions. Release builds use the document picker and local remote actions.
