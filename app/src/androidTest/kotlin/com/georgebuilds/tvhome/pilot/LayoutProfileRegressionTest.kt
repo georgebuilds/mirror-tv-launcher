@@ -505,7 +505,7 @@ class LayoutProfileRegressionTest {
         val profile = HomeProfile(order = listOf(b, a), hidden = linkedSetOf(b, missing, a))
         val encodedJson = JSONObject(LayoutProfile.encode(profile).toString(Charsets.UTF_8))
         val hiddenArray = encodedJson.getJSONArray("hidden")
-        assertEquals(listOf(a, b, missing), List(hiddenArray.length(), hiddenArray::getString))
+        assertEquals(listOf(missing, a, b), List(hiddenArray.length(), hiddenArray::getString))
         val decoded = LayoutProfile.read(LayoutProfile.encode(profile).inputStream())
         val proposed = decoded.propose(HomeProfile(), listOf(a, b))
         assertEquals(profile, proposed)

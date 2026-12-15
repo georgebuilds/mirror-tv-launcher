@@ -87,7 +87,7 @@ class AllAppsRegressionTest {
 
     private fun seekAllAppsKey(screen: AllAppsScreen, componentKey: String): Int {
         waitOnUi("All apps did not load $componentKey") {
-            componentKey in screen.displayedComponentIds && screen.currentFocus != null
+            !screen.isBusy && componentKey in screen.displayedComponentIds && screen.currentFocus != null
         }
         var targetIndex = -1
         instrumentation.runOnMainSync {
@@ -284,6 +284,7 @@ class AllAppsRegressionTest {
             }
             pressKey(screen, KeyEvent.KEYCODE_DPAD_CENTER)
             waitOffUi("Fixture A was not hidden") { fixtureA in store.active().hidden }
+            waitOnUi("All apps still busy after hiding A") { !screen.isBusy }
             assertEquals(sessionStart, store.undoSnapshot())
 
             val indexB = seekAllAppsKey(screen, fixtureB)
@@ -293,11 +294,13 @@ class AllAppsRegressionTest {
             }
             pressKey(screen, KeyEvent.KEYCODE_DPAD_CENTER)
             waitOffUi("Fixture B was not hidden") { setOf(fixtureA, fixtureB) == store.active().hidden }
+            waitOnUi("All apps still busy after hiding B") { !screen.isBusy }
             assertEquals(sessionStart, store.undoSnapshot())
 
             // Toggle B back to On Home, then toggle A back to On Home -> restores priorImport Undo!
             pressKey(screen, KeyEvent.KEYCODE_DPAD_CENTER)
             waitOffUi("Fixture B was not shown again") { setOf(fixtureA) == store.active().hidden }
+            waitOnUi("All apps still busy after showing B") { !screen.isBusy }
             assertEquals(sessionStart, store.undoSnapshot())
 
             val indexAAgain = seekAllAppsKey(screen, fixtureA)
@@ -309,10 +312,12 @@ class AllAppsRegressionTest {
             waitOffUi("Returning to start did not restore prior Undo") {
                 store.active() == sessionStart && store.undoSnapshot() == priorImport
             }
+            waitOnUi("All apps still busy after showing A") { !screen.isBusy }
 
             // Now hide A again and verify one Undo restores sessionStart.
             pressKey(screen, KeyEvent.KEYCODE_DPAD_CENTER)
             waitOffUi("Fixture A was not re-hidden") { setOf(fixtureA) == store.active().hidden }
+            waitOnUi("All apps still busy after re-hiding A") { !screen.isBusy }
             assertEquals(sessionStart, store.undoSnapshot())
             assertTrue(store.undo())
             assertEquals(sessionStart, store.active())

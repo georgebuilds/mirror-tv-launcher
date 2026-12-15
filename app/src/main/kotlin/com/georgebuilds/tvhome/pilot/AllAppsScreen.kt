@@ -79,6 +79,7 @@ class AllAppsScreen : Activity() {
 
     internal val currentFocus: AllAppsFocus? get() = focus
     internal val displayedComponentIds: List<String> get() = apps.map { it.key }
+    internal val isBusy: Boolean get() = busy
     internal var completedRefreshCount = 0
         private set
 
