@@ -70,6 +70,7 @@ class HomeScreen : Activity() {
     private data class RefreshPayload(
         val scope: LayoutStore.PanelScope,
         val installed: List<Target>,
+        val hasInputs: Boolean,
         val homeSnapshot: HomeSnapshot,
         val alternateSnapshot: AlternateRouteSnapshot,
         val hideHomeSetup: Boolean,
@@ -107,6 +108,11 @@ class HomeScreen : Activity() {
     internal val visibleComponentIds get() = apps.map { it.key }
     internal var homeSnapshotProvider: () -> HomeSnapshot = { probeHomeSnapshot() }
     internal var alternateSnapshotProvider: () -> AlternateRouteSnapshot = { readAlternateRoute(this) }
+    internal var tvInputDataSource: TvInputDataSource = defaultTvInputDataSource(this)
+        set(value) {
+            field = value
+            if (resumed && !isDestroyed) bindTvInputObserver()
+        }
     private var panelSession: HomePanels? = null
     private var lastPanelScope: LayoutStore.PanelScope? = null
     private val latestPanels = mutableMapOf<String, PanelContent?>()
@@ -114,6 +120,7 @@ class HomeScreen : Activity() {
     private var ambientRenderedBlackout: Boolean? = null
     private var timeReceiverRegistered = false
     private var active = HomeProfile()
+    private var hasHardwareInputs = false
     private var anchor = FocusAnchor(SETTINGS_KEY, 0)
     private var cardOrigin = FocusAnchor(SETTINGS_KEY, 0)
     private var lastAppAnchor = FocusAnchor(null, 0)
@@ -126,6 +133,7 @@ class HomeScreen : Activity() {
     private var held = false
     private var unregisterBack: (() -> Unit)? = null
     private var unregisterAlternateObserver: (() -> Unit)? = null
+    private var unregisterTvInputs: (() -> Unit)? = null
 
     private var lastHomeSnapshot: HomeSnapshot? = null
     private var lastAlternateSnapshot = AlternateRouteSnapshot()
@@ -415,6 +423,7 @@ class HomeScreen : Activity() {
             saving -> getString(R.string.home_saving)
             beforeMove != null -> getString(R.string.home_moving, apps.getOrNull(index)?.label.orEmpty())
             message != null -> getString(checkNotNull(message))
+            hasHardwareInputs -> getString(R.string.home_remote_hint_with_inputs)
             else -> getString(R.string.home_remote_hint)
         }
         val content = if (beforeMove != null) null else cardContent(setupCard)
@@ -824,13 +833,13 @@ class HomeScreen : Activity() {
             }
             else -> {
                 remember(index)
-                val intent = apps.getOrNull(index)?.intent ?: return
+                val target = apps.getOrNull(index) ?: return
                 try {
-                    startActivity(intent)
+                    startActivity(target.intent)
                 } catch (_: ActivityNotFoundException) {
-                    unavailable()
+                    unavailable(target.kind)
                 } catch (_: SecurityException) {
-                    unavailable()
+                    unavailable(target.kind)
                 }
             }
         }
@@ -960,9 +969,17 @@ class HomeScreen : Activity() {
         }
     }
 
-    private fun unavailable() {
-        Toast.makeText(this, R.string.unavailable, Toast.LENGTH_SHORT).show()
+    private fun unavailable(kind: TargetKind = TargetKind.APP) {
+        val messageRes = if (kind == TargetKind.TV_INPUT) R.string.input_unavailable else R.string.unavailable
+        Toast.makeText(this, messageRes, Toast.LENGTH_SHORT).show()
         refresh()
+    }
+
+    private fun bindTvInputObserver() {
+        unregisterTvInputs?.invoke()
+        unregisterTvInputs = tvInputDataSource.observe(this) {
+            if (resumed && beforeMove == null && !saving && !isDestroyed) refresh()
+        }
     }
 
     override fun onResume() {
@@ -981,6 +998,7 @@ class HomeScreen : Activity() {
             addAction(Intent.ACTION_PACKAGE_REPLACED)
             addDataScheme("package")
         })
+        bindTvInputObserver()
         if (pendingManualAmbientRest) {
             pendingManualAmbientRest = false
             enterAmbientManual()
@@ -997,10 +1015,11 @@ class HomeScreen : Activity() {
             val result = runCatching {
                 val storedHidden = setupPrefs.isHidden()
                 val scope = store.panelScope()
-                val installed = readApps(artwork = true).orderedBy(scope.profile.order)
+                val catalog = readCatalog(scope.profile, artwork = true, inputSource = tvInputDataSource)
+                val installed = catalog.all.orderedBy(scope.profile.order)
                 val homeSnapshot = homeSnapshotProvider()
                 val alternateSnapshot = alternateSnapshotProvider()
-                RefreshPayload(scope, installed, homeSnapshot, alternateSnapshot, storedHidden)
+                RefreshPayload(scope, installed, catalog.inputs.isNotEmpty(), homeSnapshot, alternateSnapshot, storedHidden)
             }
             runOnUiThread {
                 if (request != generation || !resumed || beforeMove != null || saving || isDestroyed) return@runOnUiThread
@@ -1008,6 +1027,7 @@ class HomeScreen : Activity() {
                     active = payload.scope.profile
                     bindPanels(payload.scope)
                     installedApps = payload.installed
+                    hasHardwareInputs = payload.hasInputs
                     apps = payload.installed.filterNot { it.key in active.hidden }
                     message = when (HomeEmptyState.of(installedApps.size, apps.size)) {
                         HomeEmptyState.NO_APPS_INSTALLED -> R.string.home_empty
@@ -1116,6 +1136,8 @@ class HomeScreen : Activity() {
         }
         ambientController.clearSwallowedInput()
         stopPanels()
+        unregisterTvInputs?.invoke()
+        unregisterTvInputs = null
         unregisterReceiver(packageChanges)
         ++generation
         pending?.cancel(true)
@@ -1157,6 +1179,8 @@ class HomeScreen : Activity() {
         cancelAllAmbientCallbacks()
         unregisterTimeReceiver()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        unregisterTvInputs?.invoke()
+        unregisterTvInputs = null
         unregisterAlternateObserver?.invoke()
         unregisterAlternateObserver = null
         unregisterBack?.invoke()

@@ -56,6 +56,7 @@ python3 -u scripts/test-tv-app-return.py
 python3 -u scripts/test-tv-layout.py
 python3 -u scripts/test-tv-panels.py
 python3 -u scripts/test-tv-hidden-apps.py
+python3 -u scripts/test-tv-inputs.py
 python3 -u scripts/test-tv-lan-transfer.py --flavor foss
 python3 -u scripts/test-tv-ambient.py --flavor foss
 # Exercise the APKs signed and built together, with the fixture still installed.

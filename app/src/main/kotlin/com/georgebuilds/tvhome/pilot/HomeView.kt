@@ -26,7 +26,14 @@ import java.util.function.IntConsumer
 
 /** One TV surface for Home and the read-only profile preview. */
 internal class HomeView(context: Context) : LinearLayout(context) {
-    private data class Tile(val view: View, val label: TextView, val fill: Int)
+    private data class Tile(
+        val view: View,
+        val labelBox: View,
+        val label: TextView,
+        val subtitle: TextView?,
+        val badgeView: InputBadgeView?,
+        val fill: Int,
+    )
 
     private class BannerFrame(context: Context) : FrameLayout(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -188,29 +195,51 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         }
     }
 
-    private fun art(target: Target, compact: Boolean): View = FrameLayout(context).apply {
-        val surface = if (compact) FrameLayout(context) else BannerFrame(context)
-        val size = if (compact) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT
-        addView(surface, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
-        surface.setBackgroundColor(palette.art)
-        val drawable: Drawable? = if (compact) null else target.banner ?: target.icon
-        if (drawable == null) {
-            surface.addView(text(if (compact) 20f else 26f, bold = true).apply {
-                text = target.label.split(Regex("\\s+")).filter(String::isNotBlank)
-                    .take(2).mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
-                setTextColor(palette.text)
-                gravity = Gravity.CENTER
-                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        } else {
-            val isBanner = target.banner != null
-            val drawableSize = if (isBanner) LayoutParams.MATCH_PARENT else dp(46)
-            surface.addView(ImageView(context).apply {
-                setImageDrawable(drawable)
-                scaleType = if (isBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
-                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, FrameLayout.LayoutParams(drawableSize, drawableSize, Gravity.CENTER))
+    private fun pillBackground(fill: Int, radiusDp: Int = 4) = GradientDrawable().apply {
+        cornerRadius = dp(radiusDp).toFloat()
+        setColor(fill)
+    }
+
+    private fun art(target: Target, compact: Boolean): Pair<View, InputBadgeView?> {
+        var badgeView: InputBadgeView? = null
+        val frame = FrameLayout(context).apply {
+            val surface = if (compact) FrameLayout(context) else BannerFrame(context)
+            val size = if (compact) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT
+            addView(surface, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+            surface.setBackgroundColor(palette.art)
+            if (target.kind == TargetKind.TV_INPUT && target.inputBadge != null) {
+                val style = if (compact) InputBadgeView.Style.LIST else InputBadgeView.Style.GRID
+                badgeView = InputBadgeView(context, target.inputBadge, style, palette)
+                surface.addView(
+                    badgeView,
+                    FrameLayout.LayoutParams(
+                        LayoutParams.MATCH_PARENT,
+                        LayoutParams.MATCH_PARENT,
+                        Gravity.CENTER,
+                    ),
+                )
+            } else {
+                val drawable: Drawable? = if (compact) null else target.banner ?: target.icon
+                if (drawable == null) {
+                    surface.addView(text(if (compact) 20f else 26f, bold = true).apply {
+                        text = target.label.split(Regex("\\s+")).filter(String::isNotBlank)
+                            .take(2).mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
+                        setTextColor(palette.text)
+                        gravity = Gravity.CENTER
+                        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                } else {
+                    val isBanner = target.banner != null
+                    val drawableSize = if (isBanner) LayoutParams.MATCH_PARENT else dp(46)
+                    surface.addView(ImageView(context).apply {
+                        setImageDrawable(drawable)
+                        scaleType = if (isBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+                        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, FrameLayout.LayoutParams(drawableSize, drawableSize, Gravity.CENTER))
+                }
+            }
         }
+        return frame to badgeView
     }
 
     private fun addTile(
@@ -221,15 +250,62 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         compactRail: Boolean = false,
     ): View {
         val control = target == null
+        val showSubtitle = target != null && target.kind == TargetKind.TV_INPUT && target.hasCustomLabel
         val labelView = text(if (control) 16f else 18f, bold = true).apply {
             text = label
-            maxLines = 2
-            if (!compact && !control) minLines = 2
-            if (control) minHeight = dp(if (compactRail) 38 else 45)
+            maxLines = when {
+                compact || showSubtitle -> 1
+                else -> 2
+            }
+            if (control) {
+                minHeight = dp(if (compactRail) 38 else 45)
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+            }
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(8), dp(4), dp(8), dp(4))
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
+        val subtitleView = if (showSubtitle) {
+            text(13f).apply {
+                text = target.defaultLabel
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+        } else null
+        val labelBox: View = if (control) {
+            labelView
+        } else if (compact) {
+            LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                addView(labelView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                if (subtitleView != null) {
+                    addView(
+                        subtitleView,
+                        LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                            marginStart = dp(8)
+                        },
+                    )
+                }
+            }
+        } else {
+            LinearLayout(context).apply {
+                orientation = VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(52)
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                addView(labelView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                if (subtitleView != null) {
+                    addView(
+                        subtitleView,
+                        LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(2)
+                        },
+                    )
+                }
+            }
+        }
+        var badgeView: InputBadgeView? = null
         val card = LinearLayout(context).apply {
             orientation = if (compact) HORIZONTAL else VERTICAL
             setPadding(dp(5), dp(5), dp(5), dp(5))
@@ -238,12 +314,17 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             isClickable = true
             contentDescription = label
             if (target != null) {
+                val (artView, createdBadge) = art(target, compact)
+                badgeView = createdBadge
                 val artParams = if (compact) LayoutParams(dp(52), LayoutParams.MATCH_PARENT)
                     else LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
-                addView(art(target, compact), artParams)
+                addView(artView, artParams)
             }
-            addView(labelView, if (compact) LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
-                else LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(
+                labelBox,
+                if (compact) LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+                else LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT),
+            )
             setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus && !rebuilding) {
                     focus = index
@@ -256,7 +337,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 onActivate.accept(index)
             }
         }
-        tiles[index] = Tile(card, labelView, palette.surface)
+        tiles[index] = Tile(card, labelBox, labelView, subtitleView, badgeView, palette.surface)
         return card
     }
 
@@ -289,7 +370,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 onActivate.accept(index)
             }
         }
-        tiles[index] = Tile(button, labelView, palette.art)
+        tiles[index] = Tile(button, labelView, labelView, null, null, palette.art)
         return button
     }
 
@@ -348,7 +429,27 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             val selected = index == focus
             tile.view.background = surface(tile.fill, selected)
             tile.label.setTextColor(if (selected) palette.accentText else palette.text)
-            tile.label.setBackgroundColor(if (selected) palette.ring else tile.fill)
+            if (tile.labelBox === tile.label) {
+                tile.label.setBackgroundColor(if (selected) palette.ring else tile.fill)
+            } else {
+                tile.labelBox.background = if (selected) pillBackground(palette.ring, radiusDp = 4) else null
+            }
+            tile.subtitle?.apply {
+                if (selected) {
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(palette.text)
+                    background = pillBackground(palette.surface, radiusDp = 4)
+                    setPadding(dp(6), dp(1), dp(6), dp(1))
+                } else {
+                    textSize = 13f
+                    setTypeface(null, Typeface.NORMAL)
+                    setTextColor(palette.secondaryText)
+                    background = null
+                    setPadding(0, 0, 0, 0)
+                }
+            }
+            tile.badgeView?.updateStyle(selected, palette)
         }
     }
 

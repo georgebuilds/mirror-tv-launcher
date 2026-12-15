@@ -11,7 +11,9 @@ import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.ProfileLabels
 import com.georgebuilds.tvhome.core.RailPosition
+import com.georgebuilds.tvhome.core.TargetId
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -37,20 +39,17 @@ internal object LayoutProfile {
         HomeColorMode.entries.firstOrNull { it.value == value }
             ?: throw IllegalArgumentException("Unknown color mode.")
 
-    private fun isComponent(id: String): Boolean {
-        val parts = id.split('/')
-        return parts.size == 2 && parts.all { part ->
-            part.split('.').all { segment ->
-                segment.isNotEmpty() && Character.isJavaIdentifierStart(segment.codePointAt(0)) &&
-                    segment.codePoints().allMatch { Character.isJavaIdentifierPart(it) && !Character.isIdentifierIgnorable(it) }
-            }
-        }
-    }
-
     fun document(profile: HomeProfile): JSONObject = JSONObject()
         .put("version", 3)
         .put("order", JSONArray(profile.order))
         .put("hidden", JSONArray(profile.hidden.sorted()))
+        .apply {
+            if (profile.labels.isNotEmpty()) {
+                val map = JSONObject()
+                for ((key, value) in profile.labels.toSortedMap()) map.put(key, value)
+                put("labels", map)
+            }
+        }
         .put("theme", profile.appearance.theme.value)
         .put("colorMode", profile.appearance.colorMode.value)
         .put("layout", profile.appearance.layout.value)
@@ -92,6 +91,14 @@ internal object LayoutProfile {
                 showPanels = obj.optBoolean("showPanels", true),
             )
         } ?: AmbientConfig.DEFAULT
+        val labels = linkedMapOf<String, String>()
+        document.optJSONObject("labels")?.let { map ->
+            val keys = map.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                labels[key] = map.getString(key)
+            }
+        }
         return HomeProfile(
             List(order.length(), order::getString),
             HomeAppearance(
@@ -103,7 +110,8 @@ internal object LayoutProfile {
             ),
             document.optJSONArray("panels")?.let { JsonReader(it.toString().reader()).use(PanelJson::panels) }.orEmpty(),
             document.optJSONArray("hidden")?.let { arr -> List(arr.length(), arr::getString).toSet() }.orEmpty(),
-            ambient,
+            labels = labels.toMap(),
+            ambient = ambient,
         )
     }
 
@@ -177,6 +185,7 @@ internal object LayoutProfile {
         checkStrings(source)
         val ids = linkedSetOf<String>()
         val hiddenIds = linkedSetOf<String>()
+        val labels = linkedMapOf<String, String>()
         var version = 0
         var resolvedTheme: ResolvedTheme? = null
         var colorMode: HomeColorMode? = null
@@ -206,7 +215,7 @@ internal object LayoutProfile {
                         while (reader.hasNext()) {
                             require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
                             val id = reader.nextString()
-                            require(isComponent(id) && ids.add(id)) { "Invalid or duplicate component ID." }
+                            require(TargetId.isValidV3(id) && ids.add(id)) { "Invalid or duplicate component ID." }
                         }
                         reader.endArray()
                     }
@@ -215,9 +224,24 @@ internal object LayoutProfile {
                         while (reader.hasNext()) {
                             require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
                             val id = reader.nextString()
-                            require(isComponent(id) && hiddenIds.add(id)) { "Invalid or duplicate hidden component ID." }
+                            require(TargetId.isValidV3(id) && hiddenIds.add(id)) { "Invalid or duplicate hidden component ID." }
                         }
                         reader.endArray()
+                    }
+                    "labels" -> {
+                        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a custom labels object." }
+                        reader.beginObject()
+                        while (reader.hasNext()) {
+                            val key = reader.nextName()
+                            require(key !in labels) { "Duplicate custom label key." }
+                            require(labels.size < ProfileLabels.MAX_ENTRIES) { "Use at most 256 custom labels." }
+                            require(TargetId.isValidV3(key)) { "Invalid custom label target ID." }
+                            require(reader.peek() == JsonToken.STRING) { "Expected a custom label string." }
+                            val sanitized = ProfileLabels.sanitize(reader.nextString())
+                                ?: throw IllegalArgumentException("Invalid custom label.")
+                            labels[key] = sanitized
+                        }
+                        reader.endObject()
                     }
                     "railPosition" -> {
                         require(reader.peek() == JsonToken.STRING)
@@ -256,6 +280,9 @@ internal object LayoutProfile {
             "Hidden apps, panels, placement and rail position require v3."
         }
         require(version == 3 || "ambient" !in fields) { "Ambient rest requires v3." }
+        require(version == 3 || ("labels" !in fields && ids.none(TargetId::isInputId))) {
+            "TV inputs and custom labels require v3."
+        }
         require(version != 1 || (resolvedTheme == null && colorMode == null && layout == null)) { "Version 1 accepts app order only." }
         val effectiveTheme = resolvedTheme ?: ResolvedTheme(HomeTheme.LUMEN, HomeColorMode.DARK)
         val appearance = if (version == 1) null
@@ -266,6 +293,13 @@ internal object LayoutProfile {
                 railPosition = rail,
                 panelPlacement = placement,
             )
-        return ProfileImport(ids.toList(), appearance, panels, hiddenIds.toList(), ambient)
+        return ProfileImport(
+            order = ids.toList(),
+            appearance = appearance,
+            panels = panels,
+            hidden = hiddenIds.toList(),
+            labels = labels.toMap(),
+            ambient = ambient,
+        )
     }
 }

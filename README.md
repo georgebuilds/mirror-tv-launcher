@@ -1,6 +1,6 @@
 # Mirror TV Launcher
 
-Mirror is a private, offline-first Android TV launcher from George Builds. Use the remote to open a TV app or Device settings. Mirror remembers the selected app when the catalog changes. [Offline layout profiles](docs/knowledge/layout-profile.md) cover the grid and list, file transfer, Undo, and optional read-only LAN panels.
+Mirror is a private, offline-first Android TV launcher from George Builds. Use the remote to open a TV app, hardware TV input (HDMI or built-in tuner), or Device settings. Mirror remembers the selected app or input when the catalog changes. [Offline layout profiles](docs/knowledge/layout-profile.md) cover the grid and list, hidden items, custom input/app labels, file and LAN transfer, Undo, and optional read-only LAN panels.
 
 ## Build and test
 
@@ -31,7 +31,7 @@ Add `orca.yaml` on its own line in the local `.worktreeinclude` so Orca copies i
 
 ## Test with a TV remote
 
-The private Pilot workflow checks Settings, app return, reorder, offline profiles, session-only LAN profile transfer, OLED Screen Rest, and instrumentation on API 26 and 36 Android TV emulators. To reproduce with a physical TV on API 26 or later, build both debug APKs with `./gradlew :app:assembleFossDebug :test-fixture:assembleDebug`.
+The private Pilot workflow checks Settings, app return, reorder, hardware TV inputs and custom labels, offline profiles, session-only LAN profile transfer, OLED Screen Rest, and instrumentation on API 26 and 36 Android TV emulators. To reproduce with a physical TV on API 26 or later, build both debug APKs with `./gradlew :app:assembleFossDebug :test-fixture:assembleDebug`.
 
 1. Enable debugging in the TV's developer options. For a TV with Wireless debugging, open **Pair device with pairing code**, run `adb pair TV_IP:PAIRING_PORT`, and enter the code shown on the TV. If it does not connect automatically, use `adb connect TV_IP:DEBUG_PORT` with the separate address on the Wireless debugging screen. For a model that supports USB debugging, plug it into the development machine with a data cable and approve the debugging prompt. Confirm `adb devices -l` lists the TV as `device`.
 2. Install the APKs with `adb install -r app/build/outputs/apk/foss/debug/app-foss-debug.apk` and `adb install -r test-fixture/build/outputs/apk/debug/test-fixture-debug.apk`. Use `adb -s SERIAL` for each command if more than one device is attached.
@@ -40,7 +40,7 @@ The private Pilot workflow checks Settings, app return, reorder, offline profile
 
 The CI runner uses `./scripts/run-tv-emulator.sh` with the Android TV API and architecture. It creates a disposable AVD, runs the remote checks, and records verification captures on the private run.
 
-Hold OK on an app, release, and use the arrows to move it within the app area. Back cancels and a fresh OK saves. Open **All apps** in the control rail to launch any installed TV app or hide and show apps on Home without losing their original Home slots. **Layout profile** in the control rail adjusts Theme, Mode, and OLED-safe **SCREEN REST** (`Rest screen now`, `Ambient timer`, `Ambient display`), exports or previews an editable JSON file, and offers opt-in **Transfer over LAN** (QR code + one-time local URL and session code). See the [offline transfer, edit and undo guide](docs/knowledge/layout-profile.md).
+Hold OK on an app or hardware TV input, release, and use the arrows to move it within the tile area. Back cancels and a fresh OK saves. Open **All apps** in the control rail to launch any installed TV app or hardware input, or hide and show tiles on Home without losing their original Home slots. **Layout profile** in the control rail adjusts Theme, Mode, and OLED-safe **SCREEN REST** (`Rest screen now`, `Ambient timer`, `Ambient display`), exports or previews an editable JSON file (including optional v3 custom `labels` and `ambient` settings), and offers opt-in **Transfer over LAN** (QR code + one-time local URL and session code). See the [offline transfer, edit and undo guide](docs/knowledge/layout-profile.md).
 
 ## Known Issues and Platform Compatibility
 
