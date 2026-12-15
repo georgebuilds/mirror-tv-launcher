@@ -14,12 +14,16 @@
     <string name="home_all_hidden_title">All apps hidden from Home</string>
     <string name="home_all_hidden_body_one">1 installed app is available in All apps. Press OK on All apps to open it or show it on Home again.</string>
     <string name="home_all_hidden_body_many">All %1$d installed apps are available in All apps. Press OK on All apps to open one or show it on Home again.</string>
-    <string name="all_apps_hint">OK opens an app. Press Right, then OK to hide or show on Home.</string>
+    <string name="all_apps_hint">OK opens an app. Right hides or shows on Home, then opens App info.</string>
     <string name="all_apps_summary">%1$d apps · %2$d hidden from Home</string>
     <string name="all_apps_summary_all_on_home">%1$d apps · All on Home</string>
     <string name="all_apps_counter">%1$d of %2$d</string>
     <string name="all_apps_on_home">✓ On Home</string>
     <string name="all_apps_hidden">○ Hidden</string>
+    <string name="all_apps_app_info">App info</string>
+    <string name="all_apps_standard_badge">Standard</string>
+    <string name="all_apps_standard_badge_desc">Standard app</string>
+    <string name="app_info_unavailable">App info is unavailable for this item.</string>
     <string name="all_apps_hidden_announcement">%1$s hidden from Home.</string>
     <string name="all_apps_shown_announcement">%1$s shown on Home.</string>
     <string name="all_apps_empty_title">No TV apps installed</string>
@@ -27,7 +31,7 @@
     <string name="all_apps_save_error">Could not save hidden apps.</string>
     <string name="all_apps_changed_elsewhere">Profile changed elsewhere. Updated view.</string>
     <string name="home_refresh_error">Could not refresh the app catalog.</string>
-    <string name="home_remote_hint">OK opens an app. Hold OK to move it.</string>
+    <string name="home_remote_hint">OK opens an app. Hold OK to move it. Menu opens App info.</string>
     <string name="home_moving">Moving %1$s. Arrows move. OK saves. Back cancels.</string>
     <string name="home_saving">Saving app order…</string>
     <string name="home_save_error">Could not save app order.</string>

@@ -327,7 +327,9 @@ class HomeScreen : Activity() {
             setupContent = content,
             setupDeferrable = !manualPromptRequested,
             installedCount = installedApps.size,
-            hiddenInstalledCount = (installedApps.size - apps.size).coerceAtLeast(0),
+            hiddenInstalledCount = installedApps.count {
+                !it.kind.defaultHiddenOnHome && !active.isVisible(it.key, defaultHidden = false)
+            },
         )
         syncBackHandler()
     }
@@ -357,6 +359,12 @@ class HomeScreen : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        if (code == KeyEvent.KEYCODE_INFO || code == KeyEvent.KEYCODE_MENU) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !saving && beforeMove == null) {
+                openFocusedAppInfo()
+            }
+            return true
+        }
         if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
             code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && press == null && !saving) {
@@ -394,6 +402,18 @@ class HomeScreen : Activity() {
         press = null
         pressTarget = null
         held = false
+    }
+
+    private fun openFocusedAppInfo() {
+        val index = home.focusedIndex
+        if (index < 0) return
+        val target = apps.getOrNull(index) ?: return
+        clearPress()
+        remember(index)
+        val pkg = target.appInfoPackageName
+        if (pkg == null || !NativeHomeLauncher.launchAppInfo(this, pkg)) {
+            Toast.makeText(this, R.string.app_info_unavailable, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun syncBackHandler() {
@@ -668,7 +688,7 @@ class HomeScreen : Activity() {
                     active = payload.scope.profile
                     bindPanels(payload.scope)
                     installedApps = payload.installed
-                    apps = payload.installed.filterNot { it.key in active.hidden }
+                    apps = payload.installed.filter { active.isVisible(it.key, it.kind.defaultHiddenOnHome) }
                     message = when (HomeEmptyState.of(installedApps.size, apps.size)) {
                         HomeEmptyState.NO_APPS_INSTALLED -> R.string.home_empty
                         HomeEmptyState.ALL_APPS_HIDDEN -> R.string.home_all_hidden_hint

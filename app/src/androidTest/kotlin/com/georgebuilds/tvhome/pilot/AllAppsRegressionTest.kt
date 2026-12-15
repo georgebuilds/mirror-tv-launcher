@@ -10,6 +10,7 @@ import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.georgebuilds.tvhome.core.AllAppsColumn
 import com.georgebuilds.tvhome.core.AllAppsFocus
+import com.georgebuilds.tvhome.core.AppKind
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
@@ -30,6 +31,8 @@ class AllAppsRegressionTest {
     private val store get() = LayoutStore(context)
     private val fixtureA = "com.georgebuilds.tvhome.fixture/com.georgebuilds.tvhome.fixture.FixtureScreen"
     private val fixtureB = "com.georgebuilds.tvhome.fixture/com.georgebuilds.tvhome.fixture.SecondFixture"
+    private val hybridAlias = "com.georgebuilds.tvhome.fixture/com.georgebuilds.tvhome.fixture.HybridLauncherFixture"
+    private val sideloadFixture = "com.georgebuilds.tvhome.sideloadfixture/com.georgebuilds.tvhome.sideloadfixture.SideloadFixtureScreen"
 
     private fun openHome(): HomeScreen = instrumentation.startActivitySync(
         Intent(context, HomeScreen::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -99,11 +102,16 @@ class AllAppsRegressionTest {
             instrumentation.runOnMainSync { current = screen.currentFocus }
             val focused = checkNotNull(current)
             if (focused.index == targetIndex) {
-                if (focused.column != AllAppsColumn.APP) {
+                var col = focused.column
+                while (col != AllAppsColumn.APP) {
+                    val prevCol = col
                     pressKey(screen, KeyEvent.KEYCODE_DPAD_LEFT)
-                    waitOnUi("Could not step back to APP column") {
-                        screen.currentFocus == AllAppsFocus(targetIndex, AllAppsColumn.APP)
+                    waitOnUi("Could not step left from $prevCol") {
+                        screen.currentFocus != null &&
+                            screen.currentFocus?.index == targetIndex &&
+                            screen.currentFocus?.column != prevCol
                     }
+                    instrumentation.runOnMainSync { col = checkNotNull(screen.currentFocus).column }
                 }
                 return targetIndex
             }
@@ -324,6 +332,192 @@ class AllAppsRegressionTest {
             assertEquals(null, store.undoSnapshot())
         } finally {
             instrumentation.runOnMainSync { screen.finish() }
+            resetStore()
+        }
+    }
+
+    @Test fun sideloadDiscoverySuppressesHybridAliasPromotesToHomeAndCollapsesUndo() {
+        val catalog = context.readApps()
+        val sideloadEntry = catalog.firstOrNull { it.key == sideloadFixture }
+        assertNotNull("Expected sideload fixture in readApps()", sideloadEntry)
+        assertEquals(AppKind.STANDARD, checkNotNull(sideloadEntry).kind)
+        assertEquals("com.georgebuilds.tvhome.sideloadfixture", sideloadEntry.appInfoPackageName)
+        assertFalse("Hybrid phone alias must be suppressed when package has Leanback activity", catalog.any { it.key == hybridAlias })
+
+        val sessionStart = HomeProfile(order = listOf(fixtureA, fixtureB))
+        resetStore(sessionStart)
+
+        val home = openHome()
+        var screen: AllAppsScreen? = null
+        try {
+            waitOnUi("Home should exclude unpromoted standard app while keeping it installed") {
+                fixtureA in home.visibleComponentIds &&
+                    sideloadFixture in home.installedComponentIds &&
+                    sideloadFixture !in home.visibleComponentIds &&
+                    hybridAlias !in home.installedComponentIds
+            }
+
+            screen = openAllApps()
+            val allApps = checkNotNull(screen)
+            val index = seekAllAppsKey(allApps, sideloadFixture)
+
+            // 3-column horizontal step: APP -> VISIBILITY -> APP_INFO
+            pressKey(allApps, KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitOnUi("Did not step to VISIBILITY") {
+                allApps.currentFocus == AllAppsFocus(index, AllAppsColumn.VISIBILITY)
+            }
+            pressKey(allApps, KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitOnUi("Did not step to APP_INFO") {
+                allApps.currentFocus == AllAppsFocus(index, AllAppsColumn.APP_INFO)
+            }
+
+            // Vertical stickiness in APP_INFO column
+            val adjacentKey = if (index > 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
+            val adjacentIndex = if (index > 0) index - 1 else index + 1
+            pressKey(allApps, adjacentKey)
+            waitOnUi("APP_INFO column did not stay sticky vertically") {
+                allApps.currentFocus == AllAppsFocus(adjacentIndex, AllAppsColumn.APP_INFO)
+            }
+            pressKey(allApps, if (index > 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP)
+            waitOnUi("Did not return to sideload row in APP_INFO") {
+                allApps.currentFocus == AllAppsFocus(index, AllAppsColumn.APP_INFO)
+            }
+
+            // Step LEFT to VISIBILITY and promote sideloadFixture to Home
+            pressKey(allApps, KeyEvent.KEYCODE_DPAD_LEFT)
+            waitOnUi("Did not step back to VISIBILITY") {
+                allApps.currentFocus == AllAppsFocus(index, AllAppsColumn.VISIBILITY)
+            }
+            pressKey(allApps, KeyEvent.KEYCODE_DPAD_CENTER)
+            waitOffUi("Sideload fixture was not promoted into shown") {
+                sideloadFixture in store.active().shown
+            }
+            waitOnUi("Shown announcement did not appear") {
+                !allApps.isBusy && allApps.findViewById<TextView>(R.id.all_apps_status).text.toString().contains("shown on Home.")
+            }
+
+            // Also hide native TV fixtureA in the same visit; both collapse into one Undo snapshot
+            val indexA = seekAllAppsKey(allApps, fixtureA)
+            pressKey(allApps, KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitOnUi("Focus did not enter VISIBILITY on fixtureA") {
+                allApps.currentFocus == AllAppsFocus(indexA, AllAppsColumn.VISIBILITY)
+            }
+            pressKey(allApps, KeyEvent.KEYCODE_DPAD_CENTER)
+            waitOffUi("Fixture A was not hidden in same visit") {
+                fixtureA in store.active().hidden && sideloadFixture in store.active().shown
+            }
+            waitOnUi("All apps still busy after hiding fixtureA") { !allApps.isBusy }
+            assertEquals(sessionStart, store.undoSnapshot())
+
+            var refreshesBeforeReturn = 0
+            instrumentation.runOnMainSync {
+                refreshesBeforeReturn = home.completedRefreshCount
+                allApps.finish()
+            }
+            screen = null
+            waitOnUi("Home did not show promoted standard app and hide fixtureA") {
+                home.completedRefreshCount > refreshesBeforeReturn &&
+                    sideloadFixture in home.visibleComponentIds &&
+                    fixtureA !in home.visibleComponentIds
+            }
+
+            // Single Undo reverts both TV hide and Standard promote
+            assertTrue(store.undo())
+            assertEquals(sessionStart, store.active())
+            assertEquals(null, store.undoSnapshot())
+        } finally {
+            instrumentation.runOnMainSync {
+                screen?.finish()
+                home.finish()
+            }
+            resetStore()
+        }
+    }
+
+    @Test fun appInfoColumnAndMenuKeyOpenSystemAppInfoAndRestoreExactFocus() {
+        resetStore(HomeProfile(order = listOf(fixtureA, sideloadFixture), shown = setOf(sideloadFixture)))
+
+        fun waitForExternalAppInfo(label: String) {
+            val deadline = SystemClock.elapsedRealtime() + 20000
+            while (SystemClock.elapsedRealtime() < deadline) {
+                val windowDump = shell("dumpsys window")
+                val focusLine = windowDump.lineSequence().firstOrNull { "mCurrentFocus=" in it }.orEmpty()
+                if (focusLine.isNotEmpty() &&
+                    !focusLine.contains("com.georgebuilds.tvhome.pilot/") &&
+                    !focusLine.contains("null")
+                ) {
+                    return
+                }
+                SystemClock.sleep(150)
+            }
+            fail(label)
+        }
+
+        val screen = openAllApps()
+        var home: HomeScreen? = null
+        try {
+            val index = seekAllAppsKey(screen, sideloadFixture)
+            pressKey(screen, KeyEvent.KEYCODE_DPAD_RIGHT)
+            pressKey(screen, KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitOnUi("Did not focus APP_INFO column on sideload fixture") {
+                screen.currentFocus == AllAppsFocus(index, AllAppsColumn.APP_INFO)
+            }
+            var refreshes = 0
+            instrumentation.runOnMainSync { refreshes = screen.completedRefreshCount }
+            pressKey(screen, KeyEvent.KEYCODE_DPAD_CENTER)
+            waitForExternalAppInfo("Expected system App info to open from APP_INFO column")
+
+            shell("input keyevent KEYCODE_BACK")
+            waitOnUi("Back from App info did not restore exact APP_INFO focus") {
+                screen.completedRefreshCount > refreshes &&
+                    screen.currentFocus == AllAppsFocus(index, AllAppsColumn.APP_INFO) &&
+                    screen.displayedComponentIds.getOrNull(index) == sideloadFixture
+            }
+
+            // Step to APP column and trigger KEYCODE_MENU; Back must restore APP column on the same row
+            seekAllAppsKey(screen, sideloadFixture)
+            instrumentation.runOnMainSync { refreshes = screen.completedRefreshCount }
+            pressKey(screen, KeyEvent.KEYCODE_MENU)
+            waitForExternalAppInfo("Expected system App info to open from All apps KEYCODE_MENU")
+
+            shell("input keyevent KEYCODE_BACK")
+            waitOnUi("Back from KEYCODE_MENU App info did not restore exact APP column focus") {
+                screen.completedRefreshCount > refreshes &&
+                    screen.currentFocus == AllAppsFocus(index, AllAppsColumn.APP) &&
+                    screen.displayedComponentIds.getOrNull(index) == sideloadFixture
+            }
+
+            instrumentation.runOnMainSync { screen.finish() }
+
+            // Also test KEYCODE_MENU from HomeScreen focused on sideloadFixture
+            home = openHome()
+            val homeActivity = checkNotNull(home)
+            waitOnUi("Home did not load promoted sideload fixture") {
+                sideloadFixture in homeActivity.visibleComponentIds
+            }
+            val targetIdx = homeActivity.visibleComponentIds.indexOf(sideloadFixture)
+            instrumentation.runOnMainSync {
+                homeActivity.surface.select(targetIdx)
+            }
+            waitOnUi("Home did not focus sideload fixture") {
+                homeActivity.surface.focusedIndex == targetIdx
+            }
+            var homeRefreshes = 0
+            instrumentation.runOnMainSync { homeRefreshes = homeActivity.completedRefreshCount }
+            pressKey(homeActivity, KeyEvent.KEYCODE_MENU)
+            waitForExternalAppInfo("Expected system App info to open from Home KEYCODE_MENU")
+
+            shell("input keyevent KEYCODE_BACK")
+            waitOnUi("Back from Home App info did not restore exact Home focus") {
+                homeActivity.completedRefreshCount > homeRefreshes &&
+                    homeActivity.surface.focusedIndex == targetIdx &&
+                    homeActivity.visibleComponentIds.getOrNull(targetIdx) == sideloadFixture
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                screen.finish()
+                home?.finish()
+            }
             resetStore()
         }
     }

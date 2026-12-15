@@ -50,6 +50,7 @@ internal object LayoutProfile {
         .put("version", 3)
         .put("order", JSONArray(profile.order))
         .put("hidden", JSONArray(profile.hidden.sorted()))
+        .apply { if (profile.shown.isNotEmpty()) put("shown", JSONArray(profile.shown.sorted())) }
         .put("theme", profile.appearance.theme.value)
         .put("colorMode", profile.appearance.colorMode.value)
         .put("layout", profile.appearance.layout.value)
@@ -83,6 +84,7 @@ internal object LayoutProfile {
             ),
             document.optJSONArray("panels")?.let { JsonReader(it.toString().reader()).use(PanelJson::panels) }.orEmpty(),
             document.optJSONArray("hidden")?.let { arr -> List(arr.length(), arr::getString).toSet() }.orEmpty(),
+            document.optJSONArray("shown")?.let { arr -> List(arr.length(), arr::getString).toSet() }.orEmpty(),
         )
     }
 
@@ -119,6 +121,7 @@ internal object LayoutProfile {
         checkStrings(source)
         val ids = linkedSetOf<String>()
         val hiddenIds = linkedSetOf<String>()
+        val shownIds = linkedSetOf<String>()
         var version = 0
         var resolvedTheme: ResolvedTheme? = null
         var colorMode: HomeColorMode? = null
@@ -160,6 +163,15 @@ internal object LayoutProfile {
                         }
                         reader.endArray()
                     }
+                    "shown" -> {
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
+                            val id = reader.nextString()
+                            require(isComponent(id) && shownIds.add(id)) { "Invalid or duplicate shown component ID." }
+                        }
+                        reader.endArray()
+                    }
                     "railPosition" -> {
                         require(reader.peek() == JsonToken.STRING)
                         val value = reader.nextString()
@@ -195,6 +207,8 @@ internal object LayoutProfile {
         require(version == 3 || fields.none { it == "hidden" || it == "railPosition" || it == "panels" || it == "panelPlacement" }) {
             "Hidden apps, panels, placement and rail position require v3."
         }
+        require(version == 3 || "shown" !in fields) { "Shown apps require v3." }
+        require(hiddenIds.none { it in shownIds }) { "A component ID cannot appear in both hidden and shown." }
         require(version != 1 || (resolvedTheme == null && colorMode == null && layout == null)) { "Version 1 accepts app order only." }
         val effectiveTheme = resolvedTheme ?: ResolvedTheme(HomeTheme.LUMEN, HomeColorMode.DARK)
         val appearance = if (version == 1) null
@@ -205,6 +219,6 @@ internal object LayoutProfile {
                 railPosition = rail,
                 panelPlacement = placement,
             )
-        return ProfileImport(ids.toList(), appearance, panels, hiddenIds.toList())
+        return ProfileImport(ids.toList(), appearance, panels, hiddenIds.toList(), shownIds.toList())
     }
 }

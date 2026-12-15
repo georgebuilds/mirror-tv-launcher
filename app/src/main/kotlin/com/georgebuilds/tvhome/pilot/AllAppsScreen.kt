@@ -23,6 +23,7 @@ import android.widget.Toast
 import com.georgebuilds.tvhome.core.AllAppsColumn
 import com.georgebuilds.tvhome.core.AllAppsFocus
 import com.georgebuilds.tvhome.core.AllAppsNavigation
+import com.georgebuilds.tvhome.core.AppKind
 import com.georgebuilds.tvhome.core.FocusAnchor
 import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeProfile
@@ -38,8 +39,11 @@ class AllAppsScreen : Activity() {
         val appInner: LinearLayout,
         val artView: View,
         val appLabel: TextView,
+        val standardBadge: TextView,
         val toggleCard: LinearLayout,
         val pillView: TextView,
+        val infoCard: LinearLayout,
+        val infoButton: TextView,
     )
 
     private data class RefreshPayload(
@@ -271,8 +275,12 @@ class AllAppsScreen : Activity() {
         counterView.setTextColor(palette.secondaryText)
     }
 
+    private fun rowHasAppInfo(index: Int): Boolean =
+        apps.getOrNull(index)?.appInfoPackageName != null
+
     private fun updateSummary() {
-        val hiddenCount = apps.count { it.key in currentProfile.hidden }
+        val onHomeCount = apps.count { currentProfile.isVisible(it.key, it.kind.defaultHiddenOnHome) }
+        val hiddenCount = apps.size - onHomeCount
         summaryView.text = when {
             apps.isEmpty() -> "0 apps"
             hiddenCount == 0 -> getString(R.string.all_apps_summary_all_on_home, apps.size)
@@ -290,30 +298,46 @@ class AllAppsScreen : Activity() {
     }
 
     private fun buildArtView(app: Target, palette: HomePalette): View {
+        val useIconPlate = app.banner == null && app.icon != null
         val frame = FrameLayout(this).apply {
-            background = cardDrawable(palette.art, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 4)
+            background = cardDrawable(
+                fill = if (useIconPlate) palette.surface3 else palette.art,
+                strokeWidth = 1,
+                strokeColor = palette.border,
+                radius = 4,
+            )
+            clipToOutline = true
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
-        val drawable = app.banner ?: app.icon
-        if (drawable == null) {
-            frame.addView(TextView(this).apply {
-                textSize = 15f
-                setTypeface(null, Typeface.BOLD)
-                text = app.label.split(Regex("\\s+")).filter(String::isNotBlank)
-                    .take(2).mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
-                setTextColor(palette.text)
-                gravity = Gravity.CENTER
-            }, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            ))
-        } else {
-            val isBanner = app.banner != null
-            val imageSize = if (isBanner) FrameLayout.LayoutParams.MATCH_PARENT else dp(28)
-            frame.addView(ImageView(this).apply {
-                setImageDrawable(drawable)
-                scaleType = if (isBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
-            }, FrameLayout.LayoutParams(imageSize, imageSize, Gravity.CENTER))
+        when {
+            app.banner != null -> {
+                frame.addView(ImageView(this).apply {
+                    setImageDrawable(app.banner)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ))
+            }
+            app.icon != null -> {
+                frame.addView(ImageView(this).apply {
+                    setImageDrawable(app.icon)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+            }
+            else -> {
+                frame.addView(TextView(this).apply {
+                    textSize = 15f
+                    setTypeface(null, Typeface.BOLD)
+                    text = app.label.split(Regex("\\s+")).filter(String::isNotBlank)
+                        .take(2).mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
+                    setTextColor(palette.text)
+                    gravity = Gravity.CENTER
+                }, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ))
+            }
         }
         return frame
     }
@@ -357,14 +381,18 @@ class AllAppsScreen : Activity() {
         }
 
         listContainer.gravity = Gravity.TOP
-        val restored = AllAppsNavigation.restore(focusAnchor, preferredColumn, apps.map { it.key })
+        val restored = AllAppsNavigation.restore(focusAnchor, preferredColumn, apps.map { it.key }, ::rowHasAppInfo)
         focus = restored
         if (restored != null) {
             focusAnchor = FocusAnchor(apps[restored.index].key, restored.index)
             preferredColumn = restored.column
         }
 
-        val toggleMinWidth = dp(176)
+        val toggleMinWidth = dp(164)
+        val infoMinWidth = dp(128)
+        val appInfoLabel = getString(R.string.all_apps_app_info)
+        val standardBadgeLabel = getString(R.string.all_apps_standard_badge)
+        val standardBadgeDesc = getString(R.string.all_apps_standard_badge_desc)
         apps.forEachIndexed { index, app ->
             val artView = buildArtView(app, palette)
             val appLabel = TextView(this).apply {
@@ -375,12 +403,26 @@ class AllAppsScreen : Activity() {
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER_VERTICAL
             }
+            val standardBadge = TextView(this).apply {
+                text = standardBadgeLabel
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(2), dp(8), dp(2))
+                visibility = if (app.kind == AppKind.STANDARD) View.VISIBLE else View.GONE
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
             val appInner = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), dp(5), dp(8), dp(5))
                 addView(artView, LinearLayout.LayoutParams(dp(48), dp(34)).apply { marginEnd = dp(10) })
                 addView(appLabel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(standardBadge, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginStart = dp(8) })
             }
             val appCard = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -388,7 +430,11 @@ class AllAppsScreen : Activity() {
                 isFocusable = true
                 isFocusableInTouchMode = true
                 isClickable = true
-                contentDescription = app.label
+                contentDescription = if (app.kind == AppKind.STANDARD) {
+                    "${app.label} · $standardBadgeDesc"
+                } else {
+                    app.label
+                }
                 addView(appInner, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -438,6 +484,45 @@ class AllAppsScreen : Activity() {
                 }
             }
 
+            val infoButton = TextView(this).apply {
+                text = appInfoLabel
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                minHeight = dp(38)
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+            }
+            val hasAppInfo = app.appInfoPackageName != null
+            val infoCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                minimumWidth = infoMinWidth
+                visibility = if (hasAppInfo) View.VISIBLE else View.INVISIBLE
+                isFocusable = hasAppInfo
+                isFocusableInTouchMode = hasAppInfo
+                isClickable = hasAppInfo
+                contentDescription = "${app.label}: $appInfoLabel"
+                addView(infoButton, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                ))
+                if (hasAppInfo) {
+                    setOnFocusChangeListener { _, hasFocus ->
+                        if (hasFocus && !rebuilding) {
+                            setFocusState(AllAppsFocus(index, AllAppsColumn.APP_INFO))
+                        }
+                    }
+                    setOnClickListener {
+                        setFocusState(AllAppsFocus(index, AllAppsColumn.APP_INFO))
+                        requestFocus()
+                        openAppInfo(app, preserveColumn = AllAppsColumn.APP_INFO)
+                    }
+                }
+            }
+
             val rowView = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -449,10 +534,26 @@ class AllAppsScreen : Activity() {
                 addView(toggleCard, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.MATCH_PARENT,
+                ).apply { marginEnd = dp(10) })
+                addView(infoCard, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT,
                 ))
             }
 
-            rows += RowBinding(app, rowView, appCard, appInner, artView, appLabel, toggleCard, pillView)
+            rows += RowBinding(
+                app = app,
+                rowView = rowView,
+                appCard = appCard,
+                appInner = appInner,
+                artView = artView,
+                appLabel = appLabel,
+                standardBadge = standardBadge,
+                toggleCard = toggleCard,
+                pillView = pillView,
+                infoCard = infoCard,
+                infoButton = infoButton,
+            )
             listContainer.addView(rowView, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -473,6 +574,7 @@ class AllAppsScreen : Activity() {
         return when (target.column) {
             AllAppsColumn.APP -> row.appCard
             AllAppsColumn.VISIBILITY -> row.toggleCard
+            AllAppsColumn.APP_INFO -> row.infoCard
         }
     }
 
@@ -510,9 +612,10 @@ class AllAppsScreen : Activity() {
         val activeFocus = focus
 
         rows.forEachIndexed { index, binding ->
-            val isHidden = binding.app.key in currentProfile.hidden
+            val isHidden = !currentProfile.isVisible(binding.app.key, binding.app.kind.defaultHiddenOnHome)
             val appSelected = activeFocus != null && activeFocus.index == index && activeFocus.column == AllAppsColumn.APP
             val toggleSelected = activeFocus != null && activeFocus.index == index && activeFocus.column == AllAppsColumn.VISIBILITY
+            val infoSelected = activeFocus != null && activeFocus.index == index && activeFocus.column == AllAppsColumn.APP_INFO
 
             binding.appCard.isSelected = appSelected
             binding.appCard.background = if (appSelected) {
@@ -533,6 +636,12 @@ class AllAppsScreen : Activity() {
                     else -> palette.text
                 },
             )
+            binding.standardBadge.background = if (appSelected) {
+                cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border, radius = 4)
+            } else {
+                cardDrawable(palette.art, strokeWidth = 1, strokeColor = palette.border, radius = 4)
+            }
+            binding.standardBadge.setTextColor(if (appSelected) palette.text else palette.secondaryText)
 
             val pillLabel = if (isHidden) hiddenText else onHomeText
             binding.pillView.text = pillLabel
@@ -555,6 +664,19 @@ class AllAppsScreen : Activity() {
                     else -> palette.text
                 },
             )
+
+            binding.infoCard.isSelected = infoSelected
+            binding.infoCard.background = if (infoSelected) {
+                cardDrawable(palette.surface, strokeWidth = 3, strokeColor = palette.ring)
+            } else {
+                cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border)
+            }
+            binding.infoButton.background = if (infoSelected) {
+                cardDrawable(palette.ring, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 5)
+            } else {
+                cardDrawable(palette.art, strokeWidth = 1, strokeColor = palette.border, radius = 5)
+            }
+            binding.infoButton.setTextColor(if (infoSelected) palette.accentText else palette.secondaryText)
         }
     }
 
@@ -566,6 +688,16 @@ class AllAppsScreen : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        if (code == KeyEvent.KEYCODE_INFO || code == KeyEvent.KEYCODE_MENU) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !busy) {
+                val current = focus
+                val app = current?.let { apps.getOrNull(it.index) }
+                if (current != null && app != null) {
+                    openAppInfo(app, preserveColumn = current.column)
+                }
+            }
+            return true
+        }
         if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
             code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             val current = focus
@@ -583,6 +715,7 @@ class AllAppsScreen : Activity() {
                     when (current.column) {
                         AllAppsColumn.APP -> launchApp(app)
                         AllAppsColumn.VISIBILITY -> toggleVisibility(app)
+                        AllAppsColumn.APP_INFO -> openAppInfo(app, preserveColumn = AllAppsColumn.APP_INFO)
                     }
                 }
             }
@@ -598,13 +731,28 @@ class AllAppsScreen : Activity() {
         if (direction == null) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN && !busy) {
             val current = focus ?: return true
-            val next = AllAppsNavigation.step(current, direction, apps.size)
+            val next = AllAppsNavigation.step(current, direction, apps.size, ::rowHasAppInfo)
             if (next != current) {
                 setFocusState(next)
                 focusView(next)?.requestFocus()
             }
         }
         return true
+    }
+
+    private fun openAppInfo(app: Target, preserveColumn: AllAppsColumn) {
+        if (busy) return
+        val index = apps.indexOfFirst { it.key == app.key }
+        if (index >= 0) {
+            focus = AllAppsFocus(index, preserveColumn)
+            preferredColumn = preserveColumn
+            focusAnchor = FocusAnchor(app.key, index)
+        }
+        val pkg = app.appInfoPackageName
+        if (pkg == null || !NativeHomeLauncher.launchAppInfo(this, pkg)) {
+            hasAnnouncement = true
+            statusView.text = getString(R.string.app_info_unavailable)
+        }
     }
 
     private fun launchApp(app: Target) {
@@ -630,14 +778,13 @@ class AllAppsScreen : Activity() {
         if (busy) return
         val expected = currentProfile
         val start = sessionStart ?: expected
-        val nextHidden = expected.toggleHidden(app.key)
-        val nextProfile = expected.copy(hidden = nextHidden)
+        val nextProfile = expected.toggleVisibility(app.key, app.kind.defaultHiddenOnHome)
         val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
-        val nowHidden = app.key in nextHidden
+        val nowHidden = !nextProfile.isVisible(app.key, app.kind.defaultHiddenOnHome)
         busy = true
         io.execute {
             val result = runCatching {
-                val saveResult = store.saveHidden(expected, nextHidden, undoTarget)
+                val saveResult = store.saveVisibility(expected, nextProfile.hidden, nextProfile.shown, undoTarget)
                 val latest = if (saveResult == LayoutStore.Result.SAVED) {
                     LayoutStore.State(nextProfile, undoTarget)
                 } else {

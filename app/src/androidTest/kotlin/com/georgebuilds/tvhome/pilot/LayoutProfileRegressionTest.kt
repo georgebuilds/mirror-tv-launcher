@@ -4,21 +4,28 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
+import com.georgebuilds.tvhome.core.AppKind
 import com.georgebuilds.tvhome.core.HiddenAppsDiff
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
+import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.PanelTemplate
 import com.georgebuilds.tvhome.core.RailPosition
+import com.georgebuilds.tvhome.core.ShownAppsDiff
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,7 +39,14 @@ class LayoutProfileRegressionTest {
     private val b = "example.tv/example.tv.Second"
     private val daylight = HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT, HomeLayout.LIST)
 
-    private fun target(key: String, label: String) = Target(key, label, Intent(), null, null)
+    private fun target(
+        key: String,
+        label: String,
+        kind: AppKind = AppKind.LEANBACK,
+        appInfoPackageName: String? = key.substringBefore('/'),
+        banner: Drawable? = null,
+        icon: Drawable? = null,
+    ) = Target(key, label, Intent(), kind, appInfoPackageName, banner, icon)
 
     private fun relativeLuminance(color: Int): Double {
         fun channel(value: Int): Double {
@@ -193,8 +207,10 @@ class LayoutProfileRegressionTest {
                 assertTrue("$tag text/background", contrastRatio(palette.text, palette.background) >= 7.0)
                 assertTrue("$tag text/surface", contrastRatio(palette.text, palette.surface) >= 7.0)
                 assertTrue("$tag text/art", contrastRatio(palette.text, palette.art) >= 7.0)
+                assertTrue("$tag text/surface3", contrastRatio(palette.text, palette.surface3) >= 7.0)
                 assertTrue("$tag secondaryText/background", contrastRatio(palette.secondaryText, palette.background) >= 4.5)
                 assertTrue("$tag secondaryText/surface", contrastRatio(palette.secondaryText, palette.surface) >= 4.5)
+                assertTrue("$tag secondaryText/art", contrastRatio(palette.secondaryText, palette.art) >= 4.5)
                 assertTrue("$tag accentText/ring", contrastRatio(palette.accentText, palette.ring) >= 3.0)
                 assertTrue("$tag ring/background", contrastRatio(palette.ring, palette.background) >= 3.0)
                 assertTrue("$tag ring/surface", contrastRatio(palette.ring, palette.surface) >= 3.0)
@@ -479,6 +495,171 @@ class LayoutProfileRegressionTest {
             hiddenDiff = hiddenOnly.hiddenDiff.copy(unavailableHidden = listOf("com.vendor/com.vendor.Other")),
         )
         assertFalse(hiddenOnly.matches(withDifferentMissing))
+
+        // Shown-only diff: promote installed standard app + unavailable standard app, and stop showing old ones
+        val stdKey = "com.tailscale.ipn/com.tailscale.ipn.MainActivity"
+        val stdApp = target(stdKey, "Tailscale", kind = AppKind.STANDARD)
+        val stdMissingOld = "org.syncthing.android/org.syncthing.android.MainActivity"
+        val stdMissingNew = "org.fdroid.fdroid/org.fdroid.fdroid.MainActivity"
+        val shownBefore = HomeProfile(order = listOf(a, b, stdKey), shown = setOf(stdMissingOld))
+        val shownAfter = HomeProfile(order = listOf(a, b, stdKey), shown = setOf(stdKey, stdMissingNew))
+        val shownProposal = ProfileScreen.Proposal(
+            current = shownBefore,
+            proposed = shownAfter,
+            before = listOf(first, second),
+            after = listOf(first, second, stdApp),
+            unavailable = emptyList(),
+            installed = listOf(first, second, stdApp),
+            shownDiff = ShownAppsDiff.compute(
+                currentShown = shownBefore.shown,
+                proposedShown = shownAfter.shown,
+                installedIds = setOf(a, b, stdKey),
+                importedShownOrder = listOf(stdKey, stdMissingNew),
+            ),
+        )
+        val shownText = shownProposal.description(0)
+        assertTrue(shownText, shownText.contains("• Shown apps: 1 -> 2"))
+        assertTrue(shownText, shownText.contains("  Show on Home: Tailscale"))
+        assertTrue(shownText, shownText.contains("  Show (not installed): $stdMissingNew"))
+        assertTrue(shownText, shownText.contains("  Stop showing (not installed): $stdMissingOld"))
+        assertTrue(shownText, shownText.contains("3. Tailscale  (standard app)"))
+        assertTrue(shownText, shownText.contains("Unavailable shown:\n$stdMissingNew"))
+
+        // Unchanged non-empty shown appears in Unchanged line when another field changes
+        val unchangedShown = ProfileScreen.Proposal(
+            current = HomeProfile(order = listOf(a, stdKey), shown = setOf(stdKey)),
+            proposed = HomeProfile(order = listOf(a, stdKey), appearance = HomeAppearance(HomeTheme.HEARTH), shown = setOf(stdKey)),
+            before = listOf(first, stdApp),
+            after = listOf(first, stdApp),
+            unavailable = emptyList(),
+            installed = listOf(first, stdApp),
+        ).description(0)
+        assertTrue(unchangedShown, unchangedShown.contains("Shown apps (1)"))
+
+        // Removing an installed promoted standard app reports Hide on Home
+        val unpromoteText = ProfileScreen.Proposal(
+            current = HomeProfile(order = listOf(a, stdKey), shown = setOf(stdKey)),
+            proposed = HomeProfile(order = listOf(a, stdKey)),
+            before = listOf(first, stdApp),
+            after = listOf(first),
+            unavailable = emptyList(),
+            installed = listOf(first, stdApp),
+        ).description(0)
+        assertTrue(unpromoteText, unpromoteText.contains("• Shown apps: 1 -> 0"))
+        assertTrue(unpromoteText, unpromoteText.contains("  Hide on Home: Tailscale"))
+
+        // Proposal.matches detects unavailableShown changes
+        val withDifferentMissingShown = shownProposal.copy(
+            shownDiff = shownProposal.shownDiff.copy(unavailableShown = listOf("org.other/org.other.Main")),
+        )
+        assertFalse(shownProposal.matches(withDifferentMissingShown))
+    }
+
+    @Test fun shownSchemaValidationRoundTripAndSaveVisibilityWorkEndToEnd() = withStore { store, _, _ ->
+        val malformedShown = listOf(
+            """{"version":1,"order":["$a"],"shown":["$b"]}""" to "Shown apps require v3.",
+            """{"version":2,"order":["$a"],"shown":["$b"]}""" to "Shown apps require v3.",
+            """{"version":3,"order":[],"shown":null}""" to null,
+            """{"version":3,"order":[],"shown":123}""" to null,
+            """{"version":3,"order":[],"shown":[123]}""" to null,
+            """{"version":3,"order":[],"shown":["bad"]}""" to null,
+            """{"version":3,"order":[],"shown":["$a","$a"]}""" to null,
+            """{"version":3,"order":[],"shown":["$a"],"shown":["$b"]}""" to null,
+            """{"version":3,"order":[],"hidden":["$a"],"shown":["$a"]}""" to "A component ID cannot appear in both hidden and shown.",
+        )
+        for ((json, expectedMessage) in malformedShown) {
+            val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
+            assertTrue(json, error != null)
+            if (expectedMessage != null) {
+                assertEquals(json, expectedMessage, error?.message)
+            }
+        }
+
+        // Canonical export omits "shown" when empty
+        val emptyShownJson = JSONObject(LayoutProfile.encode(HomeProfile(order = listOf(a))).toString(Charsets.UTF_8))
+        assertFalse("Empty shown must be omitted from canonical export", emptyShownJson.has("shown"))
+
+        // Non-empty shown exports lexicographically sorted and round-trips cleanly
+        val missing = "com.example.absent/com.example.absent.Std"
+        val profile = HomeProfile(order = listOf(a, b), hidden = setOf(a), shown = linkedSetOf(b, missing))
+        val encodedJson = JSONObject(LayoutProfile.encode(profile).toString(Charsets.UTF_8))
+        assertTrue(encodedJson.has("shown"))
+        val shownArray = encodedJson.getJSONArray("shown")
+        assertEquals(listOf(missing, b), List(shownArray.length(), shownArray::getString))
+        val decoded = LayoutProfile.read(LayoutProfile.encode(profile).inputStream())
+        assertEquals(profile, decoded.propose(HomeProfile(), listOf(a, b)))
+
+        // Omitting shown in v1, v2, v3 clears shown on propose
+        for (version in 1..3) {
+            val omitted = LayoutProfile.read("""{"version":$version,"order":["$a","$b"]}""".byteInputStream())
+            assertEquals(emptySet<String>(), omitted.propose(profile, listOf(a, b)).shown)
+        }
+
+        // saveVisibility: optimistic concurrency, mixed hide+promote SessionUndo, revision rotation
+        val panel = HookPanel("demo", "Demo", PanelTemplate.CHIPS, "http://10.0.2.2/chips", 30)
+        val priorImport = HomeProfile(order = listOf(a), shown = setOf(b))
+        val start = HomeProfile(order = listOf(a, b), panels = listOf(panel))
+        assertEquals(LayoutStore.Result.SAVED, store.apply(HomeProfile(), priorImport))
+        assertEquals(LayoutStore.Result.SAVED, store.apply(priorImport, start))
+
+        val initialScope = store.panelScope()
+        val feed = LayoutStore.CachedFeed(456L, """{"items":[]}""")
+        store.cache(initialScope, "demo", feed)
+        assertEquals(feed, store.cached(initialScope, "demo"))
+
+        val sessionStart = store.active()
+        val sessionUndo = store.undoSnapshot()
+        assertEquals(LayoutStore.Result.SAVED, store.saveVisibility(sessionStart, setOf(a), setOf(b), sessionStart))
+        val afterMixed = store.active()
+        assertEquals(setOf(a), afterMixed.hidden)
+        assertEquals(setOf(b), afterMixed.shown)
+        assertEquals(sessionStart, store.undoSnapshot())
+        assertNotEquals(initialScope.revision, store.panelScope().revision)
+        assertNull(store.cached(initialScope, "demo"))
+
+        // Stale expected snapshot rejected
+        assertEquals(LayoutStore.Result.CHANGED, store.saveVisibility(sessionStart, emptySet(), setOf(b), sessionStart))
+        assertEquals(afterMixed, store.active())
+
+        // Reverting back to sessionStart restores priorImport Undo
+        assertEquals(LayoutStore.Result.SAVED, store.saveVisibility(afterMixed, emptySet(), emptySet(), sessionUndo))
+        assertEquals(sessionStart, store.active())
+        assertEquals(priorImport, store.undoSnapshot())
+    }
+
+    @Test fun homeViewRendersIconPlateAcrossAllEightPalettesInGridAndList() {
+        val bannerTarget = target(a, "Banner App", banner = ColorDrawable(Color.BLUE))
+        val iconTarget = target(b, "Sideload App", kind = AppKind.STANDARD, icon = ColorDrawable(Color.GREEN))
+        val initialsTarget = target("example.tv/example.tv.Plain", "Plain App")
+        val widthSpec = View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY)
+        val heightSpec = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY)
+
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val view = HomeView(context)
+            for (theme in HomeTheme.entries) {
+                for (mode in HomeColorMode.entries) {
+                    for (layout in HomeLayout.entries) {
+                        view.show(
+                            apps = listOf(bannerTarget, iconTarget, initialsTarget),
+                            appearance = HomeAppearance(theme = theme, colorMode = mode, layout = layout),
+                            page = 0,
+                            selected = 1,
+                            isMoving = false,
+                            message = context.getString(R.string.home_remote_hint),
+                            installedCount = 3,
+                            hiddenInstalledCount = 0,
+                        )
+                        view.measure(widthSpec, heightSpec)
+                        view.layout(0, 0, 1920, 1080)
+                        val plate = view.findViewById<View>(R.id.home_icon_plate)
+                        assertNotNull("$theme/$mode/$layout missing icon plate", plate)
+                        assertEquals(View.VISIBLE, plate.visibility)
+                        assertTrue("$theme/$mode/$layout plate width", plate.width > 0)
+                        assertTrue("$theme/$mode/$layout plate height", plate.height > 0)
+                    }
+                }
+            }
+        }
     }
 
     @Test fun hiddenSchemaValidationRoundTripAndSessionUndoWorkEndToEnd() = withStore { store, _, _ ->
@@ -692,6 +873,7 @@ class LayoutProfileRegressionTest {
             { store.saveOrder(applied, original.order) == LayoutStore.Result.SAVED },
             { store.saveAppearance(applied, HomeAppearance(HomeTheme.FILAMENT, HomeColorMode.DARK), applied) == LayoutStore.Result.SAVED },
             { store.saveHidden(applied, setOf(a), applied) == LayoutStore.Result.SAVED },
+            { store.saveVisibility(applied, setOf(a), setOf(b), applied) == LayoutStore.Result.SAVED },
             { store.apply(applied, original) == LayoutStore.Result.SAVED },
             { store.undo() },
         )
