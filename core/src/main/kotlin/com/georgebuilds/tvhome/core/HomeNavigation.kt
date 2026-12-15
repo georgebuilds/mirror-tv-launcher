@@ -4,6 +4,7 @@ enum class HomeDirection { LEFT, RIGHT, UP, DOWN }
 
 class HomeNavigation(private val count: Int, private val layout: HomeLayout, private val rail: RailPosition = RailPosition.LEFT) {
     companion object {
+        const val ALL_APPS = -5
         const val SETUP_PRIMARY = -4
         const val SETUP_SKIP = -3
         const val SETTINGS = -2
@@ -28,8 +29,16 @@ class HomeNavigation(private val count: Int, private val layout: HomeLayout, pri
         }
         val towardRail = if (rail == RailPosition.LEFT) HomeDirection.LEFT else HomeDirection.RIGHT
         if (focus < 0) return when (direction) {
-            HomeDirection.UP -> if (focus == SETTINGS && hasSetupCard) SETUP_PRIMARY else SETTINGS
-            HomeDirection.DOWN -> PROFILE
+            HomeDirection.UP -> when (focus) {
+                SETTINGS -> if (hasSetupCard) SETUP_PRIMARY else SETTINGS
+                ALL_APPS -> SETTINGS
+                else -> ALL_APPS
+            }
+            HomeDirection.DOWN -> when (focus) {
+                SETTINGS -> ALL_APPS
+                ALL_APPS -> PROFILE
+                else -> PROFILE
+            }
             towardRail -> focus
             else -> if (count > 0) lastApp.coerceIn(0, count - 1) else focus
         }
@@ -43,6 +52,7 @@ class HomeNavigation(private val count: Int, private val layout: HomeLayout, pri
 
     private fun restoreOrigin(cardOrigin: Int): Int = when {
         cardOrigin in 0 until count -> cardOrigin
+        cardOrigin == ALL_APPS -> ALL_APPS
         cardOrigin == PROFILE -> PROFILE
         else -> SETTINGS
     }

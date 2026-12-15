@@ -16,6 +16,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.georgebuilds.tvhome.core.FocusAnchor
 import com.georgebuilds.tvhome.core.HomeDirection
+import com.georgebuilds.tvhome.core.HomeEmptyState
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeResolution
@@ -36,6 +37,7 @@ class HomeScreen : Activity() {
         HOME_SETTINGS,
         ALTERNATE_SETTINGS,
         DEVICE_SETTINGS,
+        ALL_APPS,
         PROFILE,
     }
 
@@ -54,15 +56,17 @@ class HomeScreen : Activity() {
     private var pending: Future<*>? = null
     private var generation = 0
     private var resumed = false
+    private var installedApps = emptyList<Target>()
     private var apps = emptyList<Target>()
-    internal val installedComponentIds get() = apps.map { it.key }
+    internal val installedComponentIds get() = installedApps.map { it.key }
+    internal val visibleComponentIds get() = apps.map { it.key }
     internal var homeSnapshotProvider: () -> HomeSnapshot = { probeHomeSnapshot() }
     internal var alternateSnapshotProvider: () -> AlternateRouteSnapshot = { readAlternateRoute(this) }
     private var panelSession: HomePanels? = null
     private var active = HomeProfile()
     private var anchor = FocusAnchor(SETTINGS_KEY, 0)
     private var cardOrigin = FocusAnchor(SETTINGS_KEY, 0)
-    private var lastApp = 0
+    private var lastAppAnchor = FocusAnchor(null, 0)
     private var page = 0
     private var message: Int? = R.string.home_loading
     private var beforeMove: List<Target>? = null
@@ -127,7 +131,10 @@ class HomeScreen : Activity() {
             savedInstanceState?.getString(STATE_CARD_ORIGIN_KEY) ?: SETTINGS_KEY,
             savedInstanceState?.getInt(STATE_CARD_ORIGIN_POS) ?: 0,
         )
-        lastApp = savedInstanceState?.getInt(STATE_LAST_APP) ?: 0
+        lastAppAnchor = FocusAnchor(
+            savedInstanceState?.getString(STATE_LAST_APP_KEY),
+            savedInstanceState?.getInt(STATE_LAST_APP_POS, savedInstanceState.getInt(STATE_LAST_APP, 0)) ?: 0,
+        )
         dismissedThisVisit = savedInstanceState?.getBoolean(STATE_DISMISSED) ?: false
         nativeSelectionAccepted = savedInstanceState?.getBoolean(STATE_NATIVE_ACCEPTED) ?: false
         nativeSettingsInconclusive = savedInstanceState?.getBoolean(STATE_NATIVE_INCONCLUSIVE) ?: false
@@ -191,14 +198,17 @@ class HomeScreen : Activity() {
         HomeNavigation.SETUP_PRIMARY -> SETUP_PRIMARY_KEY
         HomeNavigation.SETUP_SKIP -> SETUP_SKIP_KEY
         HomeNavigation.SETTINGS -> SETTINGS_KEY
+        HomeNavigation.ALL_APPS -> ALL_APPS_KEY
         HomeNavigation.PROFILE -> PROFILE_KEY
         else -> apps.getOrNull(index)?.key
     }
 
     private fun restoreCardOrigin(): Int = when (cardOrigin.key) {
         SETTINGS_KEY -> HomeNavigation.SETTINGS
+        ALL_APPS_KEY -> HomeNavigation.ALL_APPS
         PROFILE_KEY -> HomeNavigation.PROFILE
-        else -> apps.indexOfFirst { it.key == cardOrigin.key }.takeIf { it >= 0 } ?: HomeNavigation.SETTINGS
+        else -> apps.indexOfFirst { it.key == cardOrigin.key }.takeIf { it >= 0 }
+            ?: if (installedApps.isNotEmpty() && apps.isEmpty()) HomeNavigation.ALL_APPS else HomeNavigation.SETTINGS
     }
 
     private fun restore(): Int = when (anchor.key) {
@@ -213,14 +223,18 @@ class HomeScreen : Activity() {
             restoreCardOrigin()
         }
         SETTINGS_KEY -> HomeNavigation.SETTINGS
+        ALL_APPS_KEY -> HomeNavigation.ALL_APPS
         PROFILE_KEY -> HomeNavigation.PROFILE
-        else -> anchor.restore(apps.map { it.key }) ?: HomeNavigation.SETTINGS
+        else -> anchor.restore(apps.map { it.key })
+            ?: if (installedApps.isNotEmpty()) HomeNavigation.ALL_APPS else HomeNavigation.SETTINGS
     }
+
+    private fun resolvedLastApp(): Int = lastAppAnchor.restore(apps.map { it.key }) ?: 0
 
     private fun remember(index: Int) {
         val key = keyAt(index) ?: return
-        if (index >= 0) lastApp = index
-        anchor = FocusAnchor(key, lastApp)
+        if (index >= 0) lastAppAnchor = FocusAnchor(key, index)
+        anchor = FocusAnchor(key, if (index >= 0) index else lastAppAnchor.position)
     }
 
     private fun computeSetupCard(): HomeSetupCard {
@@ -312,6 +326,8 @@ class HomeScreen : Activity() {
             panels = active.panels,
             setupContent = content,
             setupDeferrable = !manualPromptRequested,
+            installedCount = installedApps.size,
+            hiddenInstalledCount = (installedApps.size - apps.size).coerceAtLeast(0),
         )
         syncBackHandler()
     }
@@ -323,13 +339,13 @@ class HomeScreen : Activity() {
         val to = if (beforeMove != null) {
             nav.move(from, direction)
         } else {
-            nav.step(from, lastApp, direction, hasSetupCard = hasCard, cardOrigin = restoreCardOrigin())
+            nav.step(from, resolvedLastApp(), direction, hasSetupCard = hasCard, cardOrigin = restoreCardOrigin())
         }
         if (from == to) return
         val isMove = beforeMove != null
         if (isMove) apps = apps.toMutableList().apply { add(to, removeAt(from)) }
         if (!isSetupCardIndex(from) && isSetupCardIndex(to)) {
-            cardOrigin = FocusAnchor(keyAt(from) ?: SETTINGS_KEY, lastApp)
+            cardOrigin = FocusAnchor(keyAt(from) ?: SETTINGS_KEY, resolvedLastApp())
         }
         remember(to)
         if (isMove || (to >= 0 && to / HomeNavigation.PAGE_SIZE != page)) show(to)
@@ -457,6 +473,21 @@ class HomeScreen : Activity() {
         when (index) {
             HomeNavigation.SETUP_PRIMARY -> activateSetupPrimary()
             HomeNavigation.SETUP_SKIP -> skipSetupPermanently()
+            HomeNavigation.ALL_APPS -> {
+                if (pendingAction != ExternalAction.NONE) return
+                remember(index)
+                try {
+                    pendingAction = ExternalAction.ALL_APPS
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(this, AllAppsScreen::class.java), REQ_ALL_APPS)
+                } catch (_: ActivityNotFoundException) {
+                    pendingAction = ExternalAction.NONE
+                    unavailable()
+                } catch (_: SecurityException) {
+                    pendingAction = ExternalAction.NONE
+                    unavailable()
+                }
+            }
             HomeNavigation.PROFILE -> {
                 if (pendingAction != ExternalAction.NONE) return
                 remember(index)
@@ -573,6 +604,10 @@ class HomeScreen : Activity() {
                 pendingHomeSettingsReturnCheck = true
                 if (resumed && beforeMove == null && !saving) refresh()
             }
+            REQ_ALL_APPS -> {
+                pendingAction = ExternalAction.NONE
+                if (resumed && beforeMove == null && !saving) refresh()
+            }
             REQ_PROFILE -> {
                 pendingAction = ExternalAction.NONE
                 if (resultCode == RESULT_OK && data?.getBooleanExtra(ProfileScreen.EXTRA_REOPEN_HOME_SETUP, false) == true) {
@@ -632,8 +667,13 @@ class HomeScreen : Activity() {
                 result.onSuccess { payload ->
                     active = payload.scope.profile
                     bindPanels(payload.scope)
-                    apps = payload.installed
-                    message = if (apps.isEmpty()) R.string.home_empty else null
+                    installedApps = payload.installed
+                    apps = payload.installed.filterNot { it.key in active.hidden }
+                    message = when (HomeEmptyState.of(installedApps.size, apps.size)) {
+                        HomeEmptyState.NO_APPS_INSTALLED -> R.string.home_empty
+                        HomeEmptyState.ALL_APPS_HIDDEN -> R.string.home_all_hidden_hint
+                        HomeEmptyState.NONE -> null
+                    }
                     hideHomeSetup = if (skipMutationSeq != skipSeqAtStart) hideHomeSetup else payload.hideHomeSetup
                     lastHomeSnapshot = payload.homeSnapshot
                     val mergedAlternate = if (alternateEventSeq != alternateSeqAtStart) {
@@ -710,7 +750,9 @@ class HomeScreen : Activity() {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_TARGET, anchor.key)
         outState.putInt(STATE_POSITION, anchor.position)
-        outState.putInt(STATE_LAST_APP, lastApp)
+        outState.putString(STATE_LAST_APP_KEY, lastAppAnchor.key)
+        outState.putInt(STATE_LAST_APP_POS, lastAppAnchor.position)
+        outState.putInt(STATE_LAST_APP, lastAppAnchor.position)
         outState.putString(STATE_CARD_ORIGIN_KEY, cardOrigin.key)
         outState.putInt(STATE_CARD_ORIGIN_POS, cardOrigin.position)
         outState.putBoolean(STATE_DISMISSED, dismissedThisVisit)
@@ -736,6 +778,7 @@ class HomeScreen : Activity() {
 
     private companion object {
         const val SETTINGS_KEY = "settings"
+        const val ALL_APPS_KEY = "all_apps"
         const val PROFILE_KEY = "profile"
         const val SETUP_PRIMARY_KEY = "setup_primary"
         const val SETUP_SKIP_KEY = "setup_skip"
@@ -743,12 +786,15 @@ class HomeScreen : Activity() {
         const val REQ_ROLE_HOME = 101
         const val REQ_HOME_SETTINGS = 102
         const val REQ_PROFILE = 103
+        const val REQ_ALL_APPS = 104
 
         const val WAITING_TIMEOUT_MS = 5000L
 
         const val STATE_TARGET = "target"
         const val STATE_POSITION = "position"
         const val STATE_LAST_APP = "lastApp"
+        const val STATE_LAST_APP_KEY = "lastAppKey"
+        const val STATE_LAST_APP_POS = "lastAppPosition"
         const val STATE_CARD_ORIGIN_KEY = "cardOriginKey"
         const val STATE_CARD_ORIGIN_POS = "cardOriginPosition"
         const val STATE_DISMISSED = "dismissedThisVisit"

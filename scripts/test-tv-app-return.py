@@ -11,6 +11,7 @@ FIXTURE = "com.georgebuilds.tvhome.fixture"
 FIXTURE_ROW = "TV Pilot Return Fixture"
 FIXTURE_SCREEN = "TV Pilot Return Fixture is open"
 SETTINGS_ROW = "Device settings"
+ALL_APPS_ROW = "All apps"
 SETUP_IDS = (
     f"{PILOT}:id/home_setup_primary",
     f"{PILOT}:id/home_setup_skip",
@@ -83,7 +84,7 @@ def home_snapshot():
 
 
 def seek_home_tile(target, columns=3):
-    controls = (SETTINGS_ROW, "Layout profile")
+    controls = (SETTINGS_ROW, ALL_APPS_ROW, "Layout profile")
     labels, selected = wait_for(home_snapshot, lambda state: state[1] is not None, "focused Home tile")
     # HomeView adds children in physical left-to-right order on both rail sides.
     right_rail = bool(labels) and labels[0] not in controls
@@ -103,10 +104,12 @@ def seek_home_tile(target, columns=3):
             else:
                 send("LEFT", index % columns + 1)
             wait_for(selected_row, lambda value: value == SETTINGS_ROW, "Device settings focus")
-        if target != SETTINGS_ROW:
-            press("KEYCODE_DPAD_DOWN")
-        elif selected == "Layout profile":
-            press("KEYCODE_DPAD_UP")
+            selected = SETTINGS_ROW
+        delta = controls.index(target) - controls.index(selected)
+        if delta > 0:
+            send("DOWN", delta)
+        elif delta < 0:
+            send("UP", -delta)
         wait_for(selected_row, lambda value: value == target, target)
         return
 

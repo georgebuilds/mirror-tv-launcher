@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Color
 import androidx.test.platform.app.InstrumentationRegistry
+import com.georgebuilds.tvhome.core.HiddenAppsDiff
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
@@ -236,6 +237,7 @@ class LayoutProfileRegressionTest {
 
         val active = store.active()
         assertEquals(listOf(a, b), active.order)
+        assertEquals(emptySet<String>(), active.hidden)
         assertEquals(HomeTheme.GLADE, active.appearance.theme)
         assertEquals(HomeColorMode.DARK, active.appearance.colorMode)
         assertEquals(HomeLayout.GRID, active.appearance.layout)
@@ -257,6 +259,7 @@ class LayoutProfileRegressionTest {
         assertEquals("dark", exportedOffice.getString("colorMode"))
         assertEquals("right", exportedOffice.getString("railPosition"))
         assertEquals("rail", exportedOffice.getString("panelPlacement"))
+        assertEquals(0, exportedOffice.getJSONArray("hidden").length())
 
         val warmV2 = LayoutProfile.read("""{"version":2,"order":[],"theme":"warm-paper"}""".byteInputStream())
         assertEquals(HomeTheme.HEARTH, warmV2.appearance?.theme)
@@ -352,7 +355,7 @@ class LayoutProfileRegressionTest {
         val singleDiff = ProfileScreen.Proposal(gladeProfile, lumenProfile, listOf(first, second), listOf(first, second), emptyList()).description(0)
         assertTrue(singleDiff, singleDiff.contains("Changes from current TV layout:"))
         assertTrue(singleDiff, singleDiff.contains("• Theme: Glade -> Lumen"))
-        assertTrue(singleDiff, singleDiff.contains("Unchanged: Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), App order"))
+        assertTrue(singleDiff, singleDiff.contains("Unchanged: Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), App order, Hidden apps (None)"))
         assertFalse(singleDiff, singleDiff.contains("• Mode:"))
 
         // Multi-field diff with reordered apps and unavailable ID
@@ -410,6 +413,145 @@ class LayoutProfileRegressionTest {
         ).description(0)
         assertTrue(removedAll, removedAll.contains("• Remove LAN panels"))
         assertTrue(removedAll, removedAll.contains("• Office agenda · agenda · GET every 30s (removed)"))
+
+        // Hidden-only diff: hide installed + hide unavailable + show installed + stop hiding unavailable
+        val c = "example.tv/example.tv.Third"
+        val third = target(c, "Third App")
+        val missingOld = "com.vendor/com.vendor.Old"
+        val missingNew = "com.vendor/com.vendor.Shop"
+        val installedThree = listOf(first, second, third)
+        val hiddenBefore = HomeProfile(order = listOf(a, b, c), hidden = setOf(a, missingOld))
+        val hiddenAfter = HomeProfile(order = listOf(a, b, c), hidden = setOf(b, c, missingNew))
+        val hiddenOnly = ProfileScreen.Proposal(
+            current = hiddenBefore,
+            proposed = hiddenAfter,
+            before = listOf(second, third),
+            after = listOf(first),
+            unavailable = emptyList(),
+            installed = installedThree,
+            hiddenDiff = HiddenAppsDiff.compute(
+                currentHidden = hiddenBefore.hidden,
+                proposedHidden = hiddenAfter.hidden,
+                installedIds = setOf(a, b, c),
+                importedHiddenOrder = listOf(c, b, missingNew),
+            ),
+        )
+        val hiddenOnlyText = hiddenOnly.description(0)
+        assertTrue(hiddenOnlyText, hiddenOnlyText.contains("• Hidden apps: 2 -> 3"))
+        assertTrue(hiddenOnlyText, hiddenOnlyText.contains("  Hide on Home: Second App, Third App"))
+        assertTrue(hiddenOnlyText, hiddenOnlyText.contains("  Hide (not installed): $missingNew"))
+        assertTrue(hiddenOnlyText, hiddenOnlyText.contains("  Show on Home: First App"))
+        assertTrue(hiddenOnlyText, hiddenOnlyText.contains("  Stop hiding (not installed): $missingOld"))
+        assertTrue(hiddenOnlyText, hiddenOnlyText.contains("Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), App order"))
+        assertTrue(hiddenOnlyText, hiddenOnlyText.contains("1. First App  (was hidden)"))
+        assertTrue(hiddenOnlyText, hiddenOnlyText.contains("Unavailable hidden:\n$missingNew"))
+        assertFalse(hiddenOnlyText, hiddenOnlyText.contains("\nUnavailable:\n"))
+
+        // Identical profile with hidden apps in different JSON array order
+        val sameHiddenA = HomeProfile(order = listOf(a, b), hidden = linkedSetOf(a, b))
+        val sameHiddenB = HomeProfile(order = listOf(a, b), hidden = linkedSetOf(b, a))
+        val identicalHidden = ProfileScreen.Proposal(
+            current = sameHiddenA,
+            proposed = sameHiddenB,
+            before = emptyList(),
+            after = emptyList(),
+            unavailable = emptyList(),
+            installed = listOf(first, second),
+        ).description(0)
+        assertTrue(identicalHidden, identicalHidden.contains("This file matches the current TV layout."))
+        assertTrue(identicalHidden, identicalHidden.contains("All 2 installed apps will be hidden from Home."))
+
+        // Reset diff from hidden state
+        val resetProposal = ProfileScreen.Proposal(
+            current = HomeProfile(order = listOf(a, b), appearance = daylight, hidden = setOf(a)),
+            proposed = HomeProfile(),
+            before = listOf(second),
+            after = listOf(first, second),
+            unavailable = emptyList(),
+            installed = listOf(first, second),
+        ).description(0)
+        assertTrue(resetProposal, resetProposal.contains("• Hidden apps: 1 -> 0"))
+        assertTrue(resetProposal, resetProposal.contains("  Show on Home: First App"))
+        assertTrue(resetProposal, resetProposal.contains("1. First App  (was hidden)"))
+
+        // Proposal.matches detects unavailableHidden changes
+        val withDifferentMissing = hiddenOnly.copy(
+            hiddenDiff = hiddenOnly.hiddenDiff.copy(unavailableHidden = listOf("com.vendor/com.vendor.Other")),
+        )
+        assertFalse(hiddenOnly.matches(withDifferentMissing))
+    }
+
+    @Test fun hiddenSchemaValidationRoundTripAndSessionUndoWorkEndToEnd() = withStore { store, _, _ ->
+        val malformedHidden = listOf(
+            """{"version":1,"order":["$a"],"hidden":["$b"]}""",
+            """{"version":2,"order":["$a"],"hidden":["$b"]}""",
+            """{"version":3,"order":[],"hidden":null}""",
+            """{"version":3,"order":[],"hidden":123}""",
+            """{"version":3,"order":[],"hidden":[123]}""",
+            """{"version":3,"order":[],"hidden":["bad"]}""",
+            """{"version":3,"order":[],"hidden":["$a","$a"]}""",
+            """{"version":3,"order":[],"hidden":["$a"],"hidden":["$b"]}""",
+        )
+        for (json in malformedHidden) {
+            val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
+            assertTrue(json, error != null)
+            if (json.contains(""""version":1""") || json.contains(""""version":2""")) {
+                assertEquals("Hidden apps, panels, placement and rail position require v3.", error?.message)
+            }
+        }
+
+        // Round-trip encode -> read -> propose with deterministic sorted hidden output and overlap with order
+        val missing = "com.example.absent/com.example.absent.Entry"
+        val profile = HomeProfile(order = listOf(b, a), hidden = linkedSetOf(b, missing, a))
+        val encodedJson = JSONObject(LayoutProfile.encode(profile).toString(Charsets.UTF_8))
+        val hiddenArray = encodedJson.getJSONArray("hidden")
+        assertEquals(listOf(missing, a, b), List(hiddenArray.length(), hiddenArray::getString))
+        val decoded = LayoutProfile.read(LayoutProfile.encode(profile).inputStream())
+        val proposed = decoded.propose(HomeProfile(), listOf(a, b))
+        assertEquals(profile, proposed)
+
+        // Omitting hidden in v1, v2, v3 clears hidden on propose
+        for (version in 1..3) {
+            val omitted = LayoutProfile.read("""{"version":$version,"order":["$a","$b"]}""".byteInputStream())
+            assertEquals(emptySet<String>(), omitted.propose(profile, listOf(a, b)).hidden)
+        }
+
+        // saveHidden: session-aware Undo, optimistic concurrency, revision rotation + panel cache invalidation
+        val panel = HookPanel("demo", "Demo", PanelTemplate.CHIPS, "http://10.0.2.2/chips", 30)
+        val priorImport = HomeProfile(order = listOf(a), hidden = setOf(a))
+        val start = HomeProfile(order = listOf(a, b), panels = listOf(panel))
+        assertEquals(LayoutStore.Result.SAVED, store.apply(HomeProfile(), priorImport))
+        assertEquals(LayoutStore.Result.SAVED, store.apply(priorImport, start))
+        assertEquals(priorImport, store.undoSnapshot())
+
+        val initialScope = store.panelScope()
+        val feed = LayoutStore.CachedFeed(123L, """{"items":[]}""")
+        store.cache(initialScope, "demo", feed)
+        assertEquals(feed, store.cached(initialScope, "demo"))
+
+        val sessionStart = store.active()
+        val sessionUndo = store.undoSnapshot()
+        assertEquals(LayoutStore.Result.SAVED, store.saveHidden(sessionStart, setOf(a), sessionStart))
+        val afterFirst = store.active()
+        assertEquals(setOf(a), afterFirst.hidden)
+        assertEquals(sessionStart, store.undoSnapshot())
+        assertNotEquals(initialScope.revision, store.panelScope().revision)
+        assertNull(store.cached(initialScope, "demo"))
+
+        // Stale expected snapshot must be rejected
+        assertEquals(LayoutStore.Result.CHANGED, store.saveHidden(sessionStart, setOf(a, b), sessionStart))
+        assertEquals(afterFirst, store.active())
+
+        // Second toggle in same session preserves sessionStart in Undo
+        assertEquals(LayoutStore.Result.SAVED, store.saveHidden(afterFirst, setOf(a, b), sessionStart))
+        val afterSecond = store.active()
+        assertEquals(setOf(a, b), afterSecond.hidden)
+        assertEquals(sessionStart, store.undoSnapshot())
+
+        // Toggling back to sessionStart restores prior Undo snapshot untouched
+        assertEquals(LayoutStore.Result.SAVED, store.saveHidden(afterSecond, emptySet(), sessionUndo))
+        assertEquals(sessionStart, store.active())
+        assertEquals(priorImport, store.undoSnapshot())
     }
 
     @Test fun cacheAgeUsesReceiptTimeAndRejectsClockRollback() {
@@ -549,6 +691,7 @@ class LayoutProfileRegressionTest {
         val writes = listOf(
             { store.saveOrder(applied, original.order) == LayoutStore.Result.SAVED },
             { store.saveAppearance(applied, HomeAppearance(HomeTheme.FILAMENT, HomeColorMode.DARK), applied) == LayoutStore.Result.SAVED },
+            { store.saveHidden(applied, setOf(a), applied) == LayoutStore.Result.SAVED },
             { store.apply(applied, original) == LayoutStore.Result.SAVED },
             { store.undo() },
         )

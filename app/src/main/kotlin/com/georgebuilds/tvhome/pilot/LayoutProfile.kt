@@ -49,6 +49,7 @@ internal object LayoutProfile {
     fun document(profile: HomeProfile): JSONObject = JSONObject()
         .put("version", 3)
         .put("order", JSONArray(profile.order))
+        .put("hidden", JSONArray(profile.hidden.sorted()))
         .put("theme", profile.appearance.theme.value)
         .put("colorMode", profile.appearance.colorMode.value)
         .put("layout", profile.appearance.layout.value)
@@ -81,6 +82,7 @@ internal object LayoutProfile {
                 panelPlacement = PanelPlacement.entries.first { it.value == document.optString("panelPlacement", "top") },
             ),
             document.optJSONArray("panels")?.let { JsonReader(it.toString().reader()).use(PanelJson::panels) }.orEmpty(),
+            document.optJSONArray("hidden")?.let { arr -> List(arr.length(), arr::getString).toSet() }.orEmpty(),
         )
     }
 
@@ -116,6 +118,7 @@ internal object LayoutProfile {
         val source = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
         checkStrings(source)
         val ids = linkedSetOf<String>()
+        val hiddenIds = linkedSetOf<String>()
         var version = 0
         var resolvedTheme: ResolvedTheme? = null
         var colorMode: HomeColorMode? = null
@@ -145,6 +148,15 @@ internal object LayoutProfile {
                             require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
                             val id = reader.nextString()
                             require(isComponent(id) && ids.add(id)) { "Invalid or duplicate component ID." }
+                        }
+                        reader.endArray()
+                    }
+                    "hidden" -> {
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
+                            val id = reader.nextString()
+                            require(isComponent(id) && hiddenIds.add(id)) { "Invalid or duplicate hidden component ID." }
                         }
                         reader.endArray()
                     }
@@ -180,7 +192,9 @@ internal object LayoutProfile {
             reader.endObject()
             require(version != 0 && "order" in fields && reader.peek() == JsonToken.END_DOCUMENT) { "Incomplete profile." }
         }
-        require(version == 3 || fields.none { it == "railPosition" || it == "panels" || it == "panelPlacement" }) { "Panels, placement and rail position require v3." }
+        require(version == 3 || fields.none { it == "hidden" || it == "railPosition" || it == "panels" || it == "panelPlacement" }) {
+            "Hidden apps, panels, placement and rail position require v3."
+        }
         require(version != 1 || (resolvedTheme == null && colorMode == null && layout == null)) { "Version 1 accepts app order only." }
         val effectiveTheme = resolvedTheme ?: ResolvedTheme(HomeTheme.LUMEN, HomeColorMode.DARK)
         val appearance = if (version == 1) null
@@ -191,6 +205,6 @@ internal object LayoutProfile {
                 railPosition = rail,
                 panelPlacement = placement,
             )
-        return ProfileImport(ids.toList(), appearance, panels)
+        return ProfileImport(ids.toList(), appearance, panels, hiddenIds.toList())
     }
 }

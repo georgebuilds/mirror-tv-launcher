@@ -55,6 +55,7 @@ echo "Android TV API $1 is ready for remote input on $ANDROID_SERIAL."
 python3 -u scripts/test-tv-app-return.py
 python3 -u scripts/test-tv-layout.py
 python3 -u scripts/test-tv-panels.py
+python3 -u scripts/test-tv-hidden-apps.py
 # Exercise the APKs signed and built together, with the fixture still installed.
 adb install -r -t app/build/outputs/apk/androidTest/foss/debug/app-foss-debug-androidTest.apk
 result=$(adb shell am instrument -w com.georgebuilds.tvhome.pilot.test/androidx.test.runner.AndroidJUnitRunner)

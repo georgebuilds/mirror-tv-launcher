@@ -1,0 +1,691 @@
+package com.georgebuilds.tvhome.pilot
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.georgebuilds.tvhome.core.AllAppsColumn
+import com.georgebuilds.tvhome.core.AllAppsFocus
+import com.georgebuilds.tvhome.core.AllAppsNavigation
+import com.georgebuilds.tvhome.core.FocusAnchor
+import com.georgebuilds.tvhome.core.HomeDirection
+import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.SessionUndo
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+
+class AllAppsScreen : Activity() {
+    private data class RowBinding(
+        val app: Target,
+        val rowView: LinearLayout,
+        val appCard: LinearLayout,
+        val appInner: LinearLayout,
+        val artView: View,
+        val appLabel: TextView,
+        val toggleCard: LinearLayout,
+        val pillView: TextView,
+    )
+
+    private data class RefreshPayload(
+        val state: LayoutStore.State,
+        val installed: List<Target>,
+    )
+
+    private val store by lazy { LayoutStore(this) }
+    private val io = Executors.newSingleThreadExecutor()
+    private var pending: Future<*>? = null
+    private var generation = 0
+    private var resumed = false
+    private var busy = false
+    private var rebuilding = false
+
+    private lateinit var root: LinearLayout
+    private lateinit var titleView: TextView
+    private lateinit var summaryView: TextView
+    private lateinit var statusView: TextView
+    private lateinit var scrollView: ScrollView
+    private lateinit var listContainer: LinearLayout
+    private lateinit var counterView: TextView
+
+    private var currentProfile = HomeProfile()
+    private var currentUndo: HomeProfile? = null
+    private var sessionStart: HomeProfile? = null
+    private var sessionUndo: HomeProfile? = null
+    private var apps = emptyList<Target>()
+    private val rows = mutableListOf<RowBinding>()
+    private var focusAnchor = FocusAnchor(null, 0)
+    private var focus: AllAppsFocus? = null
+    private var preferredColumn = AllAppsColumn.APP
+    private var pressCode: Int? = null
+    private var pressKey: String? = null
+    private var pressColumn: AllAppsColumn? = null
+    private var hasAnnouncement = false
+
+    internal val currentFocus: AllAppsFocus? get() = focus
+    internal val displayedComponentIds: List<String> get() = apps.map { it.key }
+    internal val isBusy: Boolean get() = busy
+    internal var completedRefreshCount = 0
+        private set
+
+    private val packageChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!busy) refresh()
+        }
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
+
+    private fun cardDrawable(fill: Int, strokeWidth: Int, strokeColor: Int, radius: Int = 8) = GradientDrawable().apply {
+        cornerRadius = dp(radius).toFloat()
+        setColor(fill)
+        if (strokeWidth > 0) setStroke(dp(strokeWidth), strokeColor)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        focusAnchor = FocusAnchor(
+            savedInstanceState?.getString(STATE_FOCUSED_KEY),
+            savedInstanceState?.getInt(STATE_FOCUSED_INDEX, 0) ?: 0,
+        )
+        preferredColumn = savedInstanceState?.getString(STATE_FOCUSED_COLUMN)
+            ?.let { name -> AllAppsColumn.entries.firstOrNull { it.name == name } }
+            ?: AllAppsColumn.APP
+
+        val screen = resources.displayMetrics
+        val insetX = (screen.widthPixels * .05).toInt()
+        val insetY = (screen.heightPixels * .05).toInt()
+
+        titleView = TextView(this).apply {
+            textSize = 30f
+            setTypeface(null, Typeface.BOLD)
+            text = getString(R.string.all_apps)
+        }
+        summaryView = TextView(this).apply {
+            id = R.id.all_apps_summary
+            textSize = 15f
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(summaryView, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(12) })
+        }
+        statusView = TextView(this).apply {
+            id = R.id.all_apps_status
+            textSize = 15f
+            text = getString(R.string.home_loading)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        listContainer = LinearLayout(this).apply {
+            id = R.id.all_apps_list
+            orientation = LinearLayout.VERTICAL
+        }
+        scrollView = ScrollView(this).apply {
+            isFillViewport = true
+            isFocusable = false
+            isFocusableInTouchMode = false
+            addView(listContainer, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
+        }
+        counterView = TextView(this).apply {
+            id = R.id.all_apps_counter
+            textSize = 15f
+            gravity = Gravity.END
+        }
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(insetX, insetY, insetX, insetY)
+            addView(headerRow, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
+            addView(statusView, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(4)
+                bottomMargin = dp(12)
+            })
+            addView(scrollView, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            ))
+            addView(counterView, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(6) })
+        }
+        setContentView(root)
+        applyPaletteChrome()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        hasAnnouncement = false
+        registerReceiver(packageChanges, IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        })
+        if (!busy) refresh()
+    }
+
+    override fun onPause() {
+        resumed = false
+        clearPress()
+        unregisterReceiver(packageChanges)
+        ++generation
+        pending?.cancel(true)
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) clearPress()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val current = focus
+        val key = current?.let { apps.getOrNull(it.index)?.key } ?: focusAnchor.key
+        val index = current?.index ?: focusAnchor.position
+        val column = current?.column ?: preferredColumn
+        outState.putString(STATE_FOCUSED_KEY, key)
+        outState.putInt(STATE_FOCUSED_INDEX, index)
+        outState.putString(STATE_FOCUSED_COLUMN, column.name)
+    }
+
+    override fun onDestroy() {
+        pending?.cancel(true)
+        io.shutdown()
+        super.onDestroy()
+    }
+
+    private fun syncSession(state: LayoutStore.State) {
+        if (sessionStart == null || state.active != currentProfile || state.undo != currentUndo) {
+            sessionStart = state.active
+            sessionUndo = state.undo
+        }
+        currentProfile = state.active
+        currentUndo = state.undo
+    }
+
+    internal fun refresh() {
+        pending?.cancel(true)
+        val request = ++generation
+        pending = io.submit {
+            val result = runCatching {
+                RefreshPayload(store.state(), readApps(artwork = true))
+            }
+            runOnUiThread {
+                if (request != generation || !resumed || busy || isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { payload ->
+                    syncSession(payload.state)
+                    apps = payload.installed
+                    renderAll()
+                    if (!hasAnnouncement) {
+                        statusView.setText(if (apps.isEmpty()) R.string.home_empty else R.string.all_apps_hint)
+                    }
+                }.onFailure {
+                    statusView.setText(R.string.home_refresh_error)
+                }
+                completedRefreshCount++
+            }
+        }
+    }
+
+    private fun applyPaletteChrome() {
+        val palette = HomePalette.of(currentProfile.appearance)
+        root.setBackgroundColor(palette.background)
+        titleView.setTextColor(palette.text)
+        summaryView.setTextColor(palette.secondaryText)
+        statusView.setTextColor(palette.secondaryText)
+        counterView.setTextColor(palette.secondaryText)
+    }
+
+    private fun updateSummary() {
+        val hiddenCount = apps.count { it.key in currentProfile.hidden }
+        summaryView.text = when {
+            apps.isEmpty() -> "0 apps"
+            hiddenCount == 0 -> getString(R.string.all_apps_summary_all_on_home, apps.size)
+            else -> getString(R.string.all_apps_summary, apps.size, hiddenCount)
+        }
+    }
+
+    private fun updateCounter() {
+        val current = focus
+        counterView.text = if (current == null || apps.isEmpty()) {
+            ""
+        } else {
+            getString(R.string.all_apps_counter, current.index + 1, apps.size)
+        }
+    }
+
+    private fun buildArtView(app: Target, palette: HomePalette): View {
+        val frame = FrameLayout(this).apply {
+            background = cardDrawable(palette.art, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 4)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        val drawable = app.banner ?: app.icon
+        if (drawable == null) {
+            frame.addView(TextView(this).apply {
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                text = app.label.split(Regex("\\s+")).filter(String::isNotBlank)
+                    .take(2).mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
+                setTextColor(palette.text)
+                gravity = Gravity.CENTER
+            }, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ))
+        } else {
+            val isBanner = app.banner != null
+            val imageSize = if (isBanner) FrameLayout.LayoutParams.MATCH_PARENT else dp(28)
+            frame.addView(ImageView(this).apply {
+                setImageDrawable(drawable)
+                scaleType = if (isBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+            }, FrameLayout.LayoutParams(imageSize, imageSize, Gravity.CENTER))
+        }
+        return frame
+    }
+
+    private fun renderAll() {
+        rebuilding = true
+        applyPaletteChrome()
+        updateSummary()
+        listContainer.removeAllViews()
+        rows.clear()
+
+        val palette = HomePalette.of(currentProfile.appearance)
+        if (apps.isEmpty()) {
+            focus = null
+            listContainer.gravity = Gravity.CENTER
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                isFocusable = false
+                background = cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border)
+                setPadding(dp(24), dp(20), dp(24), dp(20))
+                addView(TextView(this@AllAppsScreen).apply {
+                    textSize = 18f
+                    setTypeface(null, Typeface.BOLD)
+                    text = getString(R.string.all_apps_empty_title)
+                    setTextColor(palette.text)
+                })
+                addView(TextView(this@AllAppsScreen).apply {
+                    textSize = 15f
+                    text = getString(R.string.all_apps_empty_body)
+                    setTextColor(palette.secondaryText)
+                }, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(6) })
+            }
+            val cardWidth = minOf((resources.displayMetrics.widthPixels * 0.50).toInt(), dp(460))
+            listContainer.addView(card, LinearLayout.LayoutParams(cardWidth, LinearLayout.LayoutParams.WRAP_CONTENT))
+            updateCounter()
+            rebuilding = false
+            return
+        }
+
+        listContainer.gravity = Gravity.TOP
+        val restored = AllAppsNavigation.restore(focusAnchor, preferredColumn, apps.map { it.key })
+        focus = restored
+        if (restored != null) {
+            focusAnchor = FocusAnchor(apps[restored.index].key, restored.index)
+            preferredColumn = restored.column
+        }
+
+        val toggleMinWidth = dp(176)
+        apps.forEachIndexed { index, app ->
+            val artView = buildArtView(app, palette)
+            val appLabel = TextView(this).apply {
+                text = app.label
+                textSize = 17f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val appInner = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(5), dp(8), dp(5))
+                addView(artView, LinearLayout.LayoutParams(dp(48), dp(34)).apply { marginEnd = dp(10) })
+                addView(appLabel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            val appCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                isFocusable = true
+                isFocusableInTouchMode = true
+                isClickable = true
+                contentDescription = app.label
+                addView(appInner, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ))
+                setOnFocusChangeListener { _, hasFocus ->
+                    if (hasFocus && !rebuilding) {
+                        setFocusState(AllAppsFocus(index, AllAppsColumn.APP))
+                    }
+                }
+                setOnClickListener {
+                    setFocusState(AllAppsFocus(index, AllAppsColumn.APP))
+                    requestFocus()
+                    launchApp(app)
+                }
+            }
+
+            val pillView = TextView(this).apply {
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                minHeight = dp(38)
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+            }
+            val toggleCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                isFocusable = true
+                isFocusableInTouchMode = true
+                isClickable = true
+                minimumWidth = toggleMinWidth
+                addView(pillView, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                ))
+                setOnFocusChangeListener { _, hasFocus ->
+                    if (hasFocus && !rebuilding) {
+                        setFocusState(AllAppsFocus(index, AllAppsColumn.VISIBILITY))
+                    }
+                }
+                setOnClickListener {
+                    setFocusState(AllAppsFocus(index, AllAppsColumn.VISIBILITY))
+                    requestFocus()
+                    toggleVisibility(app)
+                }
+            }
+
+            val rowView = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(appCard, LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ).apply { marginEnd = dp(10) })
+                addView(toggleCard, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                ))
+            }
+
+            rows += RowBinding(app, rowView, appCard, appInner, artView, appLabel, toggleCard, pillView)
+            listContainer.addView(rowView, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(6) })
+        }
+
+        decorateRows()
+        updateCounter()
+        focus?.let { current ->
+            focusView(current)?.requestFocus()
+            ensureRowVisible(current.index)
+        }
+        rebuilding = false
+    }
+
+    private fun focusView(target: AllAppsFocus): View? {
+        val row = rows.getOrNull(target.index) ?: return null
+        return when (target.column) {
+            AllAppsColumn.APP -> row.appCard
+            AllAppsColumn.VISIBILITY -> row.toggleCard
+        }
+    }
+
+    private fun setFocusState(target: AllAppsFocus) {
+        focus = target
+        preferredColumn = target.column
+        apps.getOrNull(target.index)?.let { app ->
+            focusAnchor = FocusAnchor(app.key, target.index)
+        }
+        decorateRows()
+        updateCounter()
+        ensureRowVisible(target.index)
+    }
+
+    private fun ensureRowVisible(index: Int) {
+        val row = rows.getOrNull(index)?.rowView ?: return
+        scrollView.post {
+            val viewHeight = scrollView.height
+            if (viewHeight <= 0) return@post
+            val margin = dp(24)
+            val top = row.top
+            val bottom = row.bottom
+            val currentY = scrollView.scrollY
+            when {
+                top - margin < currentY -> scrollView.smoothScrollTo(0, (top - margin).coerceAtLeast(0))
+                bottom + margin > currentY + viewHeight -> scrollView.smoothScrollTo(0, bottom + margin - viewHeight)
+            }
+        }
+    }
+
+    private fun decorateRows() {
+        val palette = HomePalette.of(currentProfile.appearance)
+        val onHomeText = getString(R.string.all_apps_on_home)
+        val hiddenText = getString(R.string.all_apps_hidden)
+        val activeFocus = focus
+
+        rows.forEachIndexed { index, binding ->
+            val isHidden = binding.app.key in currentProfile.hidden
+            val appSelected = activeFocus != null && activeFocus.index == index && activeFocus.column == AllAppsColumn.APP
+            val toggleSelected = activeFocus != null && activeFocus.index == index && activeFocus.column == AllAppsColumn.VISIBILITY
+
+            binding.appCard.isSelected = appSelected
+            binding.appCard.background = if (appSelected) {
+                cardDrawable(palette.surface, strokeWidth = 3, strokeColor = palette.ring)
+            } else {
+                cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border)
+            }
+            binding.appInner.background = if (appSelected) {
+                cardDrawable(palette.ring, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 5)
+            } else {
+                null
+            }
+            binding.artView.alpha = if (isHidden && !appSelected) 0.6f else 1f
+            binding.appLabel.setTextColor(
+                when {
+                    appSelected -> palette.accentText
+                    isHidden -> palette.secondaryText
+                    else -> palette.text
+                },
+            )
+
+            val pillLabel = if (isHidden) hiddenText else onHomeText
+            binding.pillView.text = pillLabel
+            binding.toggleCard.contentDescription = "${binding.app.label}: $pillLabel"
+            binding.toggleCard.isSelected = toggleSelected
+            binding.toggleCard.background = if (toggleSelected) {
+                cardDrawable(palette.surface, strokeWidth = 3, strokeColor = palette.ring)
+            } else {
+                cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border)
+            }
+            binding.pillView.background = when {
+                toggleSelected -> cardDrawable(palette.ring, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 5)
+                isHidden -> cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border, radius = 5)
+                else -> cardDrawable(palette.art, strokeWidth = 1, strokeColor = palette.success, radius = 5)
+            }
+            binding.pillView.setTextColor(
+                when {
+                    toggleSelected -> palette.accentText
+                    isHidden -> palette.secondaryText
+                    else -> palette.text
+                },
+            )
+        }
+    }
+
+    private fun clearPress() {
+        pressCode = null
+        pressKey = null
+        pressColumn = null
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
+            code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            val current = focus
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && pressCode == null && !busy && current != null) {
+                pressCode = code
+                pressKey = apps.getOrNull(current.index)?.key
+                pressColumn = current.column
+            } else if (event.action == KeyEvent.ACTION_UP && pressCode == code) {
+                val tap = !event.isCanceled && current != null &&
+                    apps.getOrNull(current.index)?.key == pressKey &&
+                    current.column == pressColumn
+                clearPress()
+                if (tap) {
+                    val app = apps.getOrNull(current.index) ?: return true
+                    when (current.column) {
+                        AllAppsColumn.APP -> launchApp(app)
+                        AllAppsColumn.VISIBILITY -> toggleVisibility(app)
+                    }
+                }
+            }
+            return true
+        }
+        val direction = when (code) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> HomeDirection.LEFT
+            KeyEvent.KEYCODE_DPAD_RIGHT -> HomeDirection.RIGHT
+            KeyEvent.KEYCODE_DPAD_UP -> HomeDirection.UP
+            KeyEvent.KEYCODE_DPAD_DOWN -> HomeDirection.DOWN
+            else -> null
+        }
+        if (direction == null) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN && !busy) {
+            val current = focus ?: return true
+            val next = AllAppsNavigation.step(current, direction, apps.size)
+            if (next != current) {
+                setFocusState(next)
+                focusView(next)?.requestFocus()
+            }
+        }
+        return true
+    }
+
+    private fun launchApp(app: Target) {
+        if (busy) return
+        val index = apps.indexOfFirst { it.key == app.key }
+        if (index >= 0) {
+            focus = AllAppsFocus(index, AllAppsColumn.APP)
+            preferredColumn = AllAppsColumn.APP
+            focusAnchor = FocusAnchor(app.key, index)
+        }
+        try {
+            startActivity(app.intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.unavailable, Toast.LENGTH_SHORT).show()
+            refresh()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, R.string.unavailable, Toast.LENGTH_SHORT).show()
+            refresh()
+        }
+    }
+
+    private fun toggleVisibility(app: Target) {
+        if (busy) return
+        val expected = currentProfile
+        val start = sessionStart ?: expected
+        val nextHidden = expected.toggleHidden(app.key)
+        val nextProfile = expected.copy(hidden = nextHidden)
+        val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
+        val nowHidden = app.key in nextHidden
+        busy = true
+        io.execute {
+            val result = runCatching {
+                val saveResult = store.saveHidden(expected, nextHidden, undoTarget)
+                val latest = if (saveResult == LayoutStore.Result.SAVED) {
+                    LayoutStore.State(nextProfile, undoTarget)
+                } else {
+                    store.state()
+                }
+                saveResult to latest
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                busy = false
+                result.onSuccess { (saveResult, latest) ->
+                    when (saveResult) {
+                        LayoutStore.Result.SAVED -> {
+                            currentProfile = latest.active
+                            currentUndo = latest.undo
+                            updateSummary()
+                            decorateRows()
+                            hasAnnouncement = true
+                            statusView.text = getString(
+                                if (nowHidden) R.string.all_apps_hidden_announcement else R.string.all_apps_shown_announcement,
+                                app.label,
+                            )
+                        }
+                        LayoutStore.Result.CHANGED -> {
+                            sessionStart = latest.active
+                            sessionUndo = latest.undo
+                            currentProfile = latest.active
+                            currentUndo = latest.undo
+                            renderAll()
+                            hasAnnouncement = true
+                            statusView.text = getString(R.string.all_apps_changed_elsewhere)
+                        }
+                        LayoutStore.Result.FAILED -> {
+                            hasAnnouncement = true
+                            statusView.text = getString(R.string.all_apps_save_error)
+                        }
+                    }
+                }.onFailure {
+                    hasAnnouncement = true
+                    statusView.text = getString(R.string.all_apps_save_error)
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val STATE_FOCUSED_KEY = "focusedKey"
+        const val STATE_FOCUSED_INDEX = "focusedIndex"
+        const val STATE_FOCUSED_COLUMN = "focusedColumn"
+    }
+}

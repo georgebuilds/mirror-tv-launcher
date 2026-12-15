@@ -3,4 +3,9 @@
     <item name="home_setup_card" type="id" />
     <item name="home_setup_primary" type="id" />
     <item name="home_setup_skip" type="id" />
+    <item name="home_all_hidden_card" type="id" />
+    <item name="all_apps_list" type="id" />
+    <item name="all_apps_status" type="id" />
+    <item name="all_apps_summary" type="id" />
+    <item name="all_apps_counter" type="id" />
 </resources>
