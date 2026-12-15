@@ -80,6 +80,12 @@ jobs:
           print("Landing validation passed.")
           PY
 
+      - name: Upload landing artifact
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: landing
+
   # Deploys the public GitHub Pages landing site on pushes to `main` and manual
   # workflow dispatches while the repository remains private.
   deploy:
@@ -96,15 +102,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-
-      - name: Upload landing artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        with:
-          path: landing
 
       - name: Deploy to GitHub Pages
         id: deployment

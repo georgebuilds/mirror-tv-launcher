@@ -46,8 +46,7 @@
       "url": "https://georgebuilds.github.io/mirror-tv-launcher/",
       "applicationCategory": "UtilitiesApplication",
       "operatingSystem": "Android TV (API 26+)",
-      "description": "Offline-first Android TV launcher written in Kotlin and Android platform Views, with predictable D-pad focus, four living-room themes, and portable version 3 JSON layout profiles.",
-      "codeRepository": "https://github.com/georgebuilds/mirror-tv-launcher",
+      "description": "Offline-first Android TV launcher written in Kotlin and Android platform Views, with predictable D-pad focus, hardware TV inputs, OLED-safe Screen Rest, four living-room themes, and portable version 3 JSON layout profiles.",
       "image": "https://georgebuilds.github.io/mirror-tv-launcher/og.png",
       "creator": {
         "@type": "Person",
@@ -82,9 +81,9 @@
       </div>
       <nav class="product-nav" aria-label="Mirror navigation">
         <a href="#themes">Themes</a>
+        <a href="#features">Features</a>
         <a href="#profiles">Offline profiles</a>
         <a href="#builds">Builds &amp; install</a>
-        <a href="https://github.com/georgebuilds/mirror-tv-launcher">GitHub ↗</a>
       </nav>
     </div>
   </header>
@@ -92,7 +91,7 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="mirror-title">
       <div>
-        <p class="overline">Offline-first Android TV launcher <span class="pilot-pill">Private pilot</span></p>
+        <p class="overline">Offline-first Android TV launcher <span class="pilot-pill">Beta</span></p>
         <h1 id="mirror-title">Your TV home screen, without the billboard<span class="period">.</span></h1>
         <p class="lede">
           Mirror replaces ad-filled TV carousels with a calm, remote-first launcher written in Kotlin and Android platform Views. No recommendations, no account, and no network calls unless you enable a read-only LAN panel.
@@ -113,6 +112,9 @@
               </div>
               <button type="button" class="tv-rail-btn" id="rail-settings" aria-pressed="false">
                 <span>Device settings</span><span aria-hidden="true">›</span>
+              </button>
+              <button type="button" class="tv-rail-btn" id="rail-all-apps" aria-pressed="false">
+                <span>All apps</span><span aria-hidden="true">›</span>
               </button>
               <button type="button" class="tv-rail-btn" id="rail-profile" aria-pressed="false">
                 <span>Layout profile</span><span aria-hidden="true">›</span>
@@ -164,10 +166,10 @@
                   </span>
                 </button>
                 <button type="button" class="tv-tile" data-tile="5" aria-pressed="false">
-                  <span class="tv-tile-badge" aria-hidden="true">KT</span>
+                  <span class="tv-tile-badge" aria-hidden="true">HD</span>
                   <span class="tv-tile-copy">
-                    <span class="tv-tile-name">Kodi</span>
-                    <span class="tv-tile-meta">Library</span>
+                    <span class="tv-tile-name">HDMI 1</span>
+                    <span class="tv-tile-meta">TV input</span>
                   </span>
                 </button>
               </div>
@@ -194,25 +196,40 @@
       </figure>
     </section>
 
-    <section class="band wrap" aria-labelledby="principles-heading">
+    <section class="band wrap" id="features" aria-labelledby="principles-heading">
       <div class="section-title">
         <h2 id="principles-heading">Built for a real TV remote</h2>
-        <span class="mono-note">Android TV API 26–36 · Kotlin + platform Views</span>
+        <span class="mono-note">Android TV API 26+ · Kotlin + platform Views</span>
       </div>
       <div class="grid-3">
         <article class="card">
           <h3>Predictable D-pad focus</h3>
-          <p>Device settings is reachable immediately while apps load. Launch any app and press Back: Mirror highlights the exact component you opened, even if the catalog changed while you were away.</p>
+          <p>Device settings, All apps, and Layout profile stay anchored in the permanent control rail while apps load. Launch any app or TV input and press Back: Mirror highlights the exact tile you opened, even if the catalog changed while you were away.</p>
           <div class="tag-row"><span class="tag">Return anchor</span><span class="tag">Hold OK to reorder</span></div>
         </article>
         <article class="card">
+          <h3>Curated Home &amp; All apps</h3>
+          <p>Hide clutter with <code>hidden</code> and promote sideloaded standard apps onto Home with <code>shown</code>. Open the 3-column <strong>All apps</strong> drawer to manage every installed app, jump straight to system <strong>App info</strong>, or use <code>MENU</code> and <code>INFO</code> remote shortcuts.</p>
+          <div class="tag-row"><span class="tag">Hide &amp; show</span><span class="tag">Sideloaded apps</span><span class="tag">App info</span></div>
+        </article>
+        <article class="card">
+          <h3>Hardware TV inputs</h3>
+          <p>Surface HDMI ports, built-in tuners, and AV jacks (<code>input:&lt;inputId&gt;</code>) as first-class tiles with crisp vector port badges, Hold-OK reorder, hide/show curation, and optional custom <code>labels</code>. Omitted with zero clutter when no hardware inputs exist.</p>
+          <div class="tag-row"><span class="tag">HDMI &amp; tuners</span><span class="tag">Custom labels</span></div>
+        </article>
+        <article class="card">
+          <h3>OLED-safe Screen Rest</h3>
+          <p>Ambient Glance and Screen Rest Mode run on a pure <code>#000000</code> canvas across Dark and Light themes (<strong>Clock &amp; panels</strong>, <strong>Clock only</strong>, or <strong>Blackout</strong>), with minute-stepped pixel drift, full wake-gesture swallowing, and a 60-minute keep-screen-on ceiling.</p>
+          <div class="tag-row"><span class="tag">#000000 OLED</span><span class="tag">Pixel drift</span><span class="tag">Idle timer</span></div>
+        </article>
+        <article class="card">
           <h3>Offline by default</h3>
-          <p>Zero ads, zero telemetry, and zero background sync. Optional read-only LAN panels use OkHttp only when a locally applied profile explicitly configures a private IPv4 endpoint on your home network.</p>
+          <p>Zero ads, zero telemetry, and zero background sync. Optional read-only LAN panels (<code>agenda</code> or <code>chips</code>, up to 2 panels) fetch private IPv4 endpoints only when a locally applied profile explicitly configures them.</p>
           <div class="tag-row"><span class="tag">Zero telemetry</span><span class="tag">Optional LAN panels</span></div>
         </article>
         <article class="card">
           <h3>Four calm themes, two modes</h3>
-          <p>Switch between Lumen, Hearth, Glade, and Filament in Dark or Light mode, in either Grid or List view. Every palette is checked for living-room viewing distance and clear focus contrast.</p>
+          <p>Switch between Lumen, Hearth, Glade, and Filament in Dark or Light mode, in 3-column Grid or 1-column List view. Every palette is checked for living-room viewing distance and clear focus contrast.</p>
           <div class="tag-row"><span class="tag">Lumen</span><span class="tag">Hearth</span><span class="tag">Glade</span><span class="tag">Filament</span></div>
         </article>
       </div>
@@ -221,16 +238,16 @@
     <section class="band wrap" id="profiles" aria-labelledby="profiles-heading">
       <div class="section-title">
         <h2 id="profiles-heading">Portable offline layout profiles</h2>
-        <span class="mono-note">Version 3 JSON · export · preview · Undo</span>
+        <span class="mono-note">Version 3 JSON · LAN transfer · preview · Undo</span>
       </div>
       <div class="grid-2">
         <div class="card">
           <h3>Configure once, carry across TVs</h3>
-          <p>Open <strong>Layout profile</strong> in the control rail to export your app order, theme, color mode, rail side, and optional LAN panels as a plain versioned JSON file. Preview an incoming file on Home before applying, and step back with Undo if a layout does not feel right on the couch.</p>
+          <p>Open <strong>Layout profile</strong> in the control rail to export your app and TV input order, hidden and promoted apps, custom labels, theme, color mode, rail side, optional LAN panels, and OLED Screen Rest settings as a plain version 3 JSON file. Preview an incoming profile on Home before applying, and step back with persistent Undo if a layout does not feel right on the couch.</p>
           <ul>
-            <li>Component IDs keep app order intact across package updates and reinstalls.</li>
-            <li>Unavailable apps remain saved in your order without losing their slots.</li>
-            <li>No cloud backup required; transfer over local storage or ADB.</li>
+            <li>Component IDs (<code>package/class</code>) and hardware input IDs (<code>input:&lt;inputId&gt;</code>) keep tile order and custom labels intact across updates.</li>
+            <li>Unavailable apps and unplugged inputs remain saved in your profile without losing their slots.</li>
+            <li>No cloud account required: use session-only <strong>Transfer over LAN</strong> (QR code plus one-time code), local file storage, or ADB.</li>
           </ul>
         </div>
         <div class="code-card">
@@ -242,13 +259,28 @@
   <span class="c-key">"version"</span>: <span class="c-num">3</span>,
   <span class="c-key">"order"</span>: [
     <span class="c-str">"org.jellyfin.androidtv/org.jellyfin.androidtv.ui.StartupActivity"</span>,
-    <span class="c-str">"com.plexapp.android/com.plexapp.plex.activities.SplashActivity"</span>
+    <span class="c-str">"com.plexapp.android/com.plexapp.plex.activities.SplashActivity"</span>,
+    <span class="c-str">"input:com.oem.tv/.HdmiInputService/HW1"</span>
   ],
+  <span class="c-key">"hidden"</span>: [
+    <span class="c-str">"com.android.tv.settings/com.android.tv.settings.MainSettings"</span>
+  ],
+  <span class="c-key">"shown"</span>: [
+    <span class="c-str">"org.videolan.vlc/org.videolan.vlc.StartActivity"</span>
+  ],
+  <span class="c-key">"labels"</span>: {
+    <span class="c-str">"input:com.oem.tv/.HdmiInputService/HW1"</span>: <span class="c-str">"Apple TV"</span>
+  },
   <span class="c-key">"theme"</span>: <span class="c-str">"hearth"</span>,
   <span class="c-key">"colorMode"</span>: <span class="c-str">"dark"</span>,
   <span class="c-key">"layout"</span>: <span class="c-str">"grid"</span>,
   <span class="c-key">"railPosition"</span>: <span class="c-str">"left"</span>,
-  <span class="c-key">"panels"</span>: []
+  <span class="c-key">"panels"</span>: [],
+  <span class="c-key">"ambient"</span>: {
+    <span class="c-key">"idleMinutes"</span>: <span class="c-num">10</span>,
+    <span class="c-key">"showClock"</span>: <span class="c-num">true</span>,
+    <span class="c-key">"showPanels"</span>: <span class="c-num">true</span>
+  }
 }</pre>
         </div>
       </div>
@@ -257,7 +289,7 @@
     <section class="band wrap" id="builds" aria-labelledby="builds-heading">
       <div class="section-title">
         <h2 id="builds-heading">Two build variants and platform notes</h2>
-        <span class="mono-note">Public licensing &amp; signed release pending</span>
+        <span class="mono-note">Beta · private repo · public licensing &amp; signed release pending</span>
       </div>
       <div class="grid-2">
         <article class="card">
@@ -275,7 +307,7 @@
           <ul>
             <li>Shares the exact same Kotlin core, themes, and version 3 offline profile format.</li>
             <li>Tested in CI on API 26 and API 36 Android TV emulators.</li>
-            <li>Currently a private pilot; public download links activate once licensing and signing are approved.</li>
+            <li>Currently in beta while the source repository remains private; public licensing and signed APK downloads activate once approved.</li>
           </ul>
         </article>
       </div>
@@ -285,7 +317,7 @@
   <footer class="product-footer">
     <div class="footer-row wrap">
       <a class="credit" href="https://georgebuilds.com/">georgebuilds <b>/</b> mirror.</a>
-      <span class="legal">Private pilot · George Builds · Public licensing pending</span>
+      <span class="legal">Beta · George Builds · Private repository · Public licensing pending</span>
     </div>
   </footer>
 
