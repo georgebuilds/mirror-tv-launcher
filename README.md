@@ -2,7 +2,7 @@
 
 [![codecov](https://codecov.io/gh/georgebuilds/mirror-tv-launcher/graph/badge.svg?branch=main)](https://codecov.io/gh/georgebuilds/mirror-tv-launcher)
 
-Mirror is a private, offline-first Android TV launcher from George Builds. Use the remote to open a TV app, hardware TV input (HDMI or built-in tuner), or Device settings. Mirror remembers the selected app or input when the catalog changes. [Offline layout profiles](docs/knowledge/layout-profile.md) cover the grid and list, hidden items, custom input/app labels, editing from your phone, file transfer, Undo, and optional read-only LAN panels.
+Mirror is an MIT-licensed, offline-first Android TV launcher from George Builds. Use the remote to open a TV app, hardware TV input (HDMI or built-in tuner), or Device settings. Mirror remembers the selected app or input when the catalog changes. [Offline layout profiles](docs/knowledge/layout-profile.md) cover the grid and list, hidden items, custom input/app labels, editing from your phone, file transfer, Undo, and optional read-only LAN panels.
 
 ## Build and test
 
@@ -14,11 +14,11 @@ On an Android development machine, run as the developer who owns the checkout an
 
 The FOSS development APK is `app/build/outputs/apk/foss/debug/app-foss-debug.apk`. Play debug builds to `app/build/outputs/apk/play/debug/app-play-debug.apk`. Both optimized release APKs are unsigned. To try it on a disposable Android TV emulator, install the debug APK and open **Mirror** from Apps. Opening it this way preserves the emulator’s default Home screen.
 
-See the [pilot design and provenance](docs/knowledge/pilot.md). Project collaborators can send [private pilot feedback](https://github.com/georgebuilds/mirror-tv-launcher/issues). Include the TV model, OS version, and the remote sequence that produced the behavior.
+See the [pilot design and provenance](docs/knowledge/pilot.md). Report bugs and feedback on [GitHub Issues](https://github.com/georgebuilds/mirror-tv-launcher/issues). Include the TV model, OS version, and the remote sequence that produced the behavior.
 
 ## Orca worktrees
 
-Run `./scripts/tree-bootstrap.sh` to test the Kotlin core and build the debug APK and remote-test fixtures (`:test-fixture` and `:test-sideload-fixture`). It uses `JAVA_HOME` and the configured Android SDK, or the local toolchain cached on Cronus. Run `./scripts/tree-teardown.sh` to remove generated build output from that worktree.
+Run `./scripts/tree-bootstrap.sh` to test the Kotlin core and build the debug APK and remote-test fixtures (`:test-fixture` and `:test-sideload-fixture`). It uses `JAVA_HOME` and the configured Android SDK, or a local toolchain cached under `$XDG_CACHE_HOME`. Run `./scripts/tree-teardown.sh` to remove generated build output from that worktree.
 
 In the registered checkout, use this local `orca.yaml`. Orca keeps it outside Git and runs setup before the agent starts.
 
@@ -33,14 +33,14 @@ Add `orca.yaml` on its own line in the local `.worktreeinclude` so Orca copies i
 
 ## Test with a TV remote
 
-The private Pilot workflow checks Settings, app return, reorder, hardware TV inputs and custom labels, sideloaded app discovery and system App info, offline profiles, session-only LAN profile transfer and phone editing, OLED Screen Rest, and instrumentation on API 26 and 36 Android TV emulators. To reproduce with a physical TV on API 26 or later, build the debug APKs with `./gradlew :app:assembleFossDebug :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug`.
+The CI workflow checks Settings, app return, reorder, hardware TV inputs and custom labels, sideloaded app discovery and system App info, offline profiles, session-only LAN profile transfer and phone editing, OLED Screen Rest, and instrumentation on API 26 and 36 Android TV emulators. To reproduce with a physical TV on API 26 or later, build the debug APKs with `./gradlew :app:assembleFossDebug :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug`.
 
 1. Enable debugging in the TV's developer options. For a TV with Wireless debugging, open **Pair device with pairing code**, run `adb pair TV_IP:PAIRING_PORT`, and enter the code shown on the TV. If it does not connect automatically, use `adb connect TV_IP:DEBUG_PORT` with the separate address on the Wireless debugging screen. For a model that supports USB debugging, plug it into the development machine with a data cable and approve the debugging prompt. Confirm `adb devices -l` lists the TV as `device`.
 2. Install the APKs with `adb install -r app/build/outputs/apk/foss/debug/app-foss-debug.apk` and `adb install -r test-fixture/build/outputs/apk/debug/test-fixture-debug.apk`. Use `adb -s SERIAL` for each command if more than one device is attached.
 3. Open **Mirror** from the TV's Apps screen. For a fresh launch, use `adb shell am force-stop com.georgebuilds.tvhome.pilot` first. Confirm the focus highlight starts on **Device settings**. Press Center to open system settings, then Back once to return.
 4. From Device settings press Right to enter the apps, then use the arrows to focus **TV Pilot Return Fixture**. Press Center and confirm the screen reads **TV Pilot Return Fixture is open**. Press Back once and verify the fixture tile is highlighted in Mirror before touching another navigation key.
 
-The CI runner uses `./scripts/run-tv-emulator.sh` with the Android TV API and architecture. It creates a disposable AVD, runs the remote checks, and records verification captures on the private run.
+The CI runner uses `./scripts/run-tv-emulator.sh` with the Android TV API and architecture. It creates a disposable AVD, runs the remote checks, and records verification captures as workflow artifacts.
 
 Hold OK on an app or hardware TV input, release, and use the arrows to move it within the tile area. Back cancels and a fresh OK saves. Press Menu or Info on a focused app tile to open Android system **App info** directly. Open **All apps** in the control rail to launch any installed TV app, sideloaded standard app, or hardware input, hide TV apps/inputs or promote standard apps to Home without losing their original Home slots, or open **App info** in one click. **Layout profile** in the control rail adjusts Theme, Mode, and OLED-safe **SCREEN REST** (`Rest screen now`, `Ambient timer`, `Ambient display`), exports or previews an editable JSON file (including optional v3 `shown` standard apps, custom `labels` for hardware ports and apps, and `ambient` settings), and offers opt-in **Edit on your phone**, the first row of the menu: scan the QR code (or type the local URL and session code) on a phone on the same network to reorder, rename, hide and add apps, change the look and Screen rest, and send the result to the TV. The TV previews the changes and only the remote can apply them. Downloading, uploading and pasting the profile file, and `curl`, are on the same page under **Work with the file**. See the [offline transfer, edit and undo guide](docs/knowledge/layout-profile.md).
 
@@ -74,3 +74,7 @@ adb install -r "$apk"
 ```
 
 For an API 31 remote trial, leave stock packages enabled. Open the system page with `adb shell am start -a android.settings.ACCESSIBILITY_SETTINGS`, enable **Mirror Home button** using the remote, then confirm the service appears in `adb shell settings get secure enabled_accessibility_services`. Open another app from Mirror and press physical Home. Check `adb shell dumpsys activity activities` for the resumed component `com.georgebuilds.tvhome.pilot/.HomeScreen`. Disable the service on the same page, verify its entry disappears and repeat physical Home to confirm the previous native route.
+
+## License
+
+First-party source, labels, and drawable resources are licensed under the [MIT License](LICENSE). Unsigned builds resolve Apache-2.0 runtime dependencies (including `OkHttp` and `Okio`) from Maven Central. Signed APK releases and store listings are not yet published.

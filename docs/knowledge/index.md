@@ -1,7 +1,7 @@
 ---
 okf_version: "0.3"
 title: "Mirror TV Launcher knowledge"
-description: "Private Android TV pilot design and provenance."
+description: "Mirror TV Launcher architecture, provenance, and offline layout profiles."
 ---
 
 # Mirror TV Launcher knowledge

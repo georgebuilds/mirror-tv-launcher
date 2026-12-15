@@ -101,7 +101,7 @@ The editor adds two routes under the token, both with the same `Host` and token 
 
 ## Debug transfer on TVs without a file picker
 
-The private debug build exposes transfer file actions. Release builds use the document picker and local remote actions.
+Debug builds expose transfer file actions. Release builds use the document picker and local remote actions.
 
 Choose **Export transfer file** on the TV. Use an authorized USB or local ADB connection and substitute the target serial from `adb devices -l`.
 
@@ -117,21 +117,21 @@ Choose **Preview transfer file** and review the result on the TV. Mirror keeps t
 
 ## LAN panels in v3
 
-Import the [complete v3 profile](fixtures/mirror-v3.json) and serve the [agenda response](fixtures/agenda.json) and [chips response](fixtures/chips.json) at the two paths in it. These files use synthetic data. Replace the example IPv4 address and port with the Cronus gateway's private address and port. During local review, the TV shows each title, template, GET URL and refresh interval. **See on Home** shows placeholders. Apply starts the feeds on return to Home. Android 17 and later also require the local-network permission. After denial, grant Nearby devices in Mirror's app settings or review and Apply again.
+Import the [complete v3 profile](fixtures/mirror-v3.json) and serve the [agenda response](fixtures/agenda.json) and [chips response](fixtures/chips.json) at the two paths in it. These files use synthetic data. Replace the example IPv4 address and port with the local LAN gateway's private address and port. During local review, the TV shows each title, template, GET URL and refresh interval. **See on Home** shows placeholders. Apply starts the feeds on return to Home. Android 17 and later also require the local-network permission. After denial, grant Nearby devices in Mirror's app settings or review and Apply again.
 
 Set `railPosition` to `left` or `right` for either layout. A v1, v2, or v3 file without a side uses the left rail. With a right rail, press Right from the last occupied app in a row for Device settings. Press Left from either rail control to return to the last app. V1 keeps the current theme and layout. Older imports and v3 profiles without panels disable all feeds. Undo restores the entire previous configuration after restart.
 
 In v3, set `"panelPlacement": "rail"` to stack the panels below **Layout profile** on the chosen side. The sample uses the right rail. Omitting the field or choosing `"top"` keeps panels in the row above the controls and apps. The rail widens when it contains panels. Long labels end with an ellipsis, and a count shows how many feed rows exceed the available height. Down stops on **Layout profile**. Panels receive no D-pad focus in Home or preview.
 
-Use at most two panels. Each needs a unique ID of 1–32 lowercase ASCII letters, digits or hyphens starting with a letter, a title of 1–32 UTF-16 code units, a template, a source and an integer refresh interval of 30–900 seconds. Mirror accepts canonical private IPv4 literals in 10/8, 172.16/12 and 192.168/16. Paths can use ASCII letters, digits, slashes, hyphens, periods, underscores and tildes. Use a stable address or DHCP reservation. Requests bypass proxies, reject redirects and use normal Android certificate and IP identity validation for HTTPS. HTTP carries plain LAN traffic. Both transports are unauthenticated. Cronus keeps upstream calendar, HA and media credentials server-side. URLs have no user info, query or fragment. The contract has no token, header, action, intent or media fields.
+Use at most two panels. Each needs a unique ID of 1–32 lowercase ASCII letters, digits or hyphens starting with a letter, a title of 1–32 UTF-16 code units, a template, a source and an integer refresh interval of 30–900 seconds. Mirror accepts canonical private IPv4 literals in 10/8, 172.16/12 and 192.168/16. Paths can use ASCII letters, digits, slashes, hyphens, periods, underscores and tildes. Use a stable address or DHCP reservation. Requests bypass proxies, reject redirects and use normal Android certificate and IP identity validation for HTTPS. HTTP carries plain LAN traffic. Both transports are unauthenticated. The local gateway keeps upstream calendar, home-automation, and media credentials server-side. URLs have no user info, query or fragment. The contract has no token, header, action, intent or media fields.
 
 Each HTTP 200 body is a UTF-8 object with exactly one `items` array, up to three entries and at most 16 KiB after decompression. Agenda requires plain `time` (12), `title` (48), and `status` (16). Chips requires `label` (24) and `value` (32). Optional `tone` accepts `neutral`, `good` or `attention`. Lengths are UTF-16 code units. Empty arrays display “No items”. Unknown fields, invalid UTF-8, control characters and unsupported templates are rejected. Future templates require a separate parser and native renderer.
 
 Each panel fetches on a background worker when Home resumes, then waits its interval after each completed attempt. Leaving Home cancels in-flight calls and scheduled polls. Each GET has a five-second total deadline. The last valid body and receipt time are stored in private, backup-disabled app preferences. Until the fresh response arrives, or if it fails, cached data shows “Cached” and the local receipt time. A 30-minute maximum age or a timestamp in the future makes the feed unavailable. Every changed Apply, reorder, Reset and Undo atomically invalidates all panel caches. Request completions from an earlier profile revision cannot populate the new cache. Removal followed by Undo fetches again.
 
-### Cronus in-place pilot update
+### Local in-place pilot update
 
-On the existing Cronus build account, use the original pilot debug signing key in its established Android user directory. Build the authorized checkout with `./scripts/tree-bootstrap.sh`. Compare the built APK certificate with the installed APK before installing. Use the existing approved ADB connection and target serial.
+On the local build machine, use the original pilot debug signing key in its established Android user directory. Build the authorized checkout with `./scripts/tree-bootstrap.sh`. Compare the built APK certificate with the installed APK before installing. Use the existing approved ADB connection and target serial.
 
 ```sh
 serial='YOUR_TV_SERIAL'
@@ -144,4 +144,4 @@ signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
 "$signer" verify --print-certs "$apk"
 ```
 
-After comparing the signer SHA-256 digests and confirming they match, run `adb -s "$serial" install -r "$apk"`. A mismatched signer requires rebuilding with the original key. Preserve the installed package and data. Use the debug transfer steps above to review the gateway source locally. An existing gateway should publish only the selected office's bounded display data to the authorized TV network. CI APKs use disposable keys. This change covers the reader and fixtures; gateway provisioning and physical rollout belong to Cronus.
+After comparing the signer SHA-256 digests and confirming they match, run `adb -s "$serial" install -r "$apk"`. A mismatched signer requires rebuilding with the original key. Preserve the installed package and data. Use the debug transfer steps above to review the gateway source locally. An existing gateway should publish only the selected office's bounded display data to the authorized TV network. CI APKs use disposable keys. This change covers the reader and fixtures; gateway provisioning and physical rollout belong to the local operator.
