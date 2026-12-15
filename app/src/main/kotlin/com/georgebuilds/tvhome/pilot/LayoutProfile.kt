@@ -43,6 +43,7 @@ internal object LayoutProfile {
         .put("version", 3)
         .put("order", JSONArray(profile.order))
         .put("hidden", JSONArray(profile.hidden.sorted()))
+        .apply { if (profile.shown.isNotEmpty()) put("shown", JSONArray(profile.shown.sorted())) }
         .apply {
             if (profile.labels.isNotEmpty()) {
                 val map = JSONObject()
@@ -110,6 +111,7 @@ internal object LayoutProfile {
             ),
             document.optJSONArray("panels")?.let { JsonReader(it.toString().reader()).use(PanelJson::panels) }.orEmpty(),
             document.optJSONArray("hidden")?.let { arr -> List(arr.length(), arr::getString).toSet() }.orEmpty(),
+            shown = document.optJSONArray("shown")?.let { arr -> List(arr.length(), arr::getString).toSet() }.orEmpty(),
             labels = labels.toMap(),
             ambient = ambient,
         )
@@ -185,6 +187,7 @@ internal object LayoutProfile {
         checkStrings(source)
         val ids = linkedSetOf<String>()
         val hiddenIds = linkedSetOf<String>()
+        val shownIds = linkedSetOf<String>()
         val labels = linkedMapOf<String, String>()
         var version = 0
         var resolvedTheme: ResolvedTheme? = null
@@ -225,6 +228,15 @@ internal object LayoutProfile {
                             require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
                             val id = reader.nextString()
                             require(TargetId.isValidV3(id) && hiddenIds.add(id)) { "Invalid or duplicate hidden component ID." }
+                        }
+                        reader.endArray()
+                    }
+                    "shown" -> {
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
+                            val id = reader.nextString()
+                            require(TargetId.isComponent(id) && shownIds.add(id)) { "Invalid or duplicate shown component ID." }
                         }
                         reader.endArray()
                     }
@@ -279,10 +291,12 @@ internal object LayoutProfile {
         require(version == 3 || fields.none { it == "hidden" || it == "railPosition" || it == "panels" || it == "panelPlacement" }) {
             "Hidden apps, panels, placement and rail position require v3."
         }
+        require(version == 3 || "shown" !in fields) { "Shown apps require v3." }
         require(version == 3 || "ambient" !in fields) { "Ambient rest requires v3." }
         require(version == 3 || ("labels" !in fields && ids.none(TargetId::isInputId))) {
             "TV inputs and custom labels require v3."
         }
+        require(hiddenIds.none { it in shownIds }) { "A component ID cannot appear in both hidden and shown." }
         require(version != 1 || (resolvedTheme == null && colorMode == null && layout == null)) { "Version 1 accepts app order only." }
         val effectiveTheme = resolvedTheme ?: ResolvedTheme(HomeTheme.LUMEN, HomeColorMode.DARK)
         val appearance = if (version == 1) null
@@ -298,6 +312,7 @@ internal object LayoutProfile {
             appearance = appearance,
             panels = panels,
             hidden = hiddenIds.toList(),
+            shown = shownIds.toList(),
             labels = labels.toMap(),
             ambient = ambient,
         )

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import com.georgebuilds.tvhome.core.HomeCandidate
@@ -117,6 +118,22 @@ internal object NativeHomeLauncher {
         false
     } catch (_: SecurityException) {
         false
+    }
+
+    fun launchAppInfo(activity: Activity, packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null),
+        )
+        return try {
+            activity.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     @Suppress("DEPRECATION")

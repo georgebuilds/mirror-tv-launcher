@@ -53,13 +53,25 @@ def parse_counter(counter):
     return int(match.group(1)), int(match.group(2))
 
 
+def parse_hidden_count(summary):
+    if "All on Home" in (summary or ""):
+        return 0
+    match = re.search(r"(\d+) hidden from Home", summary or "")
+    return int(match.group(1)) if match else None
+
+
+NON_APP_SUFFIXES = (": ✓ On Home", ": ○ Hidden", ": App info")
+
+
 def seek_all_apps(target_label):
     state = wait_all_apps("all-apps-ready", lambda s: s["focused"] is not None and parse_counter(s["counter"]) is not None)
-    if state["focused"].endswith(": ✓ On Home") or state["focused"].endswith(": ○ Hidden"):
+    for _ in range(2):
+        if not state["focused"].endswith(NON_APP_SUFFIXES):
+            break
+        prev_focus = state["focused"]
         tv.press("KEYCODE_DPAD_LEFT")
-        state = wait_all_apps("all-apps-app-column", lambda s: s["focused"] is not None
-                              and not s["focused"].endswith(": ✓ On Home")
-                              and not s["focused"].endswith(": ○ Hidden"))
+        state = wait_all_apps("all-apps-step-left", lambda s: s["focused"] is not None and s["focused"] != prev_focus)
+    assert not state["focused"].endswith(NON_APP_SUFFIXES), state
     if state["focused"] == target_label:
         return state
     pos, total = parse_counter(state["counter"])
@@ -108,7 +120,13 @@ def run():
     tv.press("KEYCODE_DPAD_DOWN")
     tv.wait_for(tv.selected_row, lambda v: v == tv.ALL_APPS_ROW, "All apps focused")
     tv.press("KEYCODE_DPAD_CENTER")
-    wait_all_apps("hidden-01-all-apps", lambda s: s["focused"] is not None and parse_counter(s["counter"]) is not None)
+    initial_all_apps = wait_all_apps(
+        "hidden-01-all-apps",
+        lambda s: s["focused"] is not None
+        and parse_counter(s["counter"]) is not None
+        and parse_hidden_count(s["summary"]) is not None,
+    )
+    baseline_hidden = parse_hidden_count(initial_all_apps["summary"])
 
     # 2. Navigate to fixture A, step Right into Visibility, press OK to hide.
     seek_all_apps(layout.A)
@@ -119,7 +137,7 @@ def run():
         "hidden-03-toggled-hidden",
         lambda s: s["focused"] == f"{layout.A}: ○ Hidden"
         and s["status"] == f"{layout.A} hidden from Home."
-        and "1 hidden from Home" in s["summary"],
+        and parse_hidden_count(s["summary"]) == baseline_hidden + 1,
     )
     layout.capture("all-apps-hidden-toggle")
 
@@ -152,7 +170,7 @@ def run():
         "hidden-09-toggled-shown",
         lambda s: s["focused"] == f"{layout.A}: ✓ On Home"
         and s["status"] == f"{layout.A} shown on Home."
-        and "All on Home" in s["summary"],
+        and parse_hidden_count(s["summary"]) == baseline_hidden,
     )
     tv.press("KEYCODE_BACK")
     layout.observe(

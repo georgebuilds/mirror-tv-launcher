@@ -37,6 +37,7 @@ import com.georgebuilds.tvhome.core.LabelsDiff
 import com.georgebuilds.tvhome.core.NativeSetupTarget
 import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.SessionUndo
+import com.georgebuilds.tvhome.core.ShownAppsDiff
 import com.georgebuilds.tvhome.core.TargetId
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -87,6 +88,11 @@ class ProfileScreen : Activity() {
             proposedHidden = proposed.hidden,
             installedIds = installed.mapTo(hashSetOf()) { it.key },
         ),
+        val shownDiff: ShownAppsDiff = ShownAppsDiff.compute(
+            currentShown = current.shown,
+            proposedShown = proposed.shown,
+            installedIds = installed.mapTo(hashSetOf()) { it.key },
+        ),
         val labelsDiff: LabelsDiff = LabelsDiff.compute(
             currentLabels = current.labels,
             proposedLabels = proposed.labels,
@@ -97,6 +103,7 @@ class ProfileScreen : Activity() {
             current == other.current && proposed == other.proposed &&
                 unavailable == other.unavailable &&
                 hiddenDiff.unavailableHidden == other.hiddenDiff.unavailableHidden &&
+                shownDiff.unavailableShown == other.shownDiff.unavailableShown &&
                 labelsDiff.unavailableLabels == other.labelsDiff.unavailableLabels &&
                 installed.map { it.key to it.label } == other.installed.map { it.key to it.label } &&
                 before.map { it.key to it.label } == other.before.map { it.key to it.label } &&
@@ -112,8 +119,9 @@ class ProfileScreen : Activity() {
         private val labelByKey = installed.associate { it.key to it.label }
         private val defaultLabelByKey = installed.associate { it.key to it.defaultLabel }
         private val unavailableHidden = hiddenDiff.unavailableHidden
+        private val unavailableShown = shownDiff.unavailableShown
         private val unavailableLabels = labelsDiff.unavailableLabels
-        private val totalItems = after.size + unavailable.size + unavailableHidden.size + unavailableLabels.size
+        private val totalItems = after.size + unavailable.size + unavailableHidden.size + unavailableShown.size + unavailableLabels.size
         val pageCount = ((totalItems - 1).coerceAtLeast(0) / HomeNavigation.PAGE_SIZE) + 1
 
         private fun displayName(key: String): String {
@@ -218,6 +226,26 @@ class ProfileScreen : Activity() {
                 unchanged += "Hidden apps ($hiddenLabel)"
             }
 
+            if (shownDiff.changed) {
+                changes += buildString {
+                    append("• Shown apps: ${current.shown.size} -> ${proposed.shown.size}")
+                    if (shownDiff.newlyShownInstalled.isNotEmpty()) {
+                        append("\n  Show on Home: ${formatAppList(shownDiff.newlyShownInstalled)}")
+                    }
+                    if (shownDiff.newlyShownUnavailable.isNotEmpty()) {
+                        append("\n  Show (not installed): ${shownDiff.newlyShownUnavailable.joinToString(", ")}")
+                    }
+                    if (shownDiff.newlyHiddenInstalled.isNotEmpty()) {
+                        append("\n  Hide on Home: ${formatAppList(shownDiff.newlyHiddenInstalled)}")
+                    }
+                    if (shownDiff.newlyHiddenUnavailable.isNotEmpty()) {
+                        append("\n  Stop showing (not installed): ${shownDiff.newlyHiddenUnavailable.joinToString(", ")}")
+                    }
+                }
+            } else if (proposed.shown.isNotEmpty()) {
+                unchanged += "Shown apps (${proposed.shown.size})"
+            }
+
             if (labelsDiff.changed) {
                 changes += buildString {
                     append("• Custom labels: ${current.labels.size} -> ${proposed.labels.size}")
@@ -292,6 +320,7 @@ class ProfileScreen : Activity() {
                 val priorRank = ranks[app.key]
                 when {
                     priorRank == null && app.key in current.hidden -> append("  (was hidden)")
+                    priorRank == null && app.defaultHiddenOnHome -> append("  (standard app)")
                     priorRank != null && priorRank != index + 1 -> append("  (was $priorRank)")
                 }
                 appendLine()
@@ -311,11 +340,18 @@ class ProfileScreen : Activity() {
                 appendLine("Unavailable hidden:")
                 for (index in hiddenStart until hiddenEnd) appendLine(unavailableHidden[index - orderUnavailableEnd])
             }
-            val labelsStart = maxOf(first, hiddenUnavailableEnd)
+            val shownUnavailableEnd = hiddenUnavailableEnd + unavailableShown.size
+            val shownStart = maxOf(first, hiddenUnavailableEnd)
+            val shownEnd = minOf(end, shownUnavailableEnd)
+            if (shownStart < shownEnd) {
+                appendLine("Unavailable shown:")
+                for (index in shownStart until shownEnd) appendLine(unavailableShown[index - hiddenUnavailableEnd])
+            }
+            val labelsStart = maxOf(first, shownUnavailableEnd)
             if (labelsStart < end) {
                 appendLine("Unavailable labels:")
                 for (index in labelsStart until end) {
-                    val key = unavailableLabels[index - hiddenUnavailableEnd]
+                    val key = unavailableLabels[index - shownUnavailableEnd]
                     appendLine("$key -> ${proposed.labels[key]}")
                 }
             }
@@ -949,8 +985,9 @@ class ProfileScreen : Activity() {
             if (nextLabel == target.label) target else target.copy(label = nextLabel)
         }
         val orderedAfter = catalogAfter.orderedBy(proposed.order)
-        val beforeVisible = orderedBefore.filterNot { it.key in current.hidden }
-        val afterVisible = orderedAfter.filterNot { it.key in proposed.hidden }
+        val defaultHiddenIds = catalog.filter { it.defaultHiddenOnHome }.mapTo(hashSetOf()) { it.key }
+        val beforeVisible = orderedBefore.filter { current.isVisible(it.key, it.key in defaultHiddenIds) }
+        val afterVisible = orderedAfter.filter { proposed.isVisible(it.key, it.key in defaultHiddenIds) }
         val installedSet = installedIds.toSet()
         return Proposal(
             current = current,
@@ -964,6 +1001,12 @@ class ProfileScreen : Activity() {
                 proposedHidden = proposed.hidden,
                 installedIds = installedSet,
                 importedHiddenOrder = imported?.hidden.orEmpty(),
+            ),
+            shownDiff = ShownAppsDiff.compute(
+                currentShown = current.shown,
+                proposedShown = proposed.shown,
+                installedIds = installedSet,
+                importedShownOrder = imported?.shown.orEmpty(),
             ),
             labelsDiff = LabelsDiff.compute(
                 currentLabels = current.labels,
@@ -1082,7 +1125,9 @@ class ProfileScreen : Activity() {
         val layout = candidate.proposed.appearance.layout
         val nav = HomeNavigation(candidate.after.size, layout, candidate.proposed.appearance.railPosition)
         val installedCount = candidate.installed.size
-        val hiddenInstalledCount = (installedCount - candidate.after.size).coerceAtLeast(0)
+        val hiddenInstalledCount = candidate.installed.count {
+            !it.defaultHiddenOnHome && !candidate.proposed.isVisible(it.key, defaultHidden = false)
+        }
         var lastApp = 0
         var page = 0
         fun show(index: Int) {

@@ -127,13 +127,14 @@ internal class LayoutStore(context: Context) {
         }
     }
 
-    fun saveHidden(
+    fun saveVisibility(
         expected: HomeProfile,
         hidden: Set<String>,
+        shown: Set<String>,
         undoTarget: HomeProfile?,
     ): Result = transaction {
         val current = read()
-        val next = current.active.copy(hidden = hidden)
+        val next = current.active.copy(hidden = hidden, shown = shown)
         when {
             expected != current.active -> Result.CHANGED
             next == current.active && undoTarget == current.undo -> Result.SAVED
@@ -141,6 +142,12 @@ internal class LayoutStore(context: Context) {
             else -> Result.FAILED
         }
     }
+
+    fun saveHidden(
+        expected: HomeProfile,
+        hidden: Set<String>,
+        undoTarget: HomeProfile?,
+    ): Result = saveVisibility(expected, hidden, expected.shown, undoTarget)
 
     fun saveAmbient(
         expected: HomeProfile,

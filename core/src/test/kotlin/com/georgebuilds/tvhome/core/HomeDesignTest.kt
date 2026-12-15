@@ -191,6 +191,78 @@ class HomeDesignTest {
         assertEquals(HomeEmptyState.NONE, HomeEmptyState.of(installedCount = 3, visibleCount = 2))
     }
 
+    @Test fun shownPromotionsAsymmetricDefaultsToggleAndMergeAcrossVersions() {
+        // isVisible covers all 6 combinations (including default argument and defensive hidden precedence over shown)
+        val mixed = HomeProfile(
+            order = listOf("tvA", "tvB", "stdA", "stdB", "overlap", "absent"),
+            hidden = setOf("tvB", "overlap"),
+            shown = setOf("stdA", "overlap"),
+        )
+        assertEquals(true, mixed.isVisible("tvA"))
+        assertEquals(false, mixed.isVisible("tvB"))
+        assertEquals(false, mixed.isVisible("overlap", defaultHidden = false))
+        assertEquals(false, mixed.isVisible("overlap", defaultHidden = true))
+        assertEquals(true, mixed.isVisible("stdA", defaultHidden = true))
+        assertEquals(false, mixed.isVisible("stdB", defaultHidden = true))
+
+        // visibleIds with defaultHiddenIds
+        assertEquals(
+            listOf("tvA", "stdA"),
+            mixed.visibleIds(
+                orderedInstalledIds = listOf("tvA", "tvB", "stdA", "stdB", "overlap"),
+                defaultHiddenIds = setOf("stdA", "stdB", "overlap"),
+            ),
+        )
+
+        // toggleVisibility for standard apps adds/removes from shown and cleans hidden
+        val promoted = mixed.toggleVisibility("stdB", defaultHidden = true)
+        assertEquals(setOf("stdA", "overlap", "stdB"), promoted.shown)
+        assertEquals(mixed.hidden, promoted.hidden)
+
+        val unpromoted = promoted.toggleVisibility("stdA", defaultHidden = true)
+        assertEquals(setOf("overlap", "stdB"), unpromoted.shown)
+        assertEquals(mixed.hidden, unpromoted.hidden)
+
+        // Toggling an overlapped standard entry promotes cleanly and clears hidden
+        val fixedOverlapStd = mixed.toggleVisibility("overlap", defaultHidden = true)
+        assertEquals(setOf("tvB"), fixedOverlapStd.hidden)
+        assertEquals(setOf("stdA", "overlap"), fixedOverlapStd.shown)
+
+        // toggleVisibility for native TV apps adds/removes from hidden and cleans shown
+        val hiddenTv = mixed.toggleVisibility("tvA", defaultHidden = false)
+        assertEquals(setOf("tvB", "overlap", "tvA"), hiddenTv.hidden)
+        assertEquals(mixed.shown, hiddenTv.shown)
+
+        val shownTv = hiddenTv.toggleVisibility("tvB", defaultHidden = false)
+        assertEquals(setOf("overlap", "tvA"), shownTv.hidden)
+        assertEquals(mixed.shown, shownTv.shown)
+
+        val fixedOverlapTv = mixed.toggleVisibility("overlap", defaultHidden = false)
+        assertEquals(setOf("tvB"), fixedOverlapTv.hidden)
+        assertEquals(setOf("stdA"), fixedOverlapTv.shown)
+
+        // Hold-OK mergeOrder preserves promoted standard app, hidden TV app, and unavailable slots
+        val reordered = ProfileImport(listOf("stdA", "tvA"), null).mergeOrder(mixed, listOf("stdA", "tvA"))
+        assertEquals(listOf("stdA", "tvB", "tvA", "stdB", "overlap", "absent"), reordered)
+
+        // v1 import clears shown even if caller passed a non-empty shown list
+        val v1 = ProfileImport(listOf("tvA", "stdA"), null, shown = listOf("stdA")).propose(mixed, listOf("tvA", "stdA"))
+        assertEquals(emptySet(), v1.shown)
+
+        // v2 import clears shown
+        val v2 = ProfileImport(listOf("tvA", "stdA"), HomeAppearance(HomeTheme.HEARTH)).propose(mixed, listOf("tvA", "stdA"))
+        assertEquals(emptySet(), v2.shown)
+
+        // v3 with shown preserves both installed and unavailable promoted IDs
+        val v3WithShown = ProfileImport(
+            order = listOf("tvA", "stdA"),
+            appearance = HomeAppearance(),
+            shown = listOf("stdA", "missingStd"),
+        ).propose(HomeProfile(), listOf("tvA", "stdA"))
+        assertEquals(setOf("stdA", "missingStd"), v3WithShown.shown)
+        assertEquals(listOf("tvA", "stdA"), v3WithShown.visibleIds(listOf("tvA", "stdA"), defaultHiddenIds = setOf("stdA")))
+    }
+
     @Test fun labelsResolveDisplayNamesAndRespectVersionedImportsAndSessionUndo() {
         val hdmi1 = "input:com.oem/.Hdmi1/HW1"
         val hdmi2 = "input:com.oem/.Hdmi2/HW2"
