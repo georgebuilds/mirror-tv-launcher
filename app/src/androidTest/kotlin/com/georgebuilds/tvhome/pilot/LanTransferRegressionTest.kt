@@ -78,6 +78,21 @@ class LanTransferRegressionTest {
         override fun onStopped() = Unit
     }
 
+    private fun assertSocketClosed(port: Int, message: String) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        var refused = false
+        while (System.nanoTime() < deadline) {
+            try {
+                Socket("127.0.0.1", port).close()
+                Thread.sleep(50)
+            } catch (_: ConnectException) {
+                refused = true
+                break
+            }
+        }
+        assertTrue(message, refused)
+    }
+
     private fun startLoopbackServer(
         listener: LanTransferServer.Listener,
         parseProfile: (ByteArray) -> ProfileImport = { LayoutProfile.read(ByteArrayInputStream(it)) },
@@ -290,12 +305,7 @@ class LanTransferRegressionTest {
             assertEquals(listOf("example.tv/example.tv.First"), imported.hidden)
 
             // Follow-up connect must fail with ConnectException.
-            try {
-                Socket("127.0.0.1", server.port).close()
-                fail("Expected ConnectException after valid handoff")
-            } catch (_: ConnectException) {
-                // Expected.
-            }
+            assertSocketClosed(server.port, "Expected ConnectException after valid handoff")
         } finally {
             server.close()
         }
@@ -355,18 +365,7 @@ class LanTransferRegressionTest {
             assertEquals(429, fifthStatus)
             assertTrue(listener.lockedLatch.await(5, TimeUnit.SECONDS))
 
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            var refused = false
-            while (System.nanoTime() < deadline) {
-                try {
-                    Socket("127.0.0.1", server.port).close()
-                    Thread.sleep(50)
-                } catch (_: ConnectException) {
-                    refused = true
-                    break
-                }
-            }
-            assertTrue("Expected ConnectException after 5-strike lockout", refused)
+            assertSocketClosed(server.port, "Expected ConnectException after 5-strike lockout")
         } finally {
             server.close()
         }
