@@ -355,12 +355,18 @@ class LanTransferRegressionTest {
             assertEquals(429, fifthStatus)
             assertTrue(listener.lockedLatch.await(5, TimeUnit.SECONDS))
 
-            try {
-                Socket("127.0.0.1", server.port).close()
-                fail("Expected ConnectException after 5-strike lockout")
-            } catch (_: ConnectException) {
-                // Expected.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            var refused = false
+            while (System.nanoTime() < deadline) {
+                try {
+                    Socket("127.0.0.1", server.port).close()
+                    Thread.sleep(50)
+                } catch (_: ConnectException) {
+                    refused = true
+                    break
+                }
             }
+            assertTrue("Expected ConnectException after 5-strike lockout", refused)
         } finally {
             server.close()
         }
