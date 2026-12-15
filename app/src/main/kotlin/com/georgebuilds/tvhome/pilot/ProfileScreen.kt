@@ -1,15 +1,18 @@
 package com.georgebuilds.tvhome.pilot
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.TextUtils
 import android.util.AtomicFile
@@ -32,6 +35,7 @@ import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.NativeSetupTarget
 import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.SessionUndo
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -54,6 +58,8 @@ class ProfileScreen : Activity() {
     private var sessionUndo: HomeProfile? = null
     private var reviewDialog: AlertDialog? = null
     private var homeDialog: Dialog? = null
+    private var lanTransferDialog: LanTransferDialog? = null
+    private var pendingPermissionDenied = false
     private var unregisterAlternateObserver: (() -> Unit)? = null
     private val debugTransfer get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
@@ -279,7 +285,7 @@ class ProfileScreen : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
                 topMargin = dp(4)
-                bottomMargin = dp(12)
+                bottomMargin = dp(8)
             })
             addView(scroll, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -305,11 +311,17 @@ class ProfileScreen : Activity() {
             syncSession(state)
             currentHomeSnapshot = snapshot
             renderMenu()
-            status.setText(R.string.profile_idle_hint)
+            if (pendingPermissionDenied) {
+                pendingPermissionDenied = false
+                status.setText(R.string.lan_transfer_permission_denied)
+            } else {
+                status.setText(R.string.profile_idle_hint)
+            }
         }
     }
 
     override fun onStop() {
+        stopLanTransfer()
         unregisterAlternateObserver?.invoke()
         unregisterAlternateObserver = null
         super.onStop()
@@ -336,7 +348,7 @@ class ProfileScreen : Activity() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply {
             topMargin = dp(topSpacing)
-            bottomMargin = dp(6)
+            bottomMargin = dp(4)
         })
     }
 
@@ -370,7 +382,7 @@ class ProfileScreen : Activity() {
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(7), dp(14), dp(7))
+            setPadding(dp(14), dp(5), dp(14), dp(5))
             addView(labelView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             if (valueView != null) {
                 addView(valueView, LinearLayout.LayoutParams(
@@ -421,7 +433,7 @@ class ProfileScreen : Activity() {
         menuContainer.addView(card, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { bottomMargin = dp(6) })
+        ).apply { bottomMargin = dp(4) })
     }
 
     private fun decorateRows() {
@@ -479,11 +491,12 @@ class ProfileScreen : Activity() {
             onStep = { toggleMode() },
         )
 
-        addSectionHeader("PROFILE FILE", palette, topSpacing = 10)
+        addSectionHeader("PROFILE FILE", palette, topSpacing = 6)
         if (debugTransfer) {
             addMenuRow(ROW_EXPORT_TRANSFER, "Export transfer file", onActivate = { export(null) })
             addMenuRow(ROW_PREVIEW_TRANSFER, "Preview transfer file", onActivate = { load(null) })
         }
+        addMenuRow(ROW_LAN_TRANSFER, getString(R.string.profile_lan_transfer), onActivate = ::openLanTransfer)
         addMenuRow(ROW_EXPORT_PICKER, "Export with file picker", onActivate = { pick(true) })
         addMenuRow(ROW_PREVIEW_PICKER, "Preview with file picker", onActivate = { pick(false) })
         if (currentUndo != null) {
@@ -491,7 +504,7 @@ class ProfileScreen : Activity() {
         }
         addMenuRow(ROW_RESET, "Reset to default layout", onActivate = { review(null) })
 
-        addSectionHeader(getString(R.string.profile_home_section), palette, topSpacing = 10)
+        addSectionHeader(getString(R.string.profile_home_section), palette, topSpacing = 6)
         val defaultHomeValue = when {
             currentHomeSnapshot.resolution is HomeResolution.Mirror -> getString(R.string.profile_default_home_mirror)
             currentHomeSnapshot.roleState == HomeRoleState.HELD -> getString(R.string.profile_default_home_role)
@@ -640,8 +653,53 @@ class ProfileScreen : Activity() {
     }
 
     private fun pickerUnavailable() {
-        status.text = if (debugTransfer) "No file picker available. Use the transfer file with USB debugging."
-            else "No file picker available on this TV."
+        status.setText(R.string.profile_picker_unavailable)
+    }
+
+    private fun openLanTransfer() {
+        if (Build.VERSION.SDK_INT >= 37 &&
+            checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), REQ_LOCAL_NETWORK_TRANSFER)
+            return
+        }
+        launchLanTransferDialog()
+    }
+
+    private fun launchLanTransferDialog() {
+        if (isFinishing || isDestroyed || busy) return
+        stopLanTransfer()
+        val dialog = LanTransferDialog(
+            activity = this,
+            appearance = currentProfile.appearance,
+            enableDebugLoopbackBridge = debugTransfer,
+            io = io,
+            exportProfile = ::exportCurrentProfileBytes,
+            parseProfile = { bytes -> LayoutProfile.read(ByteArrayInputStream(bytes)) },
+            onProfileReceived = { imported ->
+                lanTransferDialog = null
+                if (!isFinishing && !isDestroyed) review(imported)
+            },
+            onClosed = { handoff ->
+                lanTransferDialog = null
+                if (!handoff && !isFinishing && !isDestroyed && !busy) {
+                    rows[focusedRowId]?.card?.requestFocus()
+                }
+            },
+        )
+        lanTransferDialog = dialog
+        dialog.show()
+    }
+
+    private fun stopLanTransfer() {
+        lanTransferDialog?.stopAndDismiss()
+        lanTransferDialog = null
+    }
+
+    private fun exportCurrentProfileBytes(): ByteArray {
+        val profile = store.active()
+        val ids = readApps().orderedBy(profile.order).map { it.key }
+        return LayoutProfile.encode(profile.copy(order = ProfileImport(emptyList(), null).mergeOrder(profile, ids)))
     }
 
     @Deprecated("Platform activity result callback")
@@ -676,9 +734,7 @@ class ProfileScreen : Activity() {
     }
 
     private fun export(uri: Uri?) = runIo("Exporting profile…", {
-        val profile = store.active()
-        val ids = readApps().orderedBy(profile.order).map { it.key }
-        val bytes = LayoutProfile.encode(profile.copy(order = ProfileImport(emptyList(), null).mergeOrder(profile, ids)))
+        val bytes = exportCurrentProfileBytes()
         if (uri == null) {
             val file = AtomicFile(File(filesDir, "layout-export.json"))
             val stream = file.startWrite()
@@ -898,10 +954,24 @@ class ProfileScreen : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 37) finish()
+        when (requestCode) {
+            37 -> finish()
+            REQ_LOCAL_NETWORK_TRANSFER -> {
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                    launchLanTransferDialog()
+                } else {
+                    pendingPermissionDenied = true
+                    focusedRowId = ROW_LAN_TRANSFER
+                    status.setText(R.string.lan_transfer_permission_denied)
+                    decorateRows()
+                    rows[ROW_LAN_TRANSFER]?.card?.requestFocus()
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
+        stopLanTransfer()
         unregisterAlternateObserver?.invoke()
         unregisterAlternateObserver = null
         homeDialog?.dismiss()
@@ -912,12 +982,14 @@ class ProfileScreen : Activity() {
 
     internal companion object {
         const val EXTRA_REOPEN_HOME_SETUP = "reopen_home_setup"
+        private const val REQ_LOCAL_NETWORK_TRANSFER = 38
         private const val REQ_ROLE_HOME = 101
         private const val REQ_HOME_SETTINGS = 102
         private const val ROW_THEME = "theme"
         private const val ROW_MODE = "mode"
         private const val ROW_EXPORT_TRANSFER = "export_transfer"
         private const val ROW_PREVIEW_TRANSFER = "preview_transfer"
+        private const val ROW_LAN_TRANSFER = "lan_transfer"
         private const val ROW_EXPORT_PICKER = "export_picker"
         private const val ROW_PREVIEW_PICKER = "preview_picker"
         private const val ROW_UNDO = "undo"

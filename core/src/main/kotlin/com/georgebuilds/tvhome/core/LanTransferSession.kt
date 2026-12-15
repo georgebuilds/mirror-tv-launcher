@@ -1,0 +1,126 @@
+package com.georgebuilds.tvhome.core
+
+enum class TransferPhase {
+    LISTENING,
+    HANDOFF,
+    EXPIRED,
+    LOCKED,
+    CLOSED,
+}
+
+enum class AuthResult {
+    OK,
+    REJECTED,
+    LOCKED,
+    UNAVAILABLE,
+}
+
+class LanTransferSession(
+    val credentials: LanCredentials,
+    val bindIp: String,
+    val port: Int,
+    val expiresAtMs: Long,
+) {
+    private var phase: TransferPhase = TransferPhase.LISTENING
+    private var downloadedCount: Int = 0
+    private var authFailures: Int = 0
+    private var validationErrors: Int = 0
+
+    @Synchronized
+    fun phase(): TransferPhase = phase
+
+    @Synchronized
+    fun downloadedCount(): Int = downloadedCount
+
+    @Synchronized
+    fun authFailures(): Int = authFailures
+
+    @Synchronized
+    fun validationErrors(): Int = validationErrors
+
+    @Synchronized
+    fun remainingMs(nowMs: Long): Long = (expiresAtMs - nowMs).coerceAtLeast(0L)
+
+    @Synchronized
+    fun checkExpiry(nowMs: Long): Boolean {
+        if (phase == TransferPhase.LISTENING && nowMs >= expiresAtMs) {
+            phase = TransferPhase.EXPIRED
+        }
+        return phase == TransferPhase.EXPIRED
+    }
+
+    @Synchronized
+    fun verifyToken(candidate: String, nowMs: Long): AuthResult {
+        checkExpiry(nowMs)
+        if (phase != TransferPhase.LISTENING) return AuthResult.UNAVAILABLE
+        if (LanTransferAuth.constantTimeEquals(credentials.token, candidate)) return AuthResult.OK
+        return recordStrikeLocked()
+    }
+
+    @Synchronized
+    fun verifyCode(candidate: String, nowMs: Long): AuthResult {
+        checkExpiry(nowMs)
+        if (phase != TransferPhase.LISTENING) return AuthResult.UNAVAILABLE
+        val normalized = LanTransferAuth.normalizeCode(candidate)
+        if (normalized != null && LanTransferAuth.constantTimeEquals(credentials.rawCode, normalized)) {
+            return AuthResult.OK
+        }
+        return recordStrikeLocked()
+    }
+
+    @Synchronized
+    fun recordAuthFailure(nowMs: Long): AuthResult {
+        checkExpiry(nowMs)
+        if (phase != TransferPhase.LISTENING) return AuthResult.UNAVAILABLE
+        return recordStrikeLocked()
+    }
+
+    @Synchronized
+    fun recordDownload(nowMs: Long): Boolean {
+        checkExpiry(nowMs)
+        if (phase != TransferPhase.LISTENING) return false
+        downloadedCount++
+        return true
+    }
+
+    @Synchronized
+    fun recordValidationError(nowMs: Long): Boolean {
+        checkExpiry(nowMs)
+        if (phase != TransferPhase.LISTENING) return false
+        validationErrors++
+        if (validationErrors >= MAX_VALIDATION_ERRORS) {
+            phase = TransferPhase.CLOSED
+            return false
+        }
+        return true
+    }
+
+    @Synchronized
+    fun tryClaimHandoff(nowMs: Long): Boolean {
+        checkExpiry(nowMs)
+        if (phase != TransferPhase.LISTENING) return false
+        phase = TransferPhase.HANDOFF
+        return true
+    }
+
+    @Synchronized
+    fun close() {
+        phase = TransferPhase.CLOSED
+    }
+
+    private fun recordStrikeLocked(): AuthResult {
+        authFailures++
+        if (authFailures >= MAX_AUTH_FAILURES) {
+            phase = TransferPhase.LOCKED
+            return AuthResult.LOCKED
+        }
+        return AuthResult.REJECTED
+    }
+
+    companion object {
+        const val DEFAULT_TTL_MS = 5 * 60_000L
+        const val MAX_AUTH_FAILURES = 5
+        const val MAX_VALIDATION_ERRORS = 20
+        const val MAX_BODY_BYTES = 512 * 1024
+    }
+}

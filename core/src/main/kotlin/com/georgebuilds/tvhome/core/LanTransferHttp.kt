@@ -1,0 +1,574 @@
+package com.georgebuilds.tvhome.core
+
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.util.Locale
+
+data class HttpRequestHead(
+    val method: String,
+    val target: String,
+    val version: String,
+    val headers: Map<String, String>,
+)
+
+class HttpResponse(
+    val status: Int,
+    val reason: String,
+    val contentType: String,
+    val body: ByteArray,
+    val extraHeaders: Map<String, String> = emptyMap(),
+)
+
+enum class BodyFraming {
+    CONTENT_LENGTH,
+    CHUNKED,
+}
+
+sealed interface HeadParseResult {
+    data class Ok(val head: HttpRequestHead) : HeadParseResult
+    data class Error(val response: HttpResponse) : HeadParseResult
+}
+
+sealed interface RouteAction {
+    data class Respond(val response: HttpResponse, val shouldCloseServer: Boolean = false) : RouteAction
+    data object ExportProfile : RouteAction
+    data class ReadUnlockBody(val framing: BodyFraming, val contentLength: Int, val expectContinue: Boolean) : RouteAction
+    data class ReadProfileBody(val framing: BodyFraming, val contentLength: Int, val expectContinue: Boolean) : RouteAction
+}
+
+sealed interface BodyReadResult {
+    data class Ok(val bytes: ByteArray) : BodyReadResult
+    data class Error(val response: HttpResponse) : BodyReadResult
+}
+
+object LanTransferHttp {
+    const val MAX_REQUEST_LINE_BYTES = 512
+    const val MAX_HEADER_BLOCK_BYTES = 8 * 1024
+    const val MAX_HEADER_COUNT = 32
+    const val MAX_UNLOCK_BODY_BYTES = 64
+    const val MAX_PROFILE_BODY_BYTES = LanTransferSession.MAX_BODY_BYTES
+
+    const val HTML_CSP =
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; " +
+            "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+
+    val CONTINUE_100_BYTES: ByteArray = "HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.US_ASCII)
+
+    private val SINGLE_VALUE_HEADERS = setOf(
+        "host",
+        "content-length",
+        "transfer-encoding",
+        "origin",
+        "sec-fetch-site",
+        "content-type",
+        "x-mirror-code",
+    )
+
+    private const val MAX_CHUNK_LINE_BYTES = 32
+
+    private sealed interface LineResult {
+        data class Line(val text: String, val rawBytes: Int) : LineResult
+        data object TooLong : LineResult
+        data object Malformed : LineResult
+    }
+
+    private fun readCrlfLine(input: InputStream, maxBytes: Int, allowTab: Boolean): LineResult {
+        val out = StringBuilder()
+        var count = 0
+        while (true) {
+            val b = input.read()
+            if (b < 0) return LineResult.Malformed
+            count++
+            if (b == '\r'.code) {
+                val next = input.read()
+                if (next != '\n'.code) return LineResult.Malformed
+                return LineResult.Line(out.toString(), count + 1)
+            }
+            if (count > maxBytes) return LineResult.TooLong
+            if ((b < 0x20 && !(allowTab && b == '\t'.code)) || b >= 0x7F) {
+                return LineResult.Malformed
+            }
+            out.append(b.toChar())
+        }
+    }
+
+    private fun isTokenChar(ch: Char): Boolean =
+        ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch in "!#$%&'*+-.^_`|~"
+
+    fun readRequestHead(input: InputStream): HeadParseResult {
+        val requestLine = when (val result = readCrlfLine(input, MAX_REQUEST_LINE_BYTES, allowTab = false)) {
+            is LineResult.Line -> result.text
+            LineResult.TooLong -> return HeadParseResult.Error(textResponse(414, "URI Too Long", "Request URI too long."))
+            LineResult.Malformed -> return HeadParseResult.Error(textResponse(400, "Bad Request", "Malformed request line."))
+        }
+        val parts = requestLine.split(' ')
+        if (parts.size != 3) {
+            return HeadParseResult.Error(textResponse(400, "Bad Request", "Malformed request line."))
+        }
+        val method = parts[0]
+        val target = parts[1]
+        val version = parts[2]
+        if (method.isEmpty() || !method.all { it in 'A'..'Z' } || !target.startsWith("/") ||
+            (version != "HTTP/1.1" && version != "HTTP/1.0")
+        ) {
+            return HeadParseResult.Error(textResponse(400, "Bad Request", "Invalid request line."))
+        }
+
+        val headers = linkedMapOf<String, String>()
+        var headerBytes = 0
+        var headerCount = 0
+        while (true) {
+            val remaining = MAX_HEADER_BLOCK_BYTES - headerBytes
+            val lineResult = readCrlfLine(input, remaining, allowTab = true)
+            val (line, rawBytes) = when (lineResult) {
+                is LineResult.Line -> lineResult.text to lineResult.rawBytes
+                LineResult.TooLong -> return HeadParseResult.Error(
+                    textResponse(431, "Request Header Fields Too Large", "Headers exceed limit."),
+                )
+                LineResult.Malformed -> return HeadParseResult.Error(
+                    textResponse(400, "Bad Request", "Malformed header."),
+                )
+            }
+            headerBytes += rawBytes
+            if (headerBytes > MAX_HEADER_BLOCK_BYTES) {
+                return HeadParseResult.Error(
+                    textResponse(431, "Request Header Fields Too Large", "Headers exceed limit."),
+                )
+            }
+            if (line.isEmpty()) break
+            if (line[0] == ' ' || line[0] == '\t') {
+                return HeadParseResult.Error(textResponse(400, "Bad Request", "Obsolete header folding rejected."))
+            }
+            headerCount++
+            if (headerCount > MAX_HEADER_COUNT) {
+                return HeadParseResult.Error(
+                    textResponse(431, "Request Header Fields Too Large", "Too many headers."),
+                )
+            }
+            val colon = line.indexOf(':')
+            if (colon <= 0) {
+                return HeadParseResult.Error(textResponse(400, "Bad Request", "Malformed header."))
+            }
+            val rawName = line.substring(0, colon)
+            if (!rawName.all(::isTokenChar)) {
+                return HeadParseResult.Error(textResponse(400, "Bad Request", "Invalid header name."))
+            }
+            val name = rawName.lowercase(Locale.US)
+            if (name in SINGLE_VALUE_HEADERS && name in headers) {
+                return HeadParseResult.Error(textResponse(400, "Bad Request", "Duplicate header: $name."))
+            }
+            headers[name] = line.substring(colon + 1).trim { it == ' ' || it == '\t' }
+        }
+
+        if ("content-length" in headers && "transfer-encoding" in headers) {
+            return HeadParseResult.Error(
+                textResponse(400, "Bad Request", "Conflicting Content-Length and Transfer-Encoding."),
+            )
+        }
+        return HeadParseResult.Ok(HttpRequestHead(method, target, version, headers))
+    }
+
+    fun evaluateHead(
+        head: HttpRequestHead,
+        allowedHost: String,
+        session: LanTransferSession,
+        tokens: WebThemeTokens,
+        nowMs: Long,
+    ): RouteAction {
+        if (head.headers["host"] != allowedHost) {
+            return RouteAction.Respond(textResponse(403, "Forbidden", "Forbidden host."))
+        }
+        if (head.method == "POST") {
+            val origin = head.headers["origin"]
+            if (origin != null && origin != "http://$allowedHost") {
+                return RouteAction.Respond(jsonError(403, "Forbidden", "Cross-origin request rejected."))
+            }
+            val fetchSite = head.headers["sec-fetch-site"]?.lowercase(Locale.US)
+            if (fetchSite != null && fetchSite != "same-origin" && fetchSite != "none") {
+                return RouteAction.Respond(jsonError(403, "Forbidden", "Cross-site request rejected."))
+            }
+        }
+
+        return when {
+            head.target == "/" -> evaluateRoot(head, allowedHost, session, tokens, nowMs)
+            head.target == "/unlock" -> evaluateUnlock(head, session, nowMs)
+            head.target == "/profile.json" -> evaluateCodeProfile(head, session, nowMs)
+            head.target.startsWith("/t/") -> evaluateTokenRoute(head, allowedHost, session, tokens, nowMs)
+            else -> RouteAction.Respond(textResponse(404, "Not Found", "Not found."))
+        }
+    }
+
+    private fun evaluateRoot(
+        head: HttpRequestHead,
+        allowedHost: String,
+        session: LanTransferSession,
+        tokens: WebThemeTokens,
+        nowMs: Long,
+    ): RouteAction {
+        if (head.method != "GET") return methodNotAllowed("GET")
+        session.checkExpiry(nowMs)
+        if (session.phase() != TransferPhase.LISTENING) {
+            return RouteAction.Respond(unavailableResponse(session.phase()))
+        }
+        return RouteAction.Respond(htmlResponse(200, "OK", LanTransferHtml.unlockPage(allowedHost, tokens)))
+    }
+
+    private fun evaluateUnlock(
+        head: HttpRequestHead,
+        session: LanTransferSession,
+        nowMs: Long,
+    ): RouteAction {
+        if (head.method != "POST") return methodNotAllowed("POST")
+        session.checkExpiry(nowMs)
+        if (session.phase() != TransferPhase.LISTENING) {
+            return RouteAction.Respond(unavailableResponse(session.phase()))
+        }
+        val mediaType = mediaTypeOf(head.headers["content-type"])
+        if (mediaType != "application/x-www-form-urlencoded" && mediaType != "text/plain") {
+            return RouteAction.Respond(textResponse(415, "Unsupported Media Type", "Unsupported content type."))
+        }
+        return parseBodyFraming(head.headers, MAX_UNLOCK_BODY_BYTES) { framing, length, expect ->
+            RouteAction.ReadUnlockBody(framing, length, expect)
+        }
+    }
+
+    private fun evaluateCodeProfile(
+        head: HttpRequestHead,
+        session: LanTransferSession,
+        nowMs: Long,
+    ): RouteAction {
+        if (head.method != "GET" && head.method != "POST") return methodNotAllowed("GET, POST")
+        if (head.method == "POST" && mediaTypeOf(head.headers["content-type"]) != "application/json") {
+            return RouteAction.Respond(jsonError(415, "Unsupported Media Type", "Expected application/json."))
+        }
+        val auth = session.verifyCode(head.headers["x-mirror-code"].orEmpty(), nowMs)
+        if (auth != AuthResult.OK) return authFailureResponse(auth, session)
+        if (head.method == "GET") return RouteAction.ExportProfile
+        return parseBodyFraming(head.headers, MAX_PROFILE_BODY_BYTES) { framing, length, expect ->
+            RouteAction.ReadProfileBody(framing, length, expect)
+        }
+    }
+
+    private fun evaluateTokenRoute(
+        head: HttpRequestHead,
+        allowedHost: String,
+        session: LanTransferSession,
+        tokens: WebThemeTokens,
+        nowMs: Long,
+    ): RouteAction {
+        val rest = head.target.removePrefix("/t/")
+        if ('?' in rest || '#' in rest) {
+            return authFailureResponse(session.recordAuthFailure(nowMs), session)
+        }
+        val slash = rest.indexOf('/')
+        if (slash < 0 && rest.isNotEmpty()) {
+            if (head.method != "GET") return methodNotAllowed("GET")
+            val auth = session.verifyToken(rest, nowMs)
+            if (auth != AuthResult.OK) return authFailureResponse(auth, session)
+            val html = LanTransferHtml.transferPage(
+                hostLabel = allowedHost,
+                token = session.credentials.token,
+                formattedCode = session.credentials.formattedCode,
+                tokens = tokens,
+            )
+            return RouteAction.Respond(htmlResponse(200, "OK", html))
+        }
+        if (slash > 0 && rest.substring(slash + 1) == "profile.json") {
+            if (head.method != "GET" && head.method != "POST") return methodNotAllowed("GET, POST")
+            if (head.method == "POST" && mediaTypeOf(head.headers["content-type"]) != "application/json") {
+                return RouteAction.Respond(jsonError(415, "Unsupported Media Type", "Expected application/json."))
+            }
+            val auth = session.verifyToken(rest.substring(0, slash), nowMs)
+            if (auth != AuthResult.OK) return authFailureResponse(auth, session)
+            if (head.method == "GET") return RouteAction.ExportProfile
+            return parseBodyFraming(head.headers, MAX_PROFILE_BODY_BYTES) { framing, length, expect ->
+                RouteAction.ReadProfileBody(framing, length, expect)
+            }
+        }
+        return authFailureResponse(session.recordAuthFailure(nowMs), session)
+    }
+
+    private fun parseBodyFraming(
+        headers: Map<String, String>,
+        maxBytes: Int,
+        build: (BodyFraming, Int, Boolean) -> RouteAction,
+    ): RouteAction {
+        val expectContinue = headers["expect"]?.equals("100-continue", ignoreCase = true) == true
+        val contentLengthHeader = headers["content-length"]
+        if (contentLengthHeader != null) {
+            val length = contentLengthHeader.toLongOrNull()
+            if (length == null || length < 0L) {
+                return RouteAction.Respond(jsonError(400, "Bad Request", "Invalid Content-Length."))
+            }
+            if (length > maxBytes.toLong()) {
+                return RouteAction.Respond(jsonError(413, "Payload Too Large", "Request body exceeds size limit."))
+            }
+            return build(BodyFraming.CONTENT_LENGTH, length.toInt(), expectContinue)
+        }
+        val transferEncoding = headers["transfer-encoding"]
+        if (transferEncoding != null) {
+            if (!transferEncoding.equals("chunked", ignoreCase = true)) {
+                return RouteAction.Respond(jsonError(400, "Bad Request", "Unsupported Transfer-Encoding."))
+            }
+            return build(BodyFraming.CHUNKED, 0, expectContinue)
+        }
+        return RouteAction.Respond(jsonError(411, "Length Required", "Content-Length or chunked encoding required."))
+    }
+
+    fun readBody(
+        input: InputStream,
+        framing: BodyFraming,
+        contentLength: Int,
+        maxBytes: Int,
+    ): BodyReadResult = when (framing) {
+        BodyFraming.CONTENT_LENGTH -> readFixedBody(input, contentLength)
+        BodyFraming.CHUNKED -> readChunkedBody(input, maxBytes)
+    }
+
+    private fun readFixedBody(input: InputStream, contentLength: Int): BodyReadResult {
+        val data = ByteArray(contentLength)
+        var offset = 0
+        while (offset < contentLength) {
+            val count = input.read(data, offset, contentLength - offset)
+            if (count < 0) {
+                return BodyReadResult.Error(jsonError(400, "Bad Request", "Incomplete request body."))
+            }
+            offset += count
+        }
+        return BodyReadResult.Ok(data)
+    }
+
+    private fun readChunkedBody(input: InputStream, maxBytes: Int): BodyReadResult {
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val line = when (val result = readCrlfLine(input, MAX_CHUNK_LINE_BYTES, allowTab = false)) {
+                is LineResult.Line -> result.text
+                LineResult.TooLong, LineResult.Malformed ->
+                    return BodyReadResult.Error(jsonError(400, "Bad Request", "Malformed chunk header."))
+            }
+            if (line.isEmpty() || !line.all(::isHexDigit)) {
+                return BodyReadResult.Error(jsonError(400, "Bad Request", "Invalid chunk size."))
+            }
+            val chunkSize = line.toLongOrNull(16)
+                ?: return BodyReadResult.Error(jsonError(400, "Bad Request", "Chunk size overflow."))
+            if (chunkSize == 0L) {
+                val trailer = readCrlfLine(input, MAX_CHUNK_LINE_BYTES, allowTab = false)
+                if (trailer !is LineResult.Line || trailer.text.isNotEmpty()) {
+                    return BodyReadResult.Error(jsonError(400, "Bad Request", "Invalid chunk terminator."))
+                }
+                return BodyReadResult.Ok(out.toByteArray())
+            }
+            if (chunkSize > (maxBytes - out.size()).toLong()) {
+                return BodyReadResult.Error(jsonError(413, "Payload Too Large", "Chunked body exceeds size limit."))
+            }
+            val chunk = ByteArray(chunkSize.toInt())
+            var offset = 0
+            while (offset < chunk.size) {
+                val count = input.read(chunk, offset, chunk.size - offset)
+                if (count < 0) {
+                    return BodyReadResult.Error(jsonError(400, "Bad Request", "Incomplete chunk body."))
+                }
+                offset += count
+            }
+            out.write(chunk)
+            if (input.read() != '\r'.code || input.read() != '\n'.code) {
+                return BodyReadResult.Error(jsonError(400, "Bad Request", "Missing CRLF after chunk."))
+            }
+        }
+    }
+
+    fun handleUnlockBody(
+        body: ByteArray,
+        allowedHost: String,
+        session: LanTransferSession,
+        tokens: WebThemeTokens,
+        nowMs: Long,
+    ): RouteAction.Respond {
+        val code = extractUnlockCode(body.toString(Charsets.UTF_8))
+        return when (session.verifyCode(code, nowMs)) {
+            AuthResult.OK -> RouteAction.Respond(redirectResponse("/t/${session.credentials.token}"))
+            AuthResult.REJECTED -> RouteAction.Respond(
+                htmlResponse(
+                    403,
+                    "Forbidden",
+                    LanTransferHtml.unlockPage(
+                        allowedHost,
+                        tokens,
+                        "Invalid session code. Check the code on your TV and try again.",
+                    ),
+                ),
+            )
+            AuthResult.LOCKED -> RouteAction.Respond(
+                htmlResponse(
+                    429,
+                    "Too Many Requests",
+                    LanTransferHtml.unlockPage(
+                        allowedHost,
+                        tokens,
+                        "Too many invalid attempts. Session closed.",
+                    ),
+                ),
+                shouldCloseServer = true,
+            )
+            AuthResult.UNAVAILABLE -> RouteAction.Respond(unavailableResponse(session.phase()))
+        }
+    }
+
+    internal fun extractUnlockCode(raw: String): String {
+        val trimmed = raw.trim()
+        for (pair in trimmed.split('&')) {
+            val eq = pair.indexOf('=')
+            if (eq > 0 && pair.substring(0, eq) == "code") {
+                return decodeFormValue(pair.substring(eq + 1))
+            }
+        }
+        return trimmed
+    }
+
+    private fun decodeFormValue(value: String): String {
+        val out = StringBuilder(value.length)
+        var i = 0
+        while (i < value.length) {
+            val ch = value[i]
+            if (ch == '+') {
+                out.append(' ')
+                i++
+            } else if (ch == '%' && i + 2 < value.length) {
+                val hi = hexValue(value[i + 1])
+                val lo = hexValue(value[i + 2])
+                if (hi >= 0 && lo >= 0) {
+                    out.append(((hi shl 4) or lo).toChar())
+                    i += 3
+                } else {
+                    out.append(ch)
+                    i++
+                }
+            } else {
+                out.append(ch)
+                i++
+            }
+        }
+        return out.toString()
+    }
+
+    private fun hexValue(ch: Char): Int = when (ch) {
+        in '0'..'9' -> ch - '0'
+        in 'A'..'F' -> ch - 'A' + 10
+        in 'a'..'f' -> ch - 'a' + 10
+        else -> -1
+    }
+
+    private fun isHexDigit(ch: Char): Boolean = hexValue(ch) >= 0
+
+    private fun mediaTypeOf(contentType: String?): String {
+        if (contentType == null) return ""
+        val semi = contentType.indexOf(';')
+        val type = if (semi >= 0) contentType.substring(0, semi) else contentType
+        return type.trim().lowercase(Locale.US)
+    }
+
+    private fun methodNotAllowed(allow: String): RouteAction.Respond =
+        RouteAction.Respond(
+            HttpResponse(
+                status = 405,
+                reason = "Method Not Allowed",
+                contentType = "text/plain; charset=utf-8",
+                body = "Method not allowed.".toByteArray(Charsets.UTF_8),
+                extraHeaders = mapOf("Allow" to allow),
+            ),
+        )
+
+    private fun authFailureResponse(auth: AuthResult, session: LanTransferSession): RouteAction.Respond = when (auth) {
+        AuthResult.LOCKED -> RouteAction.Respond(
+            jsonError(429, "Too Many Requests", "Too many invalid attempts. Session closed."),
+            shouldCloseServer = true,
+        )
+        AuthResult.UNAVAILABLE -> RouteAction.Respond(unavailableResponse(session.phase()))
+        else -> RouteAction.Respond(jsonError(403, "Forbidden", "Invalid session credentials."))
+    }
+
+    fun unavailableResponse(phase: TransferPhase): HttpResponse = when (phase) {
+        TransferPhase.HANDOFF -> jsonError(409, "Conflict", "A profile has already been sent to the TV.")
+        TransferPhase.LOCKED -> jsonError(429, "Too Many Requests", "Session locked after too many invalid attempts.")
+        else -> jsonError(410, "Gone", "Transfer session is no longer active.")
+    }
+
+    fun htmlResponse(status: Int, reason: String, html: String): HttpResponse = HttpResponse(
+        status = status,
+        reason = reason,
+        contentType = "text/html; charset=utf-8",
+        body = html.toByteArray(Charsets.UTF_8),
+        extraHeaders = mapOf("Content-Security-Policy" to HTML_CSP),
+    )
+
+    fun profileDownloadResponse(jsonBytes: ByteArray): HttpResponse = HttpResponse(
+        status = 200,
+        reason = "OK",
+        contentType = "application/json; charset=utf-8",
+        body = jsonBytes,
+        extraHeaders = mapOf("Content-Disposition" to "attachment; filename=\"mirror-layout.json\""),
+    )
+
+    fun redirectResponse(location: String): HttpResponse = HttpResponse(
+        status = 303,
+        reason = "See Other",
+        contentType = "text/plain; charset=utf-8",
+        body = ByteArray(0),
+        extraHeaders = mapOf("Location" to location),
+    )
+
+    fun textResponse(status: Int, reason: String, message: String): HttpResponse = HttpResponse(
+        status = status,
+        reason = reason,
+        contentType = "text/plain; charset=utf-8",
+        body = message.toByteArray(Charsets.UTF_8),
+    )
+
+    fun jsonOk(message: String): HttpResponse = HttpResponse(
+        status = 200,
+        reason = "OK",
+        contentType = "application/json; charset=utf-8",
+        body = """{"ok":true,"message":"${escapeJson(message)}"}""".toByteArray(Charsets.UTF_8),
+    )
+
+    fun jsonError(status: Int, reason: String, message: String): HttpResponse = HttpResponse(
+        status = status,
+        reason = reason,
+        contentType = "application/json; charset=utf-8",
+        body = """{"ok":false,"error":"${escapeJson(LanTransferHtml.sanitizeError(message))}"}""".toByteArray(Charsets.UTF_8),
+    )
+
+    private fun escapeJson(text: String): String {
+        val out = StringBuilder(text.length)
+        for (ch in text) {
+            when (ch) {
+                '"' -> out.append("\\\"")
+                '\\' -> out.append("\\\\")
+                else -> out.append(ch)
+            }
+        }
+        return out.toString()
+    }
+
+    fun serializeResponse(response: HttpResponse): ByteArray {
+        val header = StringBuilder(256)
+        header.append("HTTP/1.1 ").append(response.status).append(' ').append(response.reason).append("\r\n")
+        header.append("Content-Type: ").append(response.contentType).append("\r\n")
+        header.append("Content-Length: ").append(response.body.size).append("\r\n")
+        header.append("Cache-Control: no-store\r\n")
+        header.append("Pragma: no-cache\r\n")
+        header.append("X-Content-Type-Options: nosniff\r\n")
+        header.append("X-Frame-Options: DENY\r\n")
+        header.append("Referrer-Policy: no-referrer\r\n")
+        header.append("Connection: close\r\n")
+        for ((name, value) in response.extraHeaders) {
+            header.append(name).append(": ").append(value).append("\r\n")
+        }
+        header.append("\r\n")
+        val headBytes = header.toString().toByteArray(Charsets.US_ASCII)
+        val out = ByteArray(headBytes.size + response.body.size)
+        System.arraycopy(headBytes, 0, out, 0, headBytes.size)
+        System.arraycopy(response.body, 0, out, headBytes.size, response.body.size)
+        return out
+    }
+}

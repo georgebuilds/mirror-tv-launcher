@@ -1,0 +1,402 @@
+package com.georgebuilds.tvhome.pilot
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.view.View
+import androidx.test.platform.app.InstrumentationRegistry
+import com.georgebuilds.tvhome.core.HomeAppearance
+import com.georgebuilds.tvhome.core.HomeColorMode
+import com.georgebuilds.tvhome.core.HomeLayout
+import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.LanCredentials
+import com.georgebuilds.tvhome.core.LanTransferHttp
+import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.QrCode
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.net.ConnectException
+import java.net.HttpURLConnection
+import java.net.Socket
+import java.net.URL
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+class LanTransferRegressionTest {
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val creds = LanCredentials(
+        token = "k9Xm2vQp8Lz4wR7nJ3cB1A",
+        rawCode = "K7M4P9W2",
+        formattedCode = "K7M4-P9W2",
+    )
+    private val storedProfile = HomeProfile(
+        order = listOf("example.tv/example.tv.First", "example.tv/example.tv.Second"),
+        appearance = HomeAppearance(HomeTheme.LUMEN, HomeColorMode.DARK, HomeLayout.GRID),
+        hidden = setOf("example.tv/example.tv.Second"),
+    )
+    private val webTokens = HomePalette.of(storedProfile.appearance).toWebThemeTokens(storedProfile.appearance)
+
+    private class RecordingListener : LanTransferServer.Listener {
+        val downloads = AtomicInteger(0)
+        val downloadsLatch = CountDownLatch(2)
+        val validationError = AtomicReference<String?>(null)
+        val received = AtomicReference<ProfileImport?>(null)
+        val receivedLatch = CountDownLatch(1)
+        val lockedLatch = CountDownLatch(1)
+
+        override fun onDownloaded(count: Int) {
+            downloads.set(count)
+            downloadsLatch.countDown()
+        }
+
+        override fun onValidationError(reason: String) {
+            validationError.set(reason)
+        }
+
+        override fun onProfileReceived(imported: ProfileImport) {
+            received.set(imported)
+            receivedLatch.countDown()
+        }
+
+        override fun onLocked() {
+            lockedLatch.countDown()
+        }
+
+        override fun onStopped() = Unit
+    }
+
+    private fun startLoopbackServer(
+        listener: LanTransferServer.Listener,
+        parseProfile: (ByteArray) -> ProfileImport = { LayoutProfile.read(ByteArrayInputStream(it)) },
+    ): LanTransferServer = LanTransferServer(
+        bindAddress = LanTransferServer.IPV4_LOOPBACK,
+        credentials = creds,
+        webTokens = webTokens,
+        enableDebugLoopbackBridge = true,
+        exportProfile = { LayoutProfile.encode(storedProfile) },
+        parseProfile = parseProfile,
+        listener = listener,
+    ).apply { start() }
+
+    private fun rawExchange(port: Int, rawRequest: String): String {
+        Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 5_000
+            socket.getOutputStream().write(rawRequest.toByteArray(Charsets.UTF_8))
+            socket.getOutputStream().flush()
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(4096)
+            val input = socket.getInputStream()
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+            }
+            return out.toString("UTF-8")
+        }
+    }
+
+    private fun httpGet(url: String, headers: Map<String, String> = emptyMap()): Pair<Int, Pair<Map<String, List<String>>, String>> {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = false
+            connectTimeout = 5_000
+            readTimeout = 5_000
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        val code = conn.responseCode
+        val stream = if (code < 400) conn.inputStream else conn.errorStream
+        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        val respHeaders = conn.headerFields.entries
+            .filter { it.key != null }
+            .associate { it.key.lowercase(Locale.US) to it.value }
+        conn.disconnect()
+        return code to (respHeaders to body)
+    }
+
+    private fun httpPost(
+        url: String,
+        body: String,
+        contentType: String,
+        headers: Map<String, String> = emptyMap(),
+    ): Pair<Int, Pair<Map<String, List<String>>, String>> {
+        val payload = body.toByteArray(Charsets.UTF_8)
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            instanceFollowRedirects = false
+            connectTimeout = 5_000
+            readTimeout = 5_000
+            setRequestProperty("Content-Type", contentType)
+            setFixedLengthStreamingMode(payload.size)
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        conn.outputStream.use { it.write(payload) }
+        val code = conn.responseCode
+        val stream = if (code < 400) conn.inputStream else conn.errorStream
+        val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        val respHeaders = conn.headerFields.entries
+            .filter { it.key != null }
+            .associate { it.key.lowercase(Locale.US) to it.value }
+        conn.disconnect()
+        return code to (respHeaders to text)
+    }
+
+    @Test
+    fun releaseModeRejectsLoopbackBindAddress() {
+        try {
+            LanTransferServer(
+                bindAddress = LanTransferServer.IPV4_LOOPBACK,
+                credentials = creds,
+                webTokens = webTokens,
+                enableDebugLoopbackBridge = false,
+                exportProfile = { LayoutProfile.encode(storedProfile) },
+                parseProfile = { LayoutProfile.read(ByteArrayInputStream(it)) },
+                listener = RecordingListener(),
+            ).close()
+            fail("Expected release mode to reject loopback binding")
+        } catch (_: IllegalArgumentException) {
+            // Expected.
+        }
+    }
+
+    @Test
+    fun servesHardenedPagesExportsValidatesAndClosesAfterHandoff() {
+        val listener = RecordingListener()
+        val server = startLoopbackServer(listener)
+        try {
+            val base = "http://127.0.0.1:${server.port}"
+
+            // 1. GET / returns hardened HTML with zero profile data.
+            val (rootCode, rootPair) = httpGet("$base/")
+            val (rootHeaders, rootBody) = rootPair
+            assertEquals(200, rootCode)
+            assertTrue(rootHeaders["cache-control"]?.contains("no-store") == true)
+            assertTrue(rootHeaders["x-frame-options"]?.contains("DENY") == true)
+            assertTrue(rootHeaders["content-security-policy"]?.contains(LanTransferHttp.HTML_CSP) == true)
+            assertNull(rootHeaders["access-control-allow-origin"])
+            assertTrue(rootBody.contains("action=\"/unlock\""))
+            assertFalse(rootBody.contains("example.tv.First"))
+
+            // 2. POST /unlock redirects to /t/<token>, and GET /t/<token> serves helper page.
+            val (unlockCode, unlockPair) = httpPost(
+                "$base/unlock",
+                "code=${creds.formattedCode}",
+                "application/x-www-form-urlencoded",
+            )
+            assertEquals(303, unlockCode)
+            assertEquals("/t/${creds.token}", unlockPair.first["location"]?.firstOrNull())
+
+            val (helperCode, helperPair) = httpGet("$base/t/${creds.token}")
+            assertEquals(200, helperCode)
+            assertTrue(helperPair.second.contains("/t/${creds.token}/profile.json"))
+
+            // 3. GET via both token URL and X-Mirror-Code returns exact encoded LayoutProfile JSON.
+            val expectedJson = LayoutProfile.encode(storedProfile).toString(Charsets.UTF_8)
+            val (dlTokenCode, dlTokenPair) = httpGet("$base/t/${creds.token}/profile.json")
+            assertEquals(200, dlTokenCode)
+            assertEquals(expectedJson, dlTokenPair.second)
+            val (dlCodeStatus, dlCodePair) = httpGet("$base/profile.json", mapOf("X-Mirror-Code" to creds.formattedCode))
+            assertEquals(200, dlCodeStatus)
+            assertEquals(expectedJson, dlCodePair.second)
+            assertTrue(listener.downloadsLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(2, listener.downloads.get())
+
+            // 4. Reject bad Host, bad Origin, bad X-Mirror-Code, bad Content-Type, and oversized Content-Length.
+            val badHostResp = rawExchange(
+                server.port,
+                "GET / HTTP/1.1\r\nHost: evil.example:${server.port}\r\n\r\n",
+            )
+            assertTrue(badHostResp, badHostResp.startsWith("HTTP/1.1 403 Forbidden\r\n"))
+
+            val badOriginResp = rawExchange(
+                server.port,
+                "POST /profile.json HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1:${server.port}\r\n" +
+                    "Origin: http://evil.example\r\n" +
+                    "X-Mirror-Code: ${creds.formattedCode}\r\n" +
+                    "Content-Type: application/json\r\n" +
+                    "Content-Length: 2\r\n\r\n{}",
+            )
+            assertTrue(badOriginResp, badOriginResp.startsWith("HTTP/1.1 403 Forbidden\r\n"))
+
+            val (badCodeStatus, _) = httpGet("$base/profile.json", mapOf("X-Mirror-Code" to "2222-2222"))
+            assertEquals(403, badCodeStatus)
+
+            val (badTypeStatus, _) = httpPost(
+                "$base/profile.json",
+                "{}",
+                "text/plain",
+                mapOf("X-Mirror-Code" to creds.formattedCode),
+            )
+            assertEquals(415, badTypeStatus)
+
+            val oversizedResp = rawExchange(
+                server.port,
+                "POST /profile.json HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1:${server.port}\r\n" +
+                    "X-Mirror-Code: ${creds.formattedCode}\r\n" +
+                    "Content-Type: application/json\r\n" +
+                    "Content-Length: ${LanTransferHttp.MAX_PROFILE_BODY_BYTES + 1}\r\n\r\n",
+            )
+            assertTrue(oversizedResp, oversizedResp.startsWith("HTTP/1.1 413 Payload Too Large\r\n"))
+
+            // 5. Malformed JSON payloads return 400 and keep the session open for retry.
+            for (badJson in listOf(
+                """{"version":4,"order":[]}""",
+                """{"version":2,"order":["example.tv/example.tv.First","example.tv/example.tv.First"]}""",
+                """{"ver\sion":1,"order":[]}""",
+            )) {
+                val (errStatus, errPair) = httpPost(
+                    "$base/profile.json",
+                    badJson,
+                    "application/json",
+                    mapOf("X-Mirror-Code" to creds.formattedCode),
+                )
+                assertEquals(400, errStatus)
+                val obj = JSONObject(errPair.second)
+                assertFalse(obj.getBoolean("ok"))
+                assertTrue(obj.getString("error").isNotBlank())
+                assertNotNull(listener.validationError.get())
+            }
+
+            // 6. Valid POST triggers handoff (preserving v3 hidden field) and closes the listening socket immediately.
+            val editedJson = """{"version":3,"theme":"hearth","colorMode":"light","layout":"list","order":["example.tv/example.tv.Second","example.tv/example.tv.First"],"hidden":["example.tv/example.tv.First"]}"""
+            val (okStatus, okPair) = httpPost(
+                "$base/t/${creds.token}/profile.json",
+                editedJson,
+                "application/json",
+            )
+            assertEquals(200, okStatus)
+            assertTrue(JSONObject(okPair.second).getBoolean("ok"))
+            assertTrue(listener.receivedLatch.await(5, TimeUnit.SECONDS))
+            val imported = checkNotNull(listener.received.get())
+            assertEquals(HomeTheme.HEARTH, imported.appearance?.theme)
+            assertEquals(HomeColorMode.LIGHT, imported.appearance?.colorMode)
+            assertEquals(HomeLayout.LIST, imported.appearance?.layout)
+            assertEquals(listOf("example.tv/example.tv.Second", "example.tv/example.tv.First"), imported.order)
+            assertEquals(listOf("example.tv/example.tv.First"), imported.hidden)
+
+            // Follow-up connect must fail with ConnectException.
+            try {
+                Socket("127.0.0.1", server.port).close()
+                fail("Expected ConnectException after valid handoff")
+            } catch (_: ConnectException) {
+                // Expected.
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun concurrentValidUploadsAllowOnlyOneWinnerAndReturn409ToRacer() {
+        val listener = RecordingListener()
+        val bothParsing = CountDownLatch(2)
+        val firstMayFinish = CountDownLatch(1)
+        val secondMayFinish = CountDownLatch(1)
+        val parseCounter = AtomicInteger(0)
+
+        val server = startLoopbackServer(listener) { bytes ->
+            val ticket = parseCounter.incrementAndGet()
+            val parsed = LayoutProfile.read(ByteArrayInputStream(bytes))
+            bothParsing.countDown()
+            assertTrue(bothParsing.await(5, TimeUnit.SECONDS))
+            if (ticket == 1) {
+                assertTrue(firstMayFinish.await(5, TimeUnit.SECONDS))
+            } else {
+                assertTrue(secondMayFinish.await(5, TimeUnit.SECONDS))
+            }
+            parsed
+        }
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val url = "http://127.0.0.1:${server.port}/t/${creds.token}/profile.json"
+            val payload = """{"version":3,"theme":"glade","colorMode":"dark","layout":"grid","order":[]}"""
+            val f1 = pool.submit<Int> { httpPost(url, payload, "application/json").first }
+            val f2 = pool.submit<Int> { httpPost(url, payload, "application/json").first }
+
+            assertTrue(bothParsing.await(5, TimeUnit.SECONDS))
+            firstMayFinish.countDown()
+            assertTrue(listener.receivedLatch.await(5, TimeUnit.SECONDS))
+            secondMayFinish.countDown()
+
+            val statuses = setOf(f1.get(5, TimeUnit.SECONDS), f2.get(5, TimeUnit.SECONDS))
+            assertEquals(setOf(200, 409), statuses)
+        } finally {
+            pool.shutdownNow()
+            server.close()
+        }
+    }
+
+    @Test
+    fun locksAndClosesSocketAfterFiveInvalidCodeAttempts() {
+        val listener = RecordingListener()
+        val server = startLoopbackServer(listener)
+        try {
+            val url = "http://127.0.0.1:${server.port}/profile.json"
+            repeat(4) {
+                val (status, _) = httpGet(url, mapOf("X-Mirror-Code" to "2222-2222"))
+                assertEquals(403, status)
+            }
+            val (fifthStatus, _) = httpGet(url, mapOf("X-Mirror-Code" to "2222-2222"))
+            assertEquals(429, fifthStatus)
+            assertTrue(listener.lockedLatch.await(5, TimeUnit.SECONDS))
+
+            try {
+                Socket("127.0.0.1", server.port).close()
+                fail("Expected ConnectException after 5-strike lockout")
+            } catch (_: ConnectException) {
+                // Expected.
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun qrCodeViewRendersWhiteQuietZoneCornersAndBlackFinderModules() {
+        val matrix = QrCode.encodeByteModeM("http://192.168.1.42:49152/t/${creds.token}")
+        val sizePx = (matrix.size + QrCodeView.QUIET_ZONE_MODULES * 2) * 8 // Exact 8px/module = 328px.
+        val view = QrCodeView(context).apply { this.matrix = matrix }
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(sizePx, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(sizePx, View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, sizePx, sizePx)
+
+        for (mode in HomeColorMode.entries) {
+            val bg = HomePalette.of(HomeTheme.LUMEN, mode).background
+            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(bg)
+            view.draw(canvas)
+
+            // 4-module quiet zone interior near all 4 corners must be pure white (#FFFFFF).
+            val quietSample = 16
+            assertEquals(Color.WHITE, bitmap.getPixel(quietSample, quietSample))
+            assertEquals(Color.WHITE, bitmap.getPixel(sizePx - quietSample, quietSample))
+            assertEquals(Color.WHITE, bitmap.getPixel(quietSample, sizePx - quietSample))
+            assertEquals(Color.WHITE, bitmap.getPixel(sizePx - quietSample, sizePx - quietSample))
+
+            // Module (0, 0) and finder center (3, 3) must be pure black (#000000); (1, 1) white.
+            val origin = QrCodeView.QUIET_ZONE_MODULES * 8
+            assertEquals(Color.BLACK, bitmap.getPixel(origin + 4, origin + 4))
+            assertEquals(Color.BLACK, bitmap.getPixel(origin + 3 * 8 + 4, origin + 3 * 8 + 4))
+            assertEquals(Color.WHITE, bitmap.getPixel(origin + 8 + 4, origin + 8 + 4))
+            bitmap.recycle()
+        }
+    }
+}

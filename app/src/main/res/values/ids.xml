@@ -8,4 +8,10 @@
     <item name="all_apps_status" type="id" />
     <item name="all_apps_summary" type="id" />
     <item name="all_apps_counter" type="id" />
+    <item name="lan_transfer_address" type="id" />
+    <item name="lan_transfer_code" type="id" />
+    <item name="lan_transfer_status" type="id" />
+    <item name="lan_transfer_stop" type="id" />
+    <item name="lan_transfer_rotate" type="id" />
+    <item name="lan_transfer_switch_net" type="id" />
 </resources>
