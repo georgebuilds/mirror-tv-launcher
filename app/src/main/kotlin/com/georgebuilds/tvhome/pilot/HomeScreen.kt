@@ -551,16 +551,17 @@ class HomeScreen : Activity() {
         cancelAllAmbientCallbacks()
         ambientRenderedBlackout = null
         unregisterTimeReceiver()
-        if (::ambientView.isInitialized) {
-            ambientView.hide()
-        }
+        val target = restore()
         if (::home.isInitialized) {
             home.visibility = View.VISIBLE
             home.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-            home.select(restore())
+            home.select(target)
             if (announce) {
                 home.announceAmbientWake(getString(R.string.ambient_woke_announcement))
             }
+        }
+        if (::ambientView.isInitialized) {
+            ambientView.hide()
         }
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         syncBackHandler()

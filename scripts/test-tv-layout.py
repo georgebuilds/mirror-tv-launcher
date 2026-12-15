@@ -87,7 +87,9 @@ def seek_profile_action(label):
             return
         want = PROFILE_ORDER.index(label) if label in PROFILE_ORDER else len(PROFILE_ORDER)
         have = PROFILE_ORDER.index(selected) if selected in PROFILE_ORDER else len(PROFILE_ORDER)
-        tv.press("KEYCODE_DPAD_UP" if want < have else "KEYCODE_DPAD_DOWN")
+        key = "KEYCODE_DPAD_UP" if want < have else "KEYCODE_DPAD_DOWN"
+        step = max(1, min(abs(want - have) - 1, 5))
+        tv.adb("shell", "input", "keyevent", *([key] * step))
     raise AssertionError(f"Could not focus profile row {label!r}")
 
 

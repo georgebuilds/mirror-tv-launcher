@@ -19,6 +19,8 @@ import com.georgebuilds.tvhome.core.AmbientState
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.HomeResolution
+import com.georgebuilds.tvhome.core.HomeRoleState
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelTemplate
@@ -116,13 +118,32 @@ class AmbientRestRegressionTest {
 
     @Test fun manualRestSwallowsOkGestureRestoresFocusAndBlocksLaunchAndReorder() {
         resetStore(HomeProfile(order = listOf(fixtureKey)))
+        val setupPrefs = HomeSetupPrefs(context)
+        val priorHidden = setupPrefs.isHidden()
+        setupPrefs.setHidden(false)
         val monitor = instrumentation.addMonitor(fixtureActivity, null, false)
         var home: HomeScreen? = null
         try {
             home = openHome()
             val screen = home
-            waitOnUi("fixture tile not loaded at slot 0") {
-                screen.completedRefreshCount > 0 && screen.visibleComponentIds.firstOrNull() == fixtureKey
+            instrumentation.runOnMainSync {
+                screen.homeSnapshotProvider = {
+                    HomeSnapshot(
+                        resolution = HomeResolution.Other(
+                            component = "com.example.stock/.Home",
+                            label = "Stock Home",
+                            higherPriorityThanMirror = false,
+                        ),
+                        roleState = HomeRoleState.UNHELD,
+                        homeSettingsAvailable = true,
+                    )
+                }
+                screen.refresh()
+            }
+            waitOnUi("fixture tile not loaded at slot 0 with setup card visible") {
+                screen.completedRefreshCount > 0 &&
+                    screen.visibleComponentIds.firstOrNull() == fixtureKey &&
+                    screen.surface.isSetupCardVisible
             }
             instrumentation.runOnMainSync {
                 screen.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
@@ -154,6 +175,7 @@ class AmbientRestRegressionTest {
             }
             instrumentation.runOnMainSync {
                 assertEquals(0, screen.surface.focusedIndex)
+                assertTrue("Focused tile must hold actual View focus after wake", screen.currentFocus?.contentDescription == "TV Pilot Return Fixture")
                 assertEquals(0, screen.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 val texts = collectTexts(screen.surface)
                 assertFalse("Hold-OK move mode must not trigger on wake", texts.any { it.startsWith("Moving ") })
@@ -162,6 +184,7 @@ class AmbientRestRegressionTest {
         } finally {
             instrumentation.removeMonitor(monitor)
             home?.let { instrumentation.runOnMainSync { it.finish() } }
+            setupPrefs.setHidden(priorHidden)
             resetStore()
         }
     }
