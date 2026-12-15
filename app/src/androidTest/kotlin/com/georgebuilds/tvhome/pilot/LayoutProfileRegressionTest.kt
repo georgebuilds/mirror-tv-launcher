@@ -1,11 +1,14 @@
 package com.georgebuilds.tvhome.pilot
 
+import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.SystemClock
 import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
 import com.georgebuilds.tvhome.core.AmbientConfig
@@ -20,8 +23,10 @@ import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.PanelTemplate
+import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.RailPosition
 import com.georgebuilds.tvhome.core.ShownAppsDiff
+import com.georgebuilds.tvhome.core.TvInputPort
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,6 +34,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 import java.util.UUID
@@ -1083,6 +1089,82 @@ class LayoutProfileRegressionTest {
             assertEquals(expected, prefs.all)
             assertEquals(applied, store.active())
             assertTrue(store.canUndo())
+        }
+    }
+
+    @Test fun relabelForReSortsAppsForResetPreviewAndKeepsInputsAfterApps() {
+        val zebraKey = "example.tv/example.tv.Zebra"
+        val betaKey = "example.tv/example.tv.Beta"
+        val hdmiKey = "input:com.oem/.Hdmi1/HW1"
+        val zebraRenamed = Target(
+            key = zebraKey,
+            label = "AAA",
+            intent = Intent(),
+            kind = TargetKind.APP,
+            defaultLabel = "Zebra",
+            owningPackageName = "example.tv",
+        )
+        val beta = Target(
+            key = betaKey,
+            label = "Beta",
+            intent = Intent(),
+            kind = TargetKind.APP,
+            defaultLabel = "Beta",
+            owningPackageName = "example.tv",
+        )
+        val hdmiRenamed = Target(
+            key = hdmiKey,
+            label = "AAA Console",
+            intent = Intent(),
+            kind = TargetKind.TV_INPUT,
+            defaultLabel = "HDMI 1",
+            inputBadge = TvInputPort.badgeFor(TvInputPort.TYPE_HDMI, "HDMI 1"),
+        )
+        val resetCatalog = listOf(zebraRenamed, beta, hdmiRenamed)
+            .relabelFor(HomeProfile())
+            .orderedBy(emptyList())
+        assertEquals(listOf(betaKey, zebraKey, hdmiKey), resetCatalog.map { it.key })
+        assertEquals(listOf("Beta", "Zebra", "HDMI 1"), resetCatalog.map { it.label })
+    }
+
+    @Test fun profileScreenPreservesNonContentUriErrorAcrossResumeAndDrainsQueuedLanImport() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val screen = instrumentation.startActivitySync(
+            Intent(context, ProfileScreen::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as ProfileScreen
+
+        fun waitUi(label: String, predicate: () -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 15_000L
+            while (SystemClock.elapsedRealtime() < deadline) {
+                var ok = false
+                instrumentation.runOnMainSync { ok = predicate() }
+                if (ok) return
+                SystemClock.sleep(50)
+            }
+            fail(label)
+        }
+
+        try {
+            waitUi("ProfileScreen did not finish initial load") { !screen.isBusy }
+            instrumentation.runOnMainSync {
+                screen.handlePickerResult(2, Activity.RESULT_OK, Intent().setData(Uri.parse("file:///tmp/bad.json")))
+                instrumentation.callActivityOnResume(screen)
+            }
+            waitUi("Non-content URI error was overwritten on resume") {
+                !screen.isBusy && screen.statusText == "Select a document from a local file provider."
+            }
+
+            // Simulate a LAN profile handoff arriving while onResume's runIo is in flight (busy == true).
+            instrumentation.runOnMainSync {
+                instrumentation.callActivityOnResume(screen)
+                assertTrue("Expected onResume to enter busy state", screen.isBusy)
+                screen.handleLanProfileReceived(ProfileImport(emptyList(), HomeAppearance(HomeTheme.HEARTH)))
+            }
+            waitUi("Queued LAN profile handoff did not open Preview layout") {
+                !screen.isBusy && screen.isReviewShowing
+            }
+        } finally {
+            instrumentation.runOnMainSync { screen.finish() }
         }
     }
 }
