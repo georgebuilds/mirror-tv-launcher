@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
+import com.georgebuilds.tvhome.core.HomeEmptyState
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeSetupSpace
@@ -202,12 +203,19 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         }
     }
 
-    private fun addTile(index: Int, label: String, target: Target?, compact: Boolean): View {
+    private fun addTile(
+        index: Int,
+        label: String,
+        target: Target?,
+        compact: Boolean,
+        compactRail: Boolean = false,
+    ): View {
         val control = target == null
         val labelView = text(if (control) 16f else 18f, bold = true).apply {
             text = label
             maxLines = 2
             if (!compact && !control) minLines = 2
+            if (control) minHeight = dp(if (compactRail) 38 else 45)
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(8), dp(4), dp(8), dp(4))
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -225,7 +233,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 addView(art(target, compact), artParams)
             }
             addView(labelView, if (compact) LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
-                else LayoutParams(LayoutParams.MATCH_PARENT, if (control) dp(45) else LayoutParams.WRAP_CONTENT))
+                else LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus && !rebuilding) {
                     focus = index
@@ -432,6 +440,8 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         panels: List<HookPanel> = emptyList(),
         setupContent: HomeSetupCardContent? = null,
         setupDeferrable: Boolean = true,
+        installedCount: Int = apps.size,
+        hiddenInstalledCount: Int = 0,
     ) {
         rebuilding = true
         focus = selected
@@ -445,9 +455,17 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         setBackgroundColor(palette.background)
         title.text = if (preview) context.getString(R.string.home_preview) else context.getString(R.string.app_name)
         hint.text = message
-        counter.text = if (apps.isEmpty()) "" else context.getString(
-            R.string.home_pages, page + 1, (apps.size + HomeNavigation.PAGE_SIZE - 1) / HomeNavigation.PAGE_SIZE,
-        )
+        val totalPages = (apps.size + HomeNavigation.PAGE_SIZE - 1) / HomeNavigation.PAGE_SIZE
+        counter.text = when {
+            apps.isEmpty() -> ""
+            hiddenInstalledCount > 0 -> context.getString(
+                R.string.home_pages_with_hidden,
+                page + 1,
+                totalPages,
+                hiddenInstalledCount,
+            )
+            else -> context.getString(R.string.home_pages, page + 1, totalPages)
+        }
         title.setTextColor(palette.text)
         hint.setTextColor(palette.secondaryText)
         counter.setTextColor(palette.secondaryText)
@@ -467,28 +485,66 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         renderSetupCard(visibleSetup, setupDeferrable)
         controlRail.removeAllViews()
         appArea.removeAllViews()
+        val railGap = dp(if (inRail) 6 else 8)
         controlRail.addView(
-            addTile(HomeNavigation.SETTINGS, context.getString(R.string.device_settings), null, false),
-            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) },
+            addTile(HomeNavigation.SETTINGS, context.getString(R.string.device_settings), null, false, compactRail = inRail),
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = railGap },
         )
-        controlRail.addView(addTile(HomeNavigation.PROFILE, context.getString(R.string.layout_profile), null, false))
+        controlRail.addView(
+            addTile(HomeNavigation.ALL_APPS, context.getString(R.string.all_apps), null, false, compactRail = inRail),
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = railGap },
+        )
+        controlRail.addView(
+            addTile(HomeNavigation.PROFILE, context.getString(R.string.layout_profile), null, false, compactRail = inRail),
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT),
+        )
         showPanels(panels, preview, inRail)
-        val columns = appearance.layout.columns
-        val compact = appearance.layout == HomeLayout.LIST
-        val first = page * HomeNavigation.PAGE_SIZE
-        for (offset in 0 until HomeNavigation.PAGE_SIZE step columns) {
-            val row = LinearLayout(context)
-            for (col in 0 until columns) {
-                val index = first + offset + col
-                val app = apps.getOrNull(index)
-                val view = if (app == null) View(context) else addTile(index, app.label, app, compact)
-                row.addView(view, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
-                    if (col < columns - 1) marginEnd = dp(12)
+        if (HomeEmptyState.of(installedCount, apps.size) == HomeEmptyState.ALL_APPS_HIDDEN) {
+            appArea.gravity = Gravity.CENTER
+            val card = LinearLayout(context).apply {
+                id = R.id.home_all_hidden_card
+                orientation = VERTICAL
+                isFocusable = false
+                descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+                background = surface(palette.surface)
+                setPadding(dp(24), dp(20), dp(24), dp(20))
+                addView(text(18f, bold = true).apply {
+                    text = context.getString(R.string.home_all_hidden_title)
+                    setTextColor(palette.text)
+                })
+                addView(
+                    text(15f).apply {
+                        text = if (installedCount == 1) {
+                            context.getString(R.string.home_all_hidden_body_one)
+                        } else {
+                            context.getString(R.string.home_all_hidden_body_many, installedCount)
+                        }
+                        setTextColor(palette.secondaryText)
+                    },
+                    LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) },
+                )
+            }
+            val cardWidth = minOf((screen.widthPixels * 0.50).toInt(), dp(460))
+            appArea.addView(card, LayoutParams(cardWidth, LayoutParams.WRAP_CONTENT))
+        } else {
+            appArea.gravity = Gravity.TOP
+            val columns = appearance.layout.columns
+            val compact = appearance.layout == HomeLayout.LIST
+            val first = page * HomeNavigation.PAGE_SIZE
+            for (offset in 0 until HomeNavigation.PAGE_SIZE step columns) {
+                val row = LinearLayout(context)
+                for (col in 0 until columns) {
+                    val index = first + offset + col
+                    val app = apps.getOrNull(index)
+                    val view = if (app == null) View(context) else addTile(index, app.label, app, compact)
+                    row.addView(view, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+                        if (col < columns - 1) marginEnd = dp(12)
+                    })
+                }
+                appArea.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                    if (offset + columns < HomeNavigation.PAGE_SIZE) bottomMargin = dp(if (compact) 5 else 12)
                 })
             }
-            appArea.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                if (offset + columns < HomeNavigation.PAGE_SIZE) bottomMargin = dp(if (compact) 5 else 12)
-            })
         }
         tiles[focus]?.view?.requestFocus()
         decorate()

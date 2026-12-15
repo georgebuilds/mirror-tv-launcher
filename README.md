@@ -40,7 +40,7 @@ The private Pilot workflow checks Settings, app return, reorder, offline profile
 
 The CI runner uses `./scripts/run-tv-emulator.sh` with the Android TV API and architecture. It creates a disposable AVD, runs the remote checks, and records verification captures on the private run.
 
-Hold OK on an app, release, and use the arrows to move it within the app area. Back cancels and a fresh OK saves. **Layout profile** in the control rail exports or previews an editable JSON file. See the [offline transfer, edit and undo guide](docs/knowledge/layout-profile.md).
+Hold OK on an app, release, and use the arrows to move it within the app area. Back cancels and a fresh OK saves. Open **All apps** in the control rail to launch any installed TV app or hide and show apps on Home without losing their original Home slots. **Layout profile** in the control rail exports or previews an editable JSON file. See the [offline transfer, edit and undo guide](docs/knowledge/layout-profile.md).
 
 ## Known Issues and Platform Compatibility
 

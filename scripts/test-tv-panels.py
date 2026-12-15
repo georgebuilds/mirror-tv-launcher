@@ -66,9 +66,11 @@ def assert_placement(side, placement="rail"):
     def bounds(label):
         return [int(x) for x in re.findall(r"\d+", by_label[label].get("bounds"))]
 
-    settings, control, app = (bounds(label) for label in (tv.SETTINGS_ROW, "Layout profile", layout.B))
+    settings, all_apps, control, app = (
+        bounds(label) for label in (tv.SETTINGS_ROW, tv.ALL_APPS_ROW, "Layout profile", layout.B)
+    )
     agenda, chips = (bounds(label) for label in ("Office agenda", "Office status"))
-    assert settings[3] <= control[1]
+    assert settings[3] <= all_apps[1] < all_apps[3] <= control[1]
     assert control[2] <= app[0] if side == "left" else control[0] >= app[2]
     if placement == "rail":
         assert control[3] <= agenda[1] < agenda[3] <= chips[1]
@@ -121,6 +123,8 @@ def run(server):
     layout.capture("right-grid-live-panels")
     key("DOWN")
     focus("Layout profile")
+    key("UP")
+    focus(tv.ALL_APPS_ROW)
     key("UP")
     focus(tv.SETTINGS_ROW)
     key("LEFT")
@@ -182,6 +186,9 @@ def run(server):
     key("LEFT")
     focus(tv.SETTINGS_ROW)
     key("DOWN")
+    focus(tv.ALL_APPS_ROW)
+    key("DOWN")
+    focus("Layout profile")
     key("DOWN")
     focus("Layout profile")
     key("RIGHT")

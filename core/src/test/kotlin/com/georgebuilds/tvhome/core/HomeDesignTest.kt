@@ -8,13 +8,22 @@ class HomeDesignTest {
     @Test fun railStaysReachableAndRemembersTheApp() {
         val grid = HomeNavigation(8, HomeLayout.GRID)
         assertEquals(HomeNavigation.SETTINGS, grid.step(3, 3, LEFT))
-        assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.PROFILE, 3, UP))
-        assertEquals(HomeNavigation.PROFILE, grid.step(HomeNavigation.SETTINGS, 3, DOWN))
+        assertEquals(HomeNavigation.ALL_APPS, grid.step(HomeNavigation.SETTINGS, 3, DOWN))
+        assertEquals(HomeNavigation.PROFILE, grid.step(HomeNavigation.ALL_APPS, 3, DOWN))
+        assertEquals(HomeNavigation.PROFILE, grid.step(HomeNavigation.PROFILE, 3, DOWN))
+        assertEquals(HomeNavigation.ALL_APPS, grid.step(HomeNavigation.PROFILE, 3, UP))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.ALL_APPS, 3, UP))
         assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.SETTINGS, 3, LEFT))
+        assertEquals(HomeNavigation.ALL_APPS, grid.step(HomeNavigation.ALL_APPS, 3, LEFT))
+        assertEquals(HomeNavigation.PROFILE, grid.step(HomeNavigation.PROFILE, 3, LEFT))
         assertEquals(0, grid.step(HomeNavigation.PROFILE, -1, RIGHT))
         assertEquals(4, grid.step(HomeNavigation.SETTINGS, 4, RIGHT))
+        assertEquals(4, grid.step(HomeNavigation.ALL_APPS, 4, RIGHT))
         assertEquals(7, grid.step(HomeNavigation.PROFILE, 20, RIGHT))
-        assertEquals(HomeNavigation.PROFILE, HomeNavigation(0, HomeLayout.GRID).step(HomeNavigation.PROFILE, 0, RIGHT))
+        val empty = HomeNavigation(0, HomeLayout.GRID)
+        assertEquals(HomeNavigation.SETTINGS, empty.step(HomeNavigation.SETTINGS, 0, RIGHT))
+        assertEquals(HomeNavigation.ALL_APPS, empty.step(HomeNavigation.ALL_APPS, 0, RIGHT))
+        assertEquals(HomeNavigation.PROFILE, empty.step(HomeNavigation.PROFILE, 0, RIGHT))
     }
 
     @Test fun rightRailFollowsActualAppEdges() {
@@ -23,11 +32,20 @@ class HomeDesignTest {
         assertEquals(2, grid.step(1, 1, RIGHT))
         assertEquals(HomeNavigation.SETTINGS, grid.step(2, 2, RIGHT))
         assertEquals(HomeNavigation.SETTINGS, grid.step(7, 7, RIGHT))
+        assertEquals(HomeNavigation.ALL_APPS, grid.step(HomeNavigation.SETTINGS, 7, DOWN))
+        assertEquals(HomeNavigation.PROFILE, grid.step(HomeNavigation.ALL_APPS, 7, DOWN))
+        assertEquals(HomeNavigation.ALL_APPS, grid.step(HomeNavigation.PROFILE, 7, UP))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.ALL_APPS, 7, UP))
+        assertEquals(HomeNavigation.ALL_APPS, grid.step(HomeNavigation.ALL_APPS, 7, RIGHT))
+        assertEquals(7, grid.step(HomeNavigation.ALL_APPS, 7, LEFT))
         assertEquals(7, grid.step(HomeNavigation.PROFILE, 7, LEFT))
         assertEquals(7, grid.move(7, RIGHT))
         val list = HomeNavigation(4, HomeLayout.LIST, RailPosition.RIGHT)
         assertEquals(HomeNavigation.SETTINGS, list.step(2, 2, RIGHT))
         assertEquals(2, list.step(HomeNavigation.SETTINGS, 2, LEFT))
+        assertEquals(2, list.step(HomeNavigation.ALL_APPS, 2, LEFT))
+        val emptyRight = HomeNavigation(0, HomeLayout.LIST, RailPosition.RIGHT)
+        assertEquals(HomeNavigation.ALL_APPS, emptyRight.step(HomeNavigation.ALL_APPS, 0, LEFT))
     }
 
     @Test fun gridChangesPagesAndClampsShortRows() {
@@ -106,7 +124,8 @@ class HomeDesignTest {
         val grid = HomeNavigation(8, HomeLayout.GRID)
         // Up from Device settings or top app row enters SETUP_PRIMARY only when card is visible.
         assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(HomeNavigation.SETTINGS, 0, UP, hasSetupCard = true))
-        assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.PROFILE, 0, UP, hasSetupCard = true))
+        assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.ALL_APPS, 0, UP, hasSetupCard = true))
+        assertEquals(HomeNavigation.ALL_APPS, grid.step(HomeNavigation.PROFILE, 0, UP, hasSetupCard = true))
         assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(0, 0, UP, hasSetupCard = true))
         assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(2, 2, UP, hasSetupCard = true))
         // Second row and page 2 still move up within apps instead of jumping to card.
@@ -125,9 +144,50 @@ class HomeDesignTest {
         // Down restores originating anchor or falls back to Device settings if app vanished.
         assertEquals(2, grid.step(HomeNavigation.SETUP_PRIMARY, 0, DOWN, hasSetupCard = true, cardOrigin = 2))
         assertEquals(2, grid.step(HomeNavigation.SETUP_SKIP, 0, DOWN, hasSetupCard = true, cardOrigin = 2))
+        assertEquals(HomeNavigation.ALL_APPS, grid.step(HomeNavigation.SETUP_PRIMARY, 0, DOWN, hasSetupCard = true, cardOrigin = HomeNavigation.ALL_APPS))
         assertEquals(HomeNavigation.PROFILE, grid.step(HomeNavigation.SETUP_PRIMARY, 0, DOWN, hasSetupCard = true, cardOrigin = HomeNavigation.PROFILE))
         assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.SETUP_PRIMARY, 0, DOWN, hasSetupCard = true, cardOrigin = HomeNavigation.SETTINGS))
         assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.SETUP_SKIP, 0, DOWN, hasSetupCard = true, cardOrigin = 99))
         assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.SETUP_PRIMARY, 0, DOWN, hasSetupCard = true, cardOrigin = -10))
+    }
+
+    @Test fun hiddenMaskFiltersVisibleAppsTogglesAndMergesAcrossVersions() {
+        val profile = HomeProfile(
+            order = listOf("a", "b", "c", "absent"),
+            hidden = setOf("b", "absent"),
+        )
+        assertEquals(listOf("a", "c"), profile.visibleIds(listOf("a", "b", "c")))
+        assertEquals(setOf("b", "absent", "c"), profile.toggleHidden("c"))
+        assertEquals(setOf("absent"), profile.toggleHidden("b"))
+
+        // Reordering visible Home apps via mergeOrder preserves hidden and unavailable slots in order.
+        val reordered = ProfileImport(listOf("c", "a"), null).mergeOrder(profile, listOf("c", "a"))
+        assertEquals(listOf("c", "b", "a", "absent"), reordered)
+
+        // v1 import clears hidden even if caller passed a non-empty hidden list.
+        val v1 = ProfileImport(listOf("c", "a"), null, hidden = listOf("a")).propose(profile, listOf("a", "b", "c"))
+        assertEquals(emptySet(), v1.hidden)
+
+        // v2 import clears hidden (v2 has no hidden entries).
+        val v2 = ProfileImport(listOf("a", "b"), HomeAppearance(HomeTheme.HEARTH)).propose(profile, listOf("a", "b", "c"))
+        assertEquals(emptySet(), v2.hidden)
+
+        // v3 without hidden clears hidden; v3 with hidden overlapping order and unavailable IDs preserves both.
+        val v3NoHidden = ProfileImport(listOf("a", "b", "c"), HomeAppearance()).propose(profile, listOf("a", "b", "c"))
+        assertEquals(emptySet(), v3NoHidden.hidden)
+
+        val v3WithHidden = ProfileImport(
+            order = listOf("a", "b", "c"),
+            appearance = HomeAppearance(),
+            hidden = listOf("b", "missing"),
+        ).propose(HomeProfile(), listOf("a", "b", "c"))
+        assertEquals(listOf("a", "b", "c"), v3WithHidden.order)
+        assertEquals(setOf("b", "missing"), v3WithHidden.hidden)
+        assertEquals(listOf("a", "c"), v3WithHidden.visibleIds(listOf("a", "b", "c")))
+
+        // Empty-Home state distinction.
+        assertEquals(HomeEmptyState.NO_APPS_INSTALLED, HomeEmptyState.of(installedCount = 0, visibleCount = 0))
+        assertEquals(HomeEmptyState.ALL_APPS_HIDDEN, HomeEmptyState.of(installedCount = 3, visibleCount = 0))
+        assertEquals(HomeEmptyState.NONE, HomeEmptyState.of(installedCount = 3, visibleCount = 2))
     }
 }

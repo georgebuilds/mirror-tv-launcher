@@ -49,22 +49,49 @@ data class HomeAppearance(
     val panelPlacement: PanelPlacement = PanelPlacement.TOP,
 )
 
+enum class HomeEmptyState {
+    NONE,
+    NO_APPS_INSTALLED,
+    ALL_APPS_HIDDEN;
+
+    companion object {
+        fun of(installedCount: Int, visibleCount: Int): HomeEmptyState = when {
+            installedCount <= 0 -> NO_APPS_INSTALLED
+            visibleCount <= 0 -> ALL_APPS_HIDDEN
+            else -> NONE
+        }
+    }
+}
+
 data class HomeProfile(
     val order: List<String> = emptyList(),
     val appearance: HomeAppearance = HomeAppearance(),
     val panels: List<HookPanel> = emptyList(),
-)
+    val hidden: Set<String> = emptySet(),
+) {
+    fun visibleIds(orderedInstalledIds: List<String>): List<String> =
+        orderedInstalledIds.filterNot { it in hidden }
 
-data class ProfileImport(val order: List<String>, val appearance: HomeAppearance?, val panels: List<HookPanel> = emptyList()) {
+    fun toggleHidden(id: String): Set<String> =
+        if (id in hidden) hidden - id else hidden + id
+}
+
+data class ProfileImport(
+    val order: List<String>,
+    val appearance: HomeAppearance?,
+    val panels: List<HookPanel> = emptyList(),
+    val hidden: List<String> = emptyList(),
+) {
     fun propose(active: HomeProfile, installedIds: List<String>): HomeProfile {
         return HomeProfile(
-            mergeOrder(active, installedIds),
-            appearance ?: HomeAppearance(
+            order = mergeOrder(active, installedIds),
+            appearance = appearance ?: HomeAppearance(
                 theme = active.appearance.theme,
                 colorMode = active.appearance.colorMode,
                 layout = active.appearance.layout,
             ),
-            panels,
+            panels = panels,
+            hidden = if (appearance == null) emptySet() else hidden.toSet(),
         )
     }
 

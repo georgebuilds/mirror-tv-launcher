@@ -21,6 +21,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.georgebuilds.tvhome.core.HiddenAppsDiff
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeNavigation
@@ -30,6 +31,7 @@ import com.georgebuilds.tvhome.core.HomeRoleState
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.NativeSetupTarget
 import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.SessionUndo
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -69,14 +71,34 @@ class ProfileScreen : Activity() {
         val before: List<Target>,
         val after: List<Target>,
         val unavailable: List<String>,
+        val installed: List<Target> = (before + after).distinctBy { it.key },
+        val hiddenDiff: HiddenAppsDiff = HiddenAppsDiff.compute(
+            currentHidden = current.hidden,
+            proposedHidden = proposed.hidden,
+            installedIds = installed.mapTo(hashSetOf()) { it.key },
+        ),
     ) {
         fun matches(other: Proposal): Boolean =
-            current == other.current && proposed == other.proposed && unavailable == other.unavailable &&
+            current == other.current && proposed == other.proposed &&
+                unavailable == other.unavailable &&
+                hiddenDiff.unavailableHidden == other.hiddenDiff.unavailableHidden &&
+                installed.map { it.key to it.label } == other.installed.map { it.key to it.label } &&
                 before.map { it.key to it.label } == other.before.map { it.key to it.label }
 
         private val ranks = before.mapIndexed { index, app -> app.key to index + 1 }.toMap()
-        private val duplicates = before.groupingBy { it.label }.eachCount()
-        val pageCount = ((after.size + unavailable.size - 1).coerceAtLeast(0) / HomeNavigation.PAGE_SIZE) + 1
+        private val duplicates = installed.groupingBy { it.label }.eachCount()
+        private val labelByKey = installed.associate { it.key to it.label }
+        private val unavailableHidden = hiddenDiff.unavailableHidden
+        private val totalItems = after.size + unavailable.size + unavailableHidden.size
+        val pageCount = ((totalItems - 1).coerceAtLeast(0) / HomeNavigation.PAGE_SIZE) + 1
+
+        private fun displayName(key: String): String {
+            val label = labelByKey[key] ?: return key
+            return if (duplicates[label] != 1) "$label ($key)" else label
+        }
+
+        private fun formatAppList(ids: List<String>): String =
+            ids.map(::displayName).sorted().joinToString(", ")
 
         private fun panelHeader(panel: HookPanel, status: String? = null): String = buildString {
             append("• ${panel.title} · ${panel.template.value} · GET every ${panel.refreshSeconds}s")
@@ -136,6 +158,27 @@ class ProfileScreen : Activity() {
                 unchanged += "App order"
             }
 
+            if (hiddenDiff.changed) {
+                changes += buildString {
+                    append("• Hidden apps: ${current.hidden.size} -> ${proposed.hidden.size}")
+                    if (hiddenDiff.newlyHiddenInstalled.isNotEmpty()) {
+                        append("\n  Hide on Home: ${formatAppList(hiddenDiff.newlyHiddenInstalled)}")
+                    }
+                    if (hiddenDiff.newlyHiddenUnavailable.isNotEmpty()) {
+                        append("\n  Hide (not installed): ${hiddenDiff.newlyHiddenUnavailable.joinToString(", ")}")
+                    }
+                    if (hiddenDiff.newlyShownInstalled.isNotEmpty()) {
+                        append("\n  Show on Home: ${formatAppList(hiddenDiff.newlyShownInstalled)}")
+                    }
+                    if (hiddenDiff.newlyShownUnavailable.isNotEmpty()) {
+                        append("\n  Stop hiding (not installed): ${hiddenDiff.newlyShownUnavailable.joinToString(", ")}")
+                    }
+                }
+            } else {
+                val hiddenLabel = if (proposed.hidden.isEmpty()) "None" else proposed.hidden.size.toString()
+                unchanged += "Hidden apps ($hiddenLabel)"
+            }
+
             if (changes.isEmpty()) {
                 appendLine("This file matches the current TV layout.")
             } else {
@@ -157,20 +200,39 @@ class ProfileScreen : Activity() {
             }
 
             appendLine()
-            if (after.isEmpty()) appendLine("No TV apps installed.")
+            if (after.isEmpty()) {
+                if (installed.isEmpty()) {
+                    appendLine("No TV apps installed.")
+                } else {
+                    appendLine("All ${installed.size} installed apps will be hidden from Home. They remain available in All apps.")
+                }
+            }
             val first = page * HomeNavigation.PAGE_SIZE
-            val end = minOf(first + HomeNavigation.PAGE_SIZE, after.size + unavailable.size)
+            val end = minOf(first + HomeNavigation.PAGE_SIZE, totalItems)
             if (first < after.size) appendLine("Proposed order")
             for (index in first until minOf(end, after.size)) {
                 val app = after[index]
                 append("${index + 1}. ${app.label}")
                 if (duplicates[app.label] != 1) append(" (${app.key})")
-                if (ranks[app.key] != index + 1) append("  (was ${ranks[app.key]})")
+                val priorRank = ranks[app.key]
+                when {
+                    priorRank == null && app.key in current.hidden -> append("  (was hidden)")
+                    priorRank != null && priorRank != index + 1 -> append("  (was $priorRank)")
+                }
                 appendLine()
             }
-            if (end > after.size) {
+            val orderUnavailableStart = after.size
+            val orderUnavailableEnd = after.size + unavailable.size
+            val orderStart = maxOf(first, orderUnavailableStart)
+            val orderEnd = minOf(end, orderUnavailableEnd)
+            if (orderStart < orderEnd) {
                 appendLine("Unavailable:")
-                for (index in maxOf(first, after.size) until end) appendLine(unavailable[index - after.size])
+                for (index in orderStart until orderEnd) appendLine(unavailable[index - orderUnavailableStart])
+            }
+            val hiddenStart = maxOf(first, orderUnavailableEnd)
+            if (hiddenStart < end) {
+                appendLine("Unavailable hidden:")
+                for (index in hiddenStart until end) appendLine(unavailableHidden[index - orderUnavailableEnd])
             }
         }.trimEnd()
     }
@@ -483,7 +545,7 @@ class ProfileScreen : Activity() {
         val expected = currentProfile
         val start = sessionStart ?: expected
         val nextProfile = expected.copy(appearance = nextAppearance)
-        val undoTarget = if (nextProfile == start) sessionUndo else start
+        val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
         busy = true
         io.execute {
             val result = runCatching {
@@ -649,10 +711,27 @@ class ProfileScreen : Activity() {
     private fun proposal(imported: ProfileImport?): Proposal {
         val current = store.active()
         val catalog = readApps(artwork = true)
-        val before = catalog.orderedBy(current.order)
-        val installed = before.map { it.key }
-        val proposed = imported?.propose(current, installed) ?: HomeProfile()
-        return Proposal(current, proposed, before, catalog.orderedBy(proposed.order), imported?.order.orEmpty() - installed.toSet())
+        val orderedBefore = catalog.orderedBy(current.order)
+        val installedIds = orderedBefore.map { it.key }
+        val proposed = imported?.propose(current, installedIds) ?: HomeProfile()
+        val orderedAfter = catalog.orderedBy(proposed.order)
+        val beforeVisible = orderedBefore.filterNot { it.key in current.hidden }
+        val afterVisible = orderedAfter.filterNot { it.key in proposed.hidden }
+        val installedSet = installedIds.toSet()
+        return Proposal(
+            current = current,
+            proposed = proposed,
+            before = beforeVisible,
+            after = afterVisible,
+            unavailable = imported?.order.orEmpty() - installedSet,
+            installed = orderedBefore,
+            hiddenDiff = HiddenAppsDiff.compute(
+                currentHidden = current.hidden,
+                proposedHidden = proposed.hidden,
+                installedIds = installedSet,
+                importedHiddenOrder = imported?.hidden.orEmpty(),
+            ),
+        )
     }
 
     private fun showReview(
@@ -763,14 +842,31 @@ class ProfileScreen : Activity() {
         val home = HomeView(this)
         val layout = candidate.proposed.appearance.layout
         val nav = HomeNavigation(candidate.after.size, layout, candidate.proposed.appearance.railPosition)
+        val installedCount = candidate.installed.size
+        val hiddenInstalledCount = (installedCount - candidate.after.size).coerceAtLeast(0)
         var lastApp = 0
         var page = 0
         fun show(index: Int) {
             if (index >= 0) page = index / HomeNavigation.PAGE_SIZE
-            home.show(candidate.after, candidate.proposed.appearance, page, index, false,
-                "Preview only. Press Back to return to review.", preview = true, panels = candidate.proposed.panels)
+            home.show(
+                apps = candidate.after,
+                appearance = candidate.proposed.appearance,
+                page = page,
+                selected = index,
+                isMoving = false,
+                message = "Preview only. Press Back to return to review.",
+                preview = true,
+                panels = candidate.proposed.panels,
+                installedCount = installedCount,
+                hiddenInstalledCount = hiddenInstalledCount,
+            )
         }
-        show(if (candidate.after.isEmpty()) HomeNavigation.SETTINGS else 0)
+        val initialFocus = when {
+            candidate.after.isNotEmpty() -> 0
+            installedCount > 0 -> HomeNavigation.ALL_APPS
+            else -> HomeNavigation.SETTINGS
+        }
+        show(initialFocus)
         dialog.setContentView(home)
         dialog.setOnKeyListener { _, key, event ->
             val direction = when (key) {

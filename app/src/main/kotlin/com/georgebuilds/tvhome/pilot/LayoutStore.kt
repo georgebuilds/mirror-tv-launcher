@@ -126,6 +126,21 @@ internal class LayoutStore(context: Context) {
         }
     }
 
+    fun saveHidden(
+        expected: HomeProfile,
+        hidden: Set<String>,
+        undoTarget: HomeProfile?,
+    ): Result = transaction {
+        val current = read()
+        val next = current.active.copy(hidden = hidden)
+        when {
+            expected != current.active -> Result.CHANGED
+            next == current.active && undoTarget == current.undo -> Result.SAVED
+            write(Snapshot(next, undoTarget)) -> Result.SAVED
+            else -> Result.FAILED
+        }
+    }
+
     fun undo(): Boolean = transaction {
         val previous = read().undo
         previous != null && write(Snapshot(previous, null))
