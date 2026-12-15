@@ -18,6 +18,7 @@ import com.georgebuilds.tvhome.core.LanTransferAuth
 import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.QrCode
 import com.georgebuilds.tvhome.core.SelectedLanAddress
+import com.georgebuilds.tvhome.core.TransferPhase
 import java.io.IOException
 import java.net.InetAddress
 import java.security.SecureRandom
@@ -77,8 +78,8 @@ internal class LanTransferDialog(
     private var interfaces: List<SelectedLanAddress> = emptyList()
     private var interfaceIndex: Int = 0
     private var activeServer: LanTransferServer? = null
-    private var sessionGen: Int = 0
-    private var dismissed: Boolean = false
+    @Volatile private var sessionGen: Int = 0
+    @Volatile private var dismissed: Boolean = false
     private var handoff: Boolean = false
 
     private val tickRunnable = object : Runnable {
@@ -86,14 +87,23 @@ internal class LanTransferDialog(
             val server = activeServer ?: return
             if (dismissed) return
             val now = System.currentTimeMillis()
-            if (server.session.checkExpiry(now)) {
-                stopActiveServer()
-                transitionTo(UiState.EXPIRED, focusId = R.id.lan_transfer_rotate)
-                return
+            server.session.checkExpiry(now)
+            when (server.session.phase()) {
+                TransferPhase.LISTENING -> {
+                    val remaining = server.session.remainingMs(now)
+                    updateCountdownPill(remaining)
+                    mainHandler.postDelayed(this, minOf(TICK_INTERVAL_MS, remaining.coerceAtLeast(1_000L)))
+                }
+                TransferPhase.LOCKED -> {
+                    stopActiveServer()
+                    transitionTo(UiState.LOCKED, focusId = R.id.lan_transfer_rotate)
+                }
+                TransferPhase.EXPIRED, TransferPhase.CLOSED -> {
+                    stopActiveServer()
+                    transitionTo(UiState.EXPIRED, focusId = R.id.lan_transfer_rotate)
+                }
+                TransferPhase.HANDOFF -> Unit
             }
-            val remaining = server.session.remainingMs(now)
-            updateCountdownPill(remaining)
-            mainHandler.postDelayed(this, minOf(TICK_INTERVAL_MS, remaining.coerceAtLeast(1_000L)))
         }
     }
 
@@ -304,7 +314,7 @@ internal class LanTransferDialog(
             val found = LanInterfaces.discover()
             if (found.isEmpty()) {
                 activity.runOnUiThread {
-                    if (dismissed || generation != sessionGen) return@runOnUiThread
+                    if (dismissed || generation != sessionGen || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                     interfaces = emptyList()
                     interfaceIndex = 0
                     transitionTo(UiState.OFFLINE, focusId = R.id.lan_transfer_rotate)
@@ -385,7 +395,7 @@ internal class LanTransferDialog(
 
             if (created == null) {
                 activity.runOnUiThread {
-                    if (dismissed || generation != sessionGen) return@runOnUiThread
+                    if (dismissed || generation != sessionGen || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                     interfaces = emptyList()
                     interfaceIndex = 0
                     transitionTo(UiState.OFFLINE, focusId = R.id.lan_transfer_rotate)
@@ -395,8 +405,8 @@ internal class LanTransferDialog(
 
             val qrMatrix = QrCode.encodeByteModeM(created.qrUrl)
             activity.runOnUiThread {
-                if (dismissed || generation != sessionGen) {
-                    io.execute { created.close() }
+                if (dismissed || generation != sessionGen || activity.isFinishing || activity.isDestroyed) {
+                    closeServerAsync(created)
                     return@runOnUiThread
                 }
                 interfaces = found
@@ -412,7 +422,11 @@ internal class LanTransferDialog(
     private fun stopActiveServer() {
         val current = activeServer ?: return
         activeServer = null
-        Thread({ current.close() }, "mirror-lan-close").apply { isDaemon = true }.start()
+        closeServerAsync(current)
+    }
+
+    private fun closeServerAsync(server: LanTransferServer) {
+        Thread({ server.close() }, "mirror-lan-close").apply { isDaemon = true }.start()
     }
 
     private fun transitionTo(nextState: UiState, focusId: Int) {

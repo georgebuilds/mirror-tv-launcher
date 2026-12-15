@@ -165,7 +165,7 @@ internal class LanTransferServer(
                     serverSocket.accept()
                 } catch (_: SocketTimeoutException) {
                     if (session.checkExpiry(nowMs())) {
-                        closeServerSockets()
+                        shutdownAfterTerminal(notifyLocked = false)
                         break
                     }
                     continue
@@ -227,11 +227,16 @@ internal class LanTransferServer(
 
             when (val action = LanTransferHttp.evaluateHead(head, allowedHost, session, webTokens, nowMs())) {
                 is RouteAction.Respond -> {
-                    if (action.shouldCloseServer) closeServerSockets()
-                    writeResponse(socket, output, action.response)
                     if (action.shouldCloseServer) {
-                        val locked = session.phase() == TransferPhase.LOCKED
-                        shutdownAfterTerminal(notifyLocked = locked)
+                        closeServerSockets()
+                        try {
+                            writeResponse(socket, output, action.response)
+                        } finally {
+                            val locked = session.phase() == TransferPhase.LOCKED
+                            shutdownAfterTerminal(notifyLocked = locked)
+                        }
+                    } else {
+                        writeResponse(socket, output, action.response)
                     }
                 }
                 RouteAction.ExportProfile -> {
@@ -252,10 +257,15 @@ internal class LanTransferServer(
                         is BodyReadResult.Error -> writeResponse(socket, output, body.response)
                         is BodyReadResult.Ok -> {
                             val result = LanTransferHttp.handleUnlockBody(body.bytes, allowedHost, session, webTokens, nowMs())
-                            if (result.shouldCloseServer) closeServerSockets()
-                            writeResponse(socket, output, result.response)
                             if (result.shouldCloseServer) {
-                                shutdownAfterTerminal(notifyLocked = session.phase() == TransferPhase.LOCKED)
+                                closeServerSockets()
+                                try {
+                                    writeResponse(socket, output, result.response)
+                                } finally {
+                                    shutdownAfterTerminal(notifyLocked = session.phase() == TransferPhase.LOCKED)
+                                }
+                            } else {
+                                writeResponse(socket, output, result.response)
                             }
                         }
                     }
@@ -287,8 +297,11 @@ internal class LanTransferServer(
             val keepOpen = session.recordValidationError(nowMs())
             if (!keepOpen) closeServerSockets()
             listener.onValidationError(reason)
-            writeResponse(socket, output, LanTransferHttp.jsonError(400, "Bad Request", reason))
-            if (!keepOpen) shutdownAfterTerminal(notifyLocked = false)
+            try {
+                writeResponse(socket, output, LanTransferHttp.jsonError(400, "Bad Request", reason))
+            } finally {
+                if (!keepOpen) shutdownAfterTerminal(notifyLocked = false)
+            }
             return
         }
 
@@ -299,10 +312,13 @@ internal class LanTransferServer(
 
         // Close listening sockets before flushing 200 OK so immediate follow-up connects see ConnectionRefused.
         closeServerSockets()
-        writeResponse(socket, output, LanTransferHttp.jsonOk("Sent to TV for review."))
-        closed = true
-        workers.shutdown()
-        listener.onProfileReceived(imported)
+        try {
+            writeResponse(socket, output, LanTransferHttp.jsonOk("Sent to TV for review."))
+        } finally {
+            closed = true
+            workers.shutdown()
+            listener.onProfileReceived(imported)
+        }
     }
 
     private fun writeResponse(socket: Socket, output: java.io.OutputStream, response: com.georgebuilds.tvhome.core.HttpResponse) {
@@ -403,27 +419,36 @@ internal class LanTransferServer(
                 bind(InetSocketAddress(address, port), BACKLOG)
             }
 
-        private fun bindSockets(
+        internal fun bindSockets(
             ipv4: Inet4Address,
             isLoopback: Boolean,
             enableDebugLoopbackBridge: Boolean,
+            openSocket: (InetAddress, Int) -> ServerSocket = ::openServerSocket,
         ): Pair<ServerSocket, ServerSocket?> {
             if (!enableDebugLoopbackBridge || isLoopback) {
-                return openServerSocket(ipv4, 0) to null
+                return openSocket(ipv4, 0) to null
             }
             var main: ServerSocket? = null
-            repeat(BRIDGE_PORT_RETRIES) {
-                val candidate = openServerSocket(ipv4, 0)
-                val bridge = try {
-                    openServerSocket(IPV4_LOOPBACK, candidate.localPort)
-                } catch (_: IOException) {
-                    null
+            try {
+                repeat(BRIDGE_PORT_RETRIES) {
+                    val candidate = openSocket(ipv4, 0)
+                    val bridge = try {
+                        openSocket(IPV4_LOOPBACK, candidate.localPort)
+                    } catch (_: IOException) {
+                        null
+                    }
+                    if (bridge != null) {
+                        main?.let(::closeQuietly)
+                        return candidate to bridge
+                    }
+                    main?.let(::closeQuietly)
+                    main = candidate
                 }
-                if (bridge != null) return candidate to bridge
+            } catch (e: IOException) {
                 main?.let(::closeQuietly)
-                main = candidate
+                throw e
             }
-            return (main ?: openServerSocket(ipv4, 0)) to null
+            return (main ?: openSocket(ipv4, 0)) to null
         }
 
         private fun closeQuietly(closeable: Closeable) {
