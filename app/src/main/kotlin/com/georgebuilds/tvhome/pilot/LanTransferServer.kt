@@ -211,7 +211,7 @@ internal class LanTransferServer(
 
             val head = when (val parsed = LanTransferHttp.readRequestHead(input)) {
                 is HeadParseResult.Error -> {
-                    writeResponse(output, parsed.response)
+                    writeResponse(socket, output, parsed.response)
                     return
                 }
                 is HeadParseResult.Ok -> parsed.head
@@ -228,7 +228,7 @@ internal class LanTransferServer(
             when (val action = LanTransferHttp.evaluateHead(head, allowedHost, session, webTokens, nowMs())) {
                 is RouteAction.Respond -> {
                     if (action.shouldCloseServer) closeServerSockets()
-                    writeResponse(output, action.response)
+                    writeResponse(socket, output, action.response)
                     if (action.shouldCloseServer) {
                         val locked = session.phase() == TransferPhase.LOCKED
                         shutdownAfterTerminal(notifyLocked = locked)
@@ -236,12 +236,12 @@ internal class LanTransferServer(
                 }
                 RouteAction.ExportProfile -> {
                     if (!session.recordDownload(nowMs())) {
-                        writeResponse(output, LanTransferHttp.unavailableResponse(session.phase()))
+                        writeResponse(socket, output, LanTransferHttp.unavailableResponse(session.phase()))
                         return
                     }
                     val bytes = exportProfile()
                     listener.onDownloaded(session.downloadedCount())
-                    writeResponse(output, LanTransferHttp.profileDownloadResponse(bytes))
+                    writeResponse(socket, output, LanTransferHttp.profileDownloadResponse(bytes))
                 }
                 is RouteAction.ReadUnlockBody -> {
                     if (action.expectContinue) {
@@ -249,11 +249,11 @@ internal class LanTransferServer(
                         output.flush()
                     }
                     when (val body = LanTransferHttp.readBody(input, action.framing, action.contentLength, LanTransferHttp.MAX_UNLOCK_BODY_BYTES)) {
-                        is BodyReadResult.Error -> writeResponse(output, body.response)
+                        is BodyReadResult.Error -> writeResponse(socket, output, body.response)
                         is BodyReadResult.Ok -> {
                             val result = LanTransferHttp.handleUnlockBody(body.bytes, allowedHost, session, webTokens, nowMs())
                             if (result.shouldCloseServer) closeServerSockets()
-                            writeResponse(output, result.response)
+                            writeResponse(socket, output, result.response)
                             if (result.shouldCloseServer) {
                                 shutdownAfterTerminal(notifyLocked = session.phase() == TransferPhase.LOCKED)
                             }
@@ -266,8 +266,8 @@ internal class LanTransferServer(
                         output.flush()
                     }
                     when (val body = LanTransferHttp.readBody(input, action.framing, action.contentLength, LanTransferHttp.MAX_PROFILE_BODY_BYTES)) {
-                        is BodyReadResult.Error -> writeResponse(output, body.response)
-                        is BodyReadResult.Ok -> handleProfileUpload(output, body.bytes)
+                        is BodyReadResult.Error -> writeResponse(socket, output, body.response)
+                        is BodyReadResult.Ok -> handleProfileUpload(socket, output, body.bytes)
                     }
                 }
             }
@@ -279,7 +279,7 @@ internal class LanTransferServer(
         }
     }
 
-    private fun handleProfileUpload(output: java.io.OutputStream, body: ByteArray) {
+    private fun handleProfileUpload(socket: Socket, output: java.io.OutputStream, body: ByteArray) {
         val imported = try {
             parseProfile(body)
         } catch (error: Exception) {
@@ -287,27 +287,39 @@ internal class LanTransferServer(
             val keepOpen = session.recordValidationError(nowMs())
             if (!keepOpen) closeServerSockets()
             listener.onValidationError(reason)
-            writeResponse(output, LanTransferHttp.jsonError(400, "Bad Request", reason))
+            writeResponse(socket, output, LanTransferHttp.jsonError(400, "Bad Request", reason))
             if (!keepOpen) shutdownAfterTerminal(notifyLocked = false)
             return
         }
 
         if (!session.tryClaimHandoff(nowMs())) {
-            writeResponse(output, LanTransferHttp.unavailableResponse(session.phase()))
+            writeResponse(socket, output, LanTransferHttp.unavailableResponse(session.phase()))
             return
         }
 
         // Close listening sockets before flushing 200 OK so immediate follow-up connects see ConnectionRefused.
         closeServerSockets()
-        writeResponse(output, LanTransferHttp.jsonOk("Sent to TV for review."))
+        writeResponse(socket, output, LanTransferHttp.jsonOk("Sent to TV for review."))
         closed = true
         workers.shutdown()
         listener.onProfileReceived(imported)
     }
 
-    private fun writeResponse(output: java.io.OutputStream, response: com.georgebuilds.tvhome.core.HttpResponse) {
+    private fun writeResponse(socket: Socket, output: java.io.OutputStream, response: com.georgebuilds.tvhome.core.HttpResponse) {
         output.write(LanTransferHttp.serializeResponse(response))
         output.flush()
+        try {
+            socket.shutdownOutput()
+            val rawIn = socket.getInputStream()
+            val sink = ByteArray(1024)
+            var drained = 0
+            while (drained < DRAIN_CAP_BYTES && rawIn.available() > 0) {
+                val n = rawIn.read(sink)
+                if (n <= 0) break
+                drained += n
+            }
+        } catch (_: IOException) {
+        }
     }
 
     private fun closeServerSockets() {
@@ -379,6 +391,7 @@ internal class LanTransferServer(
         private const val WORKER_THREADS = 2
         private const val QUEUE_CAPACITY = 4
         private const val BRIDGE_PORT_RETRIES = 3
+        private const val DRAIN_CAP_BYTES = 8 * 1024
 
         internal val IPV4_LOOPBACK: Inet4Address =
             InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)) as Inet4Address
