@@ -1,0 +1,176 @@
+package com.georgebuilds.tvhome.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+class LanTransferEditorRoutesTest {
+    private val host = "192.168.1.42:49152"
+    private val creds = LanCredentials("k9Xm2vQp8Lz4wR7nJ3cB1A", "K7M4P9W2", "K7M4-P9W2")
+    private val tokens = WebThemeTokens(
+        isDark = true,
+        bg = "#0B0F1A",
+        surface = "#141A2A",
+        art = "#1F2640",
+        border = "#1F2640",
+        text = "#E4E8F2",
+        secondary = "#8A93A8",
+        ring = "#9DB2DC",
+        accentDeep = "#B5C5E5",
+        accentText = "#0B0F1A",
+        success = "#88B595",
+        danger = "#D17869",
+        warning = "#DCB073",
+    )
+    private val model = EditorModel(
+        entries = listOf(EditorEntry("a.b/.C", "Movies", "Movies", EditorEntryKind.APP)),
+        baseJson = """{"version":3,"order":["a.b/.C"]}""",
+        palettes = mapOf("lumen-dark" to tokens),
+    )
+
+    private fun newSession(expiresAtMs: Long = 300_000L) =
+        LanTransferSession(creds, "192.168.1.42", 49152, expiresAtMs)
+
+    private fun route(
+        session: LanTransferSession,
+        method: String,
+        target: String,
+        nowMs: Long = 1_000L,
+        headers: Map<String, String> = emptyMap(),
+        assets: EditorAssets? = EditorAssets.bundled,
+    ): RouteAction = LanTransferHttp.evaluateHead(
+        HttpRequestHead(method, target, "HTTP/1.1", mapOf("host" to host) + headers),
+        host,
+        session,
+        tokens,
+        nowMs,
+        assets,
+    )
+
+    private fun respond(action: RouteAction): RouteAction.Respond = assertIs<RouteAction.Respond>(action)
+
+    private fun text(response: HttpResponse) = response.body.toString(Charsets.UTF_8)
+
+    @Test
+    fun onlyTheCodePageLetsItsFormNameItsOrigin() {
+        val session = newSession()
+        assertEquals("same-origin", respond(route(session, "GET", "/")).response.referrerPolicy)
+        val wrong = LanTransferHttp.handleUnlockBody("code=AAAAAAAA".toByteArray(), host, session, tokens, 1_000L)
+        assertEquals("same-origin", wrong.response.referrerPolicy)
+        assertEquals("no-referrer", respond(route(session, "GET", "/t/${creds.token}")).response.referrerPolicy)
+
+        // The check itself is unchanged: a form that sends no usable origin is still refused.
+        val form = mapOf("origin" to "null", "content-type" to "application/x-www-form-urlencoded")
+        assertEquals(403, respond(route(session, "POST", "/unlock", headers = form)).response.status)
+    }
+
+    @Test
+    fun editorModelNeedsTheTokenAndGet() {
+        val session = newSession()
+        assertEquals(RouteAction.SendEditorModel, route(session, "GET", "/t/${creds.token}/editor.json"))
+        assertEquals(405, respond(route(session, "POST", "/t/${creds.token}/editor.json")).response.status)
+        assertEquals(403, respond(route(session, "GET", "/t/wrong/editor.json")).response.status)
+        assertEquals(1, session.authFailures())
+        // Naming the model does not extend the session; answering it does.
+        assertEquals(300_000L, session.expiresAtMs)
+        assertEquals(410, respond(route(session, "GET", "/t/${creds.token}/editor.json", nowMs = 300_000L)).response.status)
+    }
+
+    @Test
+    fun keepaliveExtendsTheSessionAndReportsTheTimeLeft() {
+        val session = newSession()
+        session.recordEditor("192.168.1.20")
+        val alive = respond(route(session, "POST", "/t/${creds.token}/keepalive", nowMs = 240_000L))
+        assertEquals(200, alive.response.status)
+        assertEquals("""{"remainingMs":300000,"capMs":960000,"devices":1}""", text(alive.response))
+        assertEquals(540_000L, session.expiresAtMs)
+
+        assertEquals(405, respond(route(session, "GET", "/t/${creds.token}/keepalive")).response.status)
+        assertEquals(403, respond(route(session, "POST", "/t/wrong/keepalive")).response.status)
+        assertEquals(
+            403,
+            respond(
+                route(session, "POST", "/t/${creds.token}/keepalive", headers = mapOf("sec-fetch-site" to "cross-site")),
+            ).response.status,
+        )
+        assertEquals(410, respond(route(session, "POST", "/t/${creds.token}/keepalive", nowMs = 900_000L)).response.status)
+    }
+
+    @Test
+    fun otherPathsUnderTheTokenStillCountAsStrikes() {
+        val session = newSession()
+        assertEquals(403, respond(route(session, "GET", "/t/${creds.token}/editor")).response.status)
+        assertEquals(1, session.authFailures())
+    }
+
+    @Test
+    fun loadingTheModelCountsThePhoneAndRestartsTheWindow() {
+        val session = newSession()
+        val first = LanTransferHttp.editorModelResponse(model, "192.168.1.20", session, 200_000L)
+        assertEquals(200, first.response.status)
+        assertTrue(first.devicesChanged)
+        assertTrue(text(first.response).contains("\"session\":{\"remainingMs\":300000,\"capMs\":1000000,\"devices\":1}"))
+        assertEquals(500_000L, session.expiresAtMs)
+
+        val again = LanTransferHttp.editorModelResponse(model, "192.168.1.20", session, 200_000L)
+        assertFalse(again.devicesChanged)
+
+        val late = LanTransferHttp.editorModelResponse(model, "192.168.1.21", session, 500_000L)
+        assertEquals(410, late.response.status)
+        assertFalse(late.devicesChanged)
+        assertEquals(1, session.editorCount())
+    }
+
+    @Test
+    fun editorPageIsServedWithOrWithoutItsSources() {
+        val page = respond(route(newSession(), "GET", "/t/${creds.token}"))
+        assertEquals(200, page.response.status)
+        assertEquals(LanTransferHttp.HTML_CSP, page.response.extraHeaders["Content-Security-Policy"])
+        assertTrue(text(page.response).contains("MirrorEditorView.start"))
+
+        val fallback = respond(route(newSession(), "GET", "/t/${creds.token}", assets = null))
+        assertEquals(200, fallback.response.status)
+        assertTrue(text(fallback.response).contains("The editor could not be loaded."))
+        assertEquals(405, respond(route(newSession(), "POST", "/t/${creds.token}")).response.status)
+    }
+
+    @Test
+    fun browserPagesExplainAnEndedOrClosedSession() {
+        val expired = newSession(expiresAtMs = 500L)
+        for ((method, target) in listOf("GET" to "/", "POST" to "/unlock", "GET" to "/t/${creds.token}")) {
+            val response = respond(route(expired, method, target)).response
+            assertEquals(410, response.status, target)
+            assertTrue(text(response).contains("This session has ended."), target)
+        }
+        val unlockLate = LanTransferHttp.handleUnlockBody("code=K7M4P9W2".toByteArray(), host, expired, tokens, 1_000L)
+        assertEquals(410, unlockLate.response.status)
+        assertTrue(text(unlockLate.response).contains("<h2>Session ended</h2>"))
+
+        val handedOff = newSession()
+        assertTrue(handedOff.tryClaimHandoff(1L))
+        assertEquals(409, respond(route(handedOff, "GET", "/t/${creds.token}")).response.status)
+
+        val locking = newSession()
+        repeat(4) { locking.recordAuthFailure(1L) }
+        val fifth = respond(route(locking, "GET", "/t/wrong"))
+        assertEquals(429, fifth.response.status)
+        assertTrue(fifth.shouldCloseServer)
+        assertTrue(text(fifth.response).contains("Too many tries. The TV closed this session."))
+        assertTrue(text(respond(route(locking, "GET", "/")).response).contains("<h2>Session closed</h2>"))
+    }
+
+    @Test
+    fun wrongCodeSaysHowManyTriesAreLeft() {
+        val session = newSession()
+        fun attempt() = LanTransferHttp.handleUnlockBody("code=22222222".toByteArray(), host, session, tokens, 1_000L)
+        assertTrue(
+            text(attempt().response).contains("That code doesn&#39;t match. 4 tries left before the TV closes this session."),
+        )
+        attempt()
+        attempt()
+        assertTrue(text(attempt().response).contains("1 try left before the TV closes this session."))
+        assertTrue(text(attempt().response).contains("<h2>Session closed</h2>"))
+    }
+}

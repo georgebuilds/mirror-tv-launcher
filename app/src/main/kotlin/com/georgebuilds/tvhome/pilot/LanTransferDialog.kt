@@ -13,6 +13,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.georgebuilds.tvhome.core.EditorModel
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.LanTransferAuth
 import com.georgebuilds.tvhome.core.ProfileImport
@@ -32,7 +33,9 @@ internal class LanTransferDialog(
     private val io: Executor,
     private val exportProfile: () -> ByteArray,
     private val parseProfile: (ByteArray) -> ProfileImport,
-    private val onProfileReceived: (ProfileImport) -> Unit,
+    private val editorModel: () -> EditorModel,
+    /** [fromEditor] is true when the phone editor was loaded in the session that received it. */
+    private val onProfileReceived: (imported: ProfileImport, fromEditor: Boolean) -> Unit,
     private val onClosed: (handoff: Boolean) -> Unit,
 ) {
     private enum class UiState {
@@ -67,6 +70,9 @@ internal class LanTransferDialog(
     private lateinit var emptyCopy: TextView
     private lateinit var pillDot: View
     private lateinit var pillText: TextView
+    private lateinit var titleView: TextView
+    private lateinit var connectedHeadline: TextView
+    private lateinit var connectedDetail: TextView
     private lateinit var infoContainer: LinearLayout
     private lateinit var actionsContainer: LinearLayout
 
@@ -75,6 +81,10 @@ internal class LanTransferDialog(
 
     private var uiState: UiState = UiState.STARTING
     private var lastErrorReason: String = ""
+    /** Phones that loaded the editor in this session. */
+    private var editors: Int = 0
+    /** The QR code and code were asked for again while a phone is connected. */
+    private var showCode: Boolean = false
     private var interfaces: List<SelectedLanAddress> = emptyList()
     private var interfaceIndex: Int = 0
     private var activeServer: LanTransferServer? = null
@@ -141,7 +151,7 @@ internal class LanTransferDialog(
         sessionGen++
         activeServer = null
         if (dialog.isShowing) dialog.dismiss()
-        onProfileReceived(imported)
+        onProfileReceived(imported, editors > 0)
     }
 
     private fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density + 0.5f).toInt()
@@ -162,7 +172,7 @@ internal class LanTransferDialog(
         val insetX = (screen.widthPixels * 0.05).toInt()
         val insetY = (screen.heightPixels * 0.05).toInt()
 
-        val titleView = TextView(activity).apply {
+        titleView = TextView(activity).apply {
             text = activity.getString(R.string.lan_transfer_title)
             textSize = 30f
             setTypeface(null, Typeface.BOLD)
@@ -236,6 +246,20 @@ internal class LanTransferDialog(
             addView(pillText)
         }
 
+        connectedHeadline = TextView(activity).apply {
+            textSize = 20f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(palette.text)
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        connectedDetail = TextView(activity).apply {
+            textSize = 14f
+            setTextColor(palette.secondaryText)
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+
         val leftCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -248,6 +272,12 @@ internal class LanTransferDialog(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(14) })
+            for (view in listOf(connectedHeadline, connectedDetail)) {
+                addView(view, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(14) })
+            }
         }
 
         // Right column: address/code details + focusable D-pad actions.
@@ -306,6 +336,12 @@ internal class LanTransferDialog(
         stopActiveServer()
         val generation = ++sessionGen
         uiState = UiState.STARTING
+        editors = 0
+        showCode = false
+        titleView.setText(R.string.lan_transfer_title)
+        connectedHeadline.visibility = View.GONE
+        connectedDetail.visibility = View.GONE
+        keepScreenOn(false)
         statusBar.visibility = View.GONE
         statusView.setTextColor(palette.secondaryText)
         statusView.setText(R.string.lan_transfer_starting)
@@ -337,6 +373,15 @@ internal class LanTransferDialog(
                         activity.runOnUiThread {
                             if (dismissed || serverRef !== activeServer) return@runOnUiThread
                             transitionTo(UiState.DOWNLOADED, focusId = focusedActionId)
+                        }
+                    }
+
+                    override fun onEditorsChanged(count: Int) {
+                        activity.runOnUiThread {
+                            if (dismissed || serverRef !== activeServer) return@runOnUiThread
+                            editors = count
+                            showCode = false
+                            transitionTo(uiState, focusId = focusedActionId)
                         }
                     }
 
@@ -382,6 +427,7 @@ internal class LanTransferDialog(
                     enableDebugLoopbackBridge = enableDebugLoopbackBridge,
                     exportProfile = exportProfile,
                     parseProfile = parseProfile,
+                    editorModel = editorModel,
                     listener = listener,
                 ).also {
                     serverRef = it
@@ -429,8 +475,21 @@ internal class LanTransferDialog(
         Thread({ server.close() }, "mirror-lan-close").apply { isDaemon = true }.start()
     }
 
+    private fun keepScreenOn(enabled: Boolean) {
+        val window = dialog.window ?: return
+        if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     private fun transitionTo(nextState: UiState, focusId: Int) {
         uiState = nextState
+        val active = nextState == UiState.LISTENING || nextState == UiState.DOWNLOADED || nextState == UiState.VALIDATION_ERROR
+        val connected = active && editors > 0
+        val codeHidden = connected && !showCode
+        // Ambient mode would stop the activity, and with it the session, while someone edits.
+        keepScreenOn(connected)
+        titleView.setText(if (connected) R.string.lan_transfer_title_connected else R.string.lan_transfer_title)
+
         val isError = nextState == UiState.VALIDATION_ERROR || nextState == UiState.LOCKED || nextState == UiState.OFFLINE
         statusBar.visibility = if (isError) View.VISIBLE else View.GONE
         statusView.setTextColor(if (isError) palette.text else palette.secondaryText)
@@ -438,21 +497,31 @@ internal class LanTransferDialog(
 
         statusView.text = when (nextState) {
             UiState.STARTING -> activity.getString(R.string.lan_transfer_starting)
-            UiState.LISTENING -> if (interfaces.size > 1) {
-                activity.getString(R.string.lan_transfer_listening_multinet)
-            } else {
-                activity.getString(R.string.lan_transfer_listening)
-            }
-            UiState.DOWNLOADED -> activity.getString(R.string.lan_transfer_downloaded)
+            UiState.LISTENING, UiState.DOWNLOADED -> activity.getString(
+                when {
+                    connected -> R.string.lan_transfer_connected
+                    nextState == UiState.DOWNLOADED -> R.string.lan_transfer_downloaded
+                    else -> R.string.lan_transfer_listening
+                },
+            )
             UiState.VALIDATION_ERROR -> activity.getString(R.string.lan_transfer_invalid, lastErrorReason)
             UiState.EXPIRED -> activity.getString(R.string.lan_transfer_expired)
             UiState.LOCKED -> activity.getString(R.string.lan_transfer_locked)
             UiState.OFFLINE -> activity.getString(R.string.lan_transfer_offline)
         }
 
-        val active = nextState == UiState.LISTENING || nextState == UiState.DOWNLOADED || nextState == UiState.VALIDATION_ERROR
-        qrView.visibility = if (active) View.VISIBLE else View.GONE
+        qrView.visibility = if (active && !codeHidden) View.VISIBLE else View.GONE
         emptyBox.visibility = if (active) View.GONE else View.VISIBLE
+        connectedHeadline.visibility = if (codeHidden) View.VISIBLE else View.GONE
+        connectedDetail.visibility = if (codeHidden) View.VISIBLE else View.GONE
+        if (codeHidden) {
+            connectedHeadline.setText(
+                if (editors > 1) R.string.lan_transfer_connected_first else R.string.lan_transfer_connected_finish,
+            )
+            connectedDetail.setText(
+                if (editors > 1) R.string.lan_transfer_connected_unknown else R.string.lan_transfer_connected_window,
+            )
+        }
 
         if (!active) {
             qrView.matrix = null
@@ -476,6 +545,9 @@ internal class LanTransferDialog(
                     pillText.setText(R.string.lan_transfer_pill_offline)
                 }
             }
+        } else if (connected) {
+            pillDot.background = circleDrawable(if (editors > 1) palette.warning else palette.success)
+            pillText.text = activity.resources.getQuantityString(R.plurals.lan_transfer_pill_phones, editors, editors)
         } else {
             val dotColor = if (nextState == UiState.VALIDATION_ERROR) palette.warning else palette.success
             pillDot.background = circleDrawable(dotColor)
@@ -485,11 +557,13 @@ internal class LanTransferDialog(
             }
         }
 
-        renderInfoColumn(active)
-        renderActions(active, focusId)
+        renderInfoColumn(active, codeHidden)
+        renderActions(active, codeHidden, focusId)
     }
 
     private fun updateCountdownPill(remainingMs: Long) {
+        // With a phone connected the pill counts phones instead.
+        if (editors > 0) return
         val totalSeconds = ((remainingMs + 999L) / 1_000L).coerceAtLeast(0L)
         val minutes = totalSeconds / 60L
         val seconds = totalSeconds % 60L
@@ -505,15 +579,22 @@ internal class LanTransferDialog(
         }
     }
 
-    private fun renderInfoColumn(active: Boolean) {
+    private fun renderInfoColumn(active: Boolean, codeHidden: Boolean) {
         infoContainer.removeAllViews()
-        if (active) {
+        if (codeHidden) {
+            infoContainer.addView(bodyText(R.string.lan_transfer_connected_hidden, 14f))
+        } else if (active) {
             val server = activeServer ?: return
             val selected = interfaces.getOrNull(interfaceIndex)
-            val kindLabel = (selected?.kind?.label ?: "Local network").uppercase(Locale.US)
-            val ifaceLabel = (selected?.interfaceName ?: "lan").uppercase(Locale.US)
+            val kindLabel = selected?.kind?.label ?: "Local network"
+            val kicker = if (interfaces.size > 1) {
+                val ifaceLabel = (selected?.interfaceName ?: "lan").uppercase(Locale.US)
+                activity.getString(R.string.lan_transfer_address_kicker_multinet, kindLabel, ifaceLabel)
+            } else {
+                activity.getString(R.string.lan_transfer_address_kicker, kindLabel)
+            }
 
-            infoContainer.addView(kickerText(activity.getString(R.string.lan_transfer_address_kicker, kindLabel, ifaceLabel)))
+            infoContainer.addView(kickerText(kicker))
             infoContainer.addView(TextView(activity).apply {
                 id = R.id.lan_transfer_address
                 text = server.localAddressUrl
@@ -553,29 +634,28 @@ internal class LanTransferDialog(
                 UiState.VALIDATION_ERROR -> R.string.lan_transfer_safety_invalid
                 else -> R.string.lan_transfer_safety_listening
             }
-            infoContainer.addView(TextView(activity).apply {
-                text = activity.getString(safetyRes)
-                textSize = 14f
-                setTextColor(palette.secondaryText)
-                isFocusable = false
-            })
+            infoContainer.addView(bodyText(safetyRes, 14f))
+        } else if (uiState == UiState.EXPIRED) {
+            infoContainer.addView(bodyText(R.string.lan_transfer_body_expired, 15f))
         } else {
-            val (kickerRes, bodyRes) = when (uiState) {
-                UiState.EXPIRED -> R.string.lan_transfer_kicker_expired to R.string.lan_transfer_body_expired
-                UiState.LOCKED -> R.string.lan_transfer_kicker_locked to R.string.lan_transfer_body_locked
-                else -> R.string.lan_transfer_kicker_offline to R.string.lan_transfer_body_offline
+            val (kickerRes, bodyRes) = if (uiState == UiState.LOCKED) {
+                R.string.lan_transfer_kicker_locked to R.string.lan_transfer_body_locked
+            } else {
+                R.string.lan_transfer_kicker_offline to R.string.lan_transfer_body_offline
             }
             infoContainer.addView(kickerText(activity.getString(kickerRes)))
-            infoContainer.addView(TextView(activity).apply {
-                text = activity.getString(bodyRes)
-                textSize = 15f
-                setTextColor(palette.secondaryText)
-                isFocusable = false
-            }, LinearLayout.LayoutParams(
+            infoContainer.addView(bodyText(bodyRes, 15f), LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(6) })
         }
+    }
+
+    private fun bodyText(textRes: Int, sizeSp: Float): TextView = TextView(activity).apply {
+        setText(textRes)
+        textSize = sizeSp
+        setTextColor(palette.secondaryText)
+        isFocusable = false
     }
 
     private fun kickerText(label: String): TextView = TextView(activity).apply {
@@ -586,7 +666,7 @@ internal class LanTransferDialog(
         isFocusable = false
     }
 
-    private fun renderActions(active: Boolean, focusId: Int) {
+    private fun renderActions(active: Boolean, codeHidden: Boolean, focusId: Int) {
         actionsContainer.removeAllViews()
         actionBindings.clear()
         if (active) {
@@ -596,13 +676,26 @@ internal class LanTransferDialog(
                 subtitle = activity.getString(R.string.lan_transfer_action_back_hint),
                 onActivate = ::stopAndDismiss,
             )
+            if (codeHidden) {
+                addActionButton(
+                    viewId = R.id.lan_transfer_show_code,
+                    label = activity.getString(R.string.lan_transfer_action_show_code),
+                    subtitle = null,
+                    onActivate = {
+                        showCode = true
+                        transitionTo(uiState, focusId = R.id.lan_transfer_stop)
+                    },
+                )
+            }
             addActionButton(
                 viewId = R.id.lan_transfer_rotate,
                 label = activity.getString(R.string.lan_transfer_action_rotate),
-                subtitle = activity.getString(R.string.lan_transfer_action_rotate_hint),
+                subtitle = activity.getString(
+                    if (editors > 0) R.string.lan_transfer_action_rotate_ends else R.string.lan_transfer_action_rotate_hint,
+                ),
                 onActivate = { startSession(advanceInterface = false, preferredFocusId = R.id.lan_transfer_rotate) },
             )
-            if (interfaces.size > 1) {
+            if (!codeHidden && interfaces.size > 1) {
                 val next = interfaces[(interfaceIndex + 1) % interfaces.size]
                 addActionButton(
                     viewId = R.id.lan_transfer_switch_net,

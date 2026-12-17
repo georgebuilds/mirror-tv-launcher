@@ -1,0 +1,25 @@
+# typed name, status (ok, empty, long, char), saved name. Fields are separated by tabs.
+# \uXXXX stands for one UTF-16 code unit.
+Movies	ok	Movies
+  Movies night  	ok	Movies night
+\u3000Music\u2003	ok	Music
+\u00a0Music\u2007	ok	Music
+Music\u202f	ok	Music
+\u00a0	empty	
+	empty	
+   	empty	
+12345678901234567890123456789012	ok	12345678901234567890123456789012
+123456789012345678901234567890123	long	
+  12345678901234567890123456789012  	ok	12345678901234567890123456789012
+\ud83d\ude00\ud83d\ude00	ok	\ud83d\ude00\ud83d\ude00
+1234567890123456789012345678901\ud83d\ude00	long	
+Kids\u0009TV	char	
+\u000aKids	char	
+Kids\u0085	char	
+Family\u200dTV	char	
+\ufeffTV	char	
+TV\u2028	char	
+TV\u2029	char	
+TV\ud83d	char	
+\ude00TV	char	
+Caf\u00e9 \u65e5\u672c <b>	ok	Caf\u00e9 \u65e5\u672c <b>

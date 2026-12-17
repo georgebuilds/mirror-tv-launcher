@@ -1,0 +1,12 @@
+# defaultHidden, hidden, shown, id, expected hidden, expected shown ("-" is an empty list).
+# A list is comma-separated. Fields are separated by tabs.
+0	-	-	a/.A	a/.A	-
+0	a/.A	-	a/.A	-	-
+0	b/.B	-	a/.A	b/.B,a/.A	-
+0	-	a/.A	a/.A	a/.A	-
+0	a/.A	a/.A	a/.A	-	-
+1	-	-	a/.A	-	a/.A
+1	-	a/.A	a/.A	-	-
+1	a/.A	-	a/.A	-	a/.A
+1	a/.A	a/.A	a/.A	-	a/.A
+1	b/.B	c/.C	a/.A	b/.B	c/.C,a/.A

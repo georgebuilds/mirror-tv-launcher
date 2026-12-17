@@ -101,7 +101,7 @@ def run_journey(flavor):
     layout.profiles_menu()
     saved = layout.pull("shared_prefs/layout.xml")
 
-    layout.choose("Transfer over LAN")
+    layout.choose("Edit on your phone")
     bind_ip, port, code = wait_for_lan_session()
     host_header = f"{bind_ip}:{port}"
     print(f"[{flavor}] LAN session active on {host_header} (code redacted)", flush=True)
@@ -225,8 +225,8 @@ def run_journey(flavor):
     )
     assert saved == layout.pull("shared_prefs/layout.xml"), "Cancel must leave prefs untouched"
 
-    # 7. Re-open Transfer over LAN, rotate code via New code, verify old code returns 403, then Apply and Undo.
-    layout.choose("Transfer over LAN")
+    # 7. Re-open Edit on your phone, rotate code via New code, verify old code returns 403, then Apply and Undo.
+    layout.choose("Edit on your phone")
     _, _, code_before_rotate = wait_for_lan_session()
     tv.press("KEYCODE_DPAD_DOWN")
     tv.wait_for(

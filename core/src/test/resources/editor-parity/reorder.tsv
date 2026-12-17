@@ -1,0 +1,8 @@
+# saved order, visible items in their new order, expected saved order. Fields are separated by tabs.
+a,b,c	c,a,b	c,a,b
+a,hidden,b,c	c,a,b	c,hidden,a,b
+gone,a,b,hidden,c	b,c,a	gone,b,c,hidden,a
+a,b	b,a,new	b,a,new
+a,b,c	a,b,c	a,b,c
+hidden	-	hidden
+-	a,b	a,b

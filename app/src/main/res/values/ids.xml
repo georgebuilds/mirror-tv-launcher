@@ -14,6 +14,7 @@
     <item name="lan_transfer_status" type="id" />
     <item name="lan_transfer_stop" type="id" />
     <item name="lan_transfer_rotate" type="id" />
+    <item name="lan_transfer_show_code" type="id" />
     <item name="lan_transfer_switch_net" type="id" />
     <item name="ambient_overlay" type="id" />
     <item name="ambient_stage" type="id" />

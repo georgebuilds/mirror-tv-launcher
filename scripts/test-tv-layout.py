@@ -55,6 +55,7 @@ def profile_rows():
 
 
 PROFILE_ORDER = [
+    "Edit on your phone",
     "Theme",
     "Mode",
     "Rest screen now",
@@ -62,7 +63,6 @@ PROFILE_ORDER = [
     "Ambient display",
     "Export transfer file",
     "Preview transfer file",
-    "Transfer over LAN",
     "Export with file picker",
     "Preview with file picker",
     "Undo last change",

@@ -23,6 +23,10 @@ jobs:
           java-version: '21'
       - name: Test, lint and assemble the pilot
         run: ./gradlew :core:check :core:jacocoTestReport :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug
+      - name: Test the phone editor in Node and headless Chrome
+        run: |
+          ./gradlew :core:writeEditorFixture
+          node --test core/src/test/js/editor-model.test.js core/src/test/js/editor-view.test.js
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v6
         with:
