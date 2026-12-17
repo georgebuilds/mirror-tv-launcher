@@ -32,9 +32,13 @@ sealed interface HeadParseResult {
 sealed interface RouteAction {
     data class Respond(val response: HttpResponse, val shouldCloseServer: Boolean = false) : RouteAction
     data object ExportProfile : RouteAction
+    data object SendEditorModel : RouteAction
     data class ReadUnlockBody(val framing: BodyFraming, val contentLength: Int, val expectContinue: Boolean) : RouteAction
     data class ReadProfileBody(val framing: BodyFraming, val contentLength: Int, val expectContinue: Boolean) : RouteAction
 }
+
+/** The editor model response. [devicesChanged] is true when another phone loaded the editor. */
+class EditorLoad(val response: HttpResponse, val devicesChanged: Boolean)
 
 sealed interface BodyReadResult {
     data class Ok(val bytes: ByteArray) : BodyReadResult
@@ -174,6 +178,7 @@ object LanTransferHttp {
         session: LanTransferSession,
         tokens: WebThemeTokens,
         nowMs: Long,
+        assets: EditorAssets? = EditorAssets.bundled,
     ): RouteAction {
         if (head.headers["host"] != allowedHost) {
             return RouteAction.Respond(textResponse(403, "Forbidden", "Forbidden host."))
@@ -191,9 +196,9 @@ object LanTransferHttp {
 
         return when {
             head.target == "/" -> evaluateRoot(head, allowedHost, session, tokens, nowMs)
-            head.target == "/unlock" -> evaluateUnlock(head, session, nowMs)
+            head.target == "/unlock" -> evaluateUnlock(head, allowedHost, session, tokens, nowMs)
             head.target == "/profile.json" -> evaluateCodeProfile(head, session, nowMs)
-            head.target.startsWith("/t/") -> evaluateTokenRoute(head, allowedHost, session, tokens, nowMs)
+            head.target.startsWith("/t/") -> evaluateTokenRoute(head, allowedHost, session, tokens, nowMs, assets)
             else -> RouteAction.Respond(textResponse(404, "Not Found", "Not found."))
         }
     }
@@ -208,20 +213,22 @@ object LanTransferHttp {
         if (head.method != "GET") return methodNotAllowed("GET")
         session.checkExpiry(nowMs)
         if (session.phase() != TransferPhase.LISTENING) {
-            return RouteAction.Respond(unavailableResponse(session.phase()))
+            return RouteAction.Respond(unavailablePage(session.phase(), allowedHost, tokens))
         }
         return RouteAction.Respond(htmlResponse(200, "OK", LanTransferHtml.unlockPage(allowedHost, tokens)))
     }
 
     private fun evaluateUnlock(
         head: HttpRequestHead,
+        allowedHost: String,
         session: LanTransferSession,
+        tokens: WebThemeTokens,
         nowMs: Long,
     ): RouteAction {
         if (head.method != "POST") return methodNotAllowed("POST")
         session.checkExpiry(nowMs)
         if (session.phase() != TransferPhase.LISTENING) {
-            return RouteAction.Respond(unavailableResponse(session.phase()))
+            return RouteAction.Respond(unavailablePage(session.phase(), allowedHost, tokens))
         }
         val mediaType = mediaTypeOf(head.headers["content-type"])
         if (mediaType != "application/x-www-form-urlencoded" && mediaType != "text/plain") {
@@ -255,6 +262,7 @@ object LanTransferHttp {
         session: LanTransferSession,
         tokens: WebThemeTokens,
         nowMs: Long,
+        assets: EditorAssets?,
     ): RouteAction {
         val rest = head.target.removePrefix("/t/")
         if ('?' in rest || '#' in rest) {
@@ -262,30 +270,94 @@ object LanTransferHttp {
         }
         val slash = rest.indexOf('/')
         if (slash < 0 && rest.isNotEmpty()) {
-            if (head.method != "GET") return methodNotAllowed("GET")
-            val auth = session.verifyToken(rest, nowMs)
-            if (auth != AuthResult.OK) return authFailureResponse(auth, session)
-            val html = LanTransferHtml.transferPage(
-                hostLabel = allowedHost,
-                token = session.credentials.token,
-                formattedCode = session.credentials.formattedCode,
-                tokens = tokens,
-            )
-            return RouteAction.Respond(htmlResponse(200, "OK", html))
+            return evaluateEditorPage(head, rest, allowedHost, session, tokens, nowMs, assets)
         }
-        if (slash > 0 && rest.substring(slash + 1) == "profile.json") {
-            if (head.method != "GET" && head.method != "POST") return methodNotAllowed("GET, POST")
-            if (head.method == "POST" && mediaTypeOf(head.headers["content-type"]) != "application/json") {
-                return RouteAction.Respond(jsonError(415, "Unsupported Media Type", "Expected application/json."))
-            }
-            val auth = session.verifyToken(rest.substring(0, slash), nowMs)
-            if (auth != AuthResult.OK) return authFailureResponse(auth, session)
-            if (head.method == "GET") return RouteAction.ExportProfile
-            return parseBodyFraming(head.headers, MAX_PROFILE_BODY_BYTES) { framing, length, expect ->
-                RouteAction.ReadProfileBody(framing, length, expect)
+        if (slash > 0) {
+            val token = rest.substring(0, slash)
+            when (rest.substring(slash + 1)) {
+                "profile.json" -> return evaluateTokenProfile(head, token, session, nowMs)
+                "editor.json" -> {
+                    if (head.method != "GET") return methodNotAllowed("GET")
+                    val auth = session.verifyToken(token, nowMs)
+                    if (auth != AuthResult.OK) return authFailureResponse(auth, session)
+                    return RouteAction.SendEditorModel
+                }
+                "keepalive" -> {
+                    if (head.method != "POST") return methodNotAllowed("POST")
+                    val auth = session.verifyToken(token, nowMs)
+                    if (auth != AuthResult.OK) return authFailureResponse(auth, session)
+                    session.extend(nowMs)
+                    return RouteAction.Respond(jsonResponse(EditorModelJson.sessionStatus(session, nowMs)))
+                }
             }
         }
         return authFailureResponse(session.recordAuthFailure(nowMs), session)
+    }
+
+    private fun evaluateEditorPage(
+        head: HttpRequestHead,
+        token: String,
+        allowedHost: String,
+        session: LanTransferSession,
+        tokens: WebThemeTokens,
+        nowMs: Long,
+        assets: EditorAssets?,
+    ): RouteAction {
+        if (head.method != "GET") return methodNotAllowed("GET")
+        return when (val auth = session.verifyToken(token, nowMs)) {
+            AuthResult.OK -> RouteAction.Respond(
+                htmlResponse(
+                    200,
+                    "OK",
+                    LanTransferHtml.editorPage(
+                        hostLabel = allowedHost,
+                        token = session.credentials.token,
+                        formattedCode = session.credentials.formattedCode,
+                        tokens = tokens,
+                        assets = assets,
+                    ),
+                ),
+            )
+            AuthResult.REJECTED -> authFailureResponse(auth, session)
+            AuthResult.LOCKED -> RouteAction.Respond(
+                unavailablePage(TransferPhase.LOCKED, allowedHost, tokens),
+                shouldCloseServer = true,
+            )
+            AuthResult.UNAVAILABLE -> RouteAction.Respond(unavailablePage(session.phase(), allowedHost, tokens))
+        }
+    }
+
+    private fun evaluateTokenProfile(
+        head: HttpRequestHead,
+        token: String,
+        session: LanTransferSession,
+        nowMs: Long,
+    ): RouteAction {
+        if (head.method != "GET" && head.method != "POST") return methodNotAllowed("GET, POST")
+        if (head.method == "POST" && mediaTypeOf(head.headers["content-type"]) != "application/json") {
+            return RouteAction.Respond(jsonError(415, "Unsupported Media Type", "Expected application/json."))
+        }
+        val auth = session.verifyToken(token, nowMs)
+        if (auth != AuthResult.OK) return authFailureResponse(auth, session)
+        if (head.method == "GET") return RouteAction.ExportProfile
+        return parseBodyFraming(head.headers, MAX_PROFILE_BODY_BYTES) { framing, length, expect ->
+            RouteAction.ReadProfileBody(framing, length, expect)
+        }
+    }
+
+    /**
+     * Answers an authorized editor.json request: restarts the idle window, counts [peer] as a
+     * connected phone and encodes [model].
+     */
+    fun editorModelResponse(
+        model: EditorModel,
+        peer: String,
+        session: LanTransferSession,
+        nowMs: Long,
+    ): EditorLoad {
+        if (!session.extend(nowMs)) return EditorLoad(unavailableResponse(session.phase()), devicesChanged = false)
+        val changed = session.recordEditor(peer)
+        return EditorLoad(jsonResponse(EditorModelJson.encode(model, session, nowMs)), devicesChanged = changed)
     }
 
     private fun parseBodyFraming(
@@ -391,27 +463,32 @@ object LanTransferHttp {
                 htmlResponse(
                     403,
                     "Forbidden",
-                    LanTransferHtml.unlockPage(
-                        allowedHost,
-                        tokens,
-                        "Invalid session code. Check the code on your TV and try again.",
-                    ),
+                    LanTransferHtml.unlockPage(allowedHost, tokens, wrongCodeMessage(session)),
                 ),
             )
             AuthResult.LOCKED -> RouteAction.Respond(
-                htmlResponse(
-                    429,
-                    "Too Many Requests",
-                    LanTransferHtml.unlockPage(
-                        allowedHost,
-                        tokens,
-                        "Too many invalid attempts. Session closed.",
-                    ),
-                ),
+                unavailablePage(TransferPhase.LOCKED, allowedHost, tokens),
                 shouldCloseServer = true,
             )
-            AuthResult.UNAVAILABLE -> RouteAction.Respond(unavailableResponse(session.phase()))
+            AuthResult.UNAVAILABLE -> RouteAction.Respond(unavailablePage(session.phase(), allowedHost, tokens))
         }
+    }
+
+    private fun wrongCodeMessage(session: LanTransferSession): String {
+        val left = LanTransferSession.MAX_AUTH_FAILURES - session.authFailures()
+        val tries = if (left == 1) "1 try" else "$left tries"
+        return "That code doesn't match. $tries left before the TV closes this session."
+    }
+
+    /** The browser page for a session that cannot accept a page request. Statuses match the JSON routes. */
+    private fun unavailablePage(phase: TransferPhase, hostLabel: String, tokens: WebThemeTokens): HttpResponse {
+        val json = unavailableResponse(phase)
+        val html = if (phase == TransferPhase.LOCKED) {
+            LanTransferHtml.lockedPage(hostLabel, tokens)
+        } else {
+            LanTransferHtml.endedPage(hostLabel, tokens)
+        }
+        return htmlResponse(json.status, json.reason, html)
     }
 
     internal fun extractUnlockCode(raw: String): String {
@@ -524,31 +601,21 @@ object LanTransferHttp {
         body = message.toByteArray(Charsets.UTF_8),
     )
 
-    fun jsonOk(message: String): HttpResponse = HttpResponse(
-        status = 200,
-        reason = "OK",
-        contentType = "application/json; charset=utf-8",
-        body = """{"ok":true,"message":"${escapeJson(message)}"}""".toByteArray(Charsets.UTF_8),
+    fun jsonOk(message: String): HttpResponse =
+        jsonResponse(JsonText.encode(mapOf("ok" to true, "message" to message)))
+
+    fun jsonError(status: Int, reason: String, message: String): HttpResponse = jsonResponse(
+        JsonText.encode(mapOf("ok" to false, "error" to LanTransferHtml.sanitizeError(message))),
+        status,
+        reason,
     )
 
-    fun jsonError(status: Int, reason: String, message: String): HttpResponse = HttpResponse(
+    private fun jsonResponse(json: String, status: Int = 200, reason: String = "OK"): HttpResponse = HttpResponse(
         status = status,
         reason = reason,
         contentType = "application/json; charset=utf-8",
-        body = """{"ok":false,"error":"${escapeJson(LanTransferHtml.sanitizeError(message))}"}""".toByteArray(Charsets.UTF_8),
+        body = json.toByteArray(Charsets.UTF_8),
     )
-
-    private fun escapeJson(text: String): String {
-        val out = StringBuilder(text.length)
-        for (ch in text) {
-            when (ch) {
-                '"' -> out.append("\\\"")
-                '\\' -> out.append("\\\\")
-                else -> out.append(ch)
-            }
-        }
-        return out.toString()
-    }
 
     fun serializeResponse(response: HttpResponse): ByteArray {
         val header = StringBuilder(256)

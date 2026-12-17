@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Android TV emulator journey for editing Home from a phone browser over LAN.
+
+The TV side is driven with D-pad keys. The phone side is headless Chrome against the page
+the TV serves, reached through `adb forward` on the same port number so that the browser's
+Host header passes the debug loopback bridge.
+"""
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+spec = importlib.util.spec_from_file_location("lan", Path(__file__).with_name("test-tv-lan-transfer.py"))
+lan = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lan)
+layout = lan.layout
+tv = lan.tv
+
+BROWSER = Path(__file__).with_name("tv-phone-editor-browser.js")
+EDIT_ROW = "Edit on your phone"
+FROM_PHONE = "Sent from a phone. Check these are your changes."
+KEPT = ("Not applied. Your phone edits are kept until you leave Layout profile. "
+        "Choose Edit on your phone to continue.")
+NAME_A = layout.A
+NAME_B = layout.B
+
+
+def browser(*args):
+    output = subprocess.run(["node", str(BROWSER), *args], check=True, stdout=subprocess.PIPE,
+                            text=True, timeout=300).stdout
+    return json.loads(output.strip().splitlines()[-1])
+
+
+def dialog_texts():
+    return [node.get("text").lower() for node in tv.window_nodes()
+            if node.get("package") == tv.PILOT and node.get("text")]
+
+
+class PhoneSession:
+    """The session that the TV is showing now, with its port forwarded to this machine."""
+
+    def __enter__(self):
+        _, self.port, code = lan.wait_for_lan_session()
+        tv.adb("forward", f"tcp:{self.port}", f"tcp:{self.port}")
+        self.url = browser("unlock", f"http://127.0.0.1:{self.port}", code)["editorUrl"]
+        tv.wait_for(
+            dialog_texts,
+            lambda texts: "a phone is editing your home" in texts and "1 phone connected" in texts,
+            "TV shows the connected phone",
+        )
+        return self
+
+    def __exit__(self, failure, *unused):
+        try:
+            if failure is None:
+                # A sent profile closes the listening socket.
+                lan.assert_socket_closed(self.port, f"127.0.0.1:{self.port}")
+        finally:
+            lan.adb_forward_remove(self.port)
+
+
+def preview(name, expected):
+    return layout.profile_case(
+        name,
+        lambda s: [t.lower() for t in s["focused"]] == ["cancel"]
+        and FROM_PHONE in s["visible"]
+        and any(all(line in text for line in expected) for text in s["visible"]),
+    )
+
+
+def apply_and_check_home(name, shown, absent=None):
+    layout.applies()
+    tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "phone edits applied on Home")
+    layout.restart()
+    tv.seek_home_tile(shown)
+    layout.observe(name, lambda s: s[1] == [shown] and (absent is None or absent not in s[0]))
+    layout.capture(name)
+
+
+def undo_and_check(original):
+    layout.profiles_menu()
+    layout.choose("Undo last change")
+    tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "Undo returned to Home")
+    layout.restart()
+    layout.profiles_menu()
+    assert layout.export() == original, "Undo must restore the layout from before the phone edits"
+
+
+def run_journey(flavor):
+    layout.EVIDENCE.mkdir(parents=True, exist_ok=True)
+    layout.restart()
+    layout.profiles_menu()
+    original = layout.export()
+
+    # 1. Rename, move, hide and send; preview on the TV, apply, check Home, and undo.
+    saved = layout.pull("shared_prefs/layout.xml")
+    layout.choose(EDIT_ROW)
+    with PhoneSession() as phone:
+        layout.capture(f"phone-editor-connected-{flavor}")
+        edits = browser("arrange", phone.url, layout.ID_B, "Phone Films", layout.ID_A)
+    assert (edits["from"], edits["hidden"]) == (NAME_B, NAME_A), edits
+    preview(f"phone-editor-preview-{flavor}", [
+        f"Set label: {NAME_B} -> Phone Films",
+        "App order updated",
+        f"Hide on Home: {NAME_A}",
+    ])
+    layout.capture(f"phone-editor-preview-{flavor}")
+    assert saved == layout.pull("shared_prefs/layout.xml"), "Preview must not write prefs"
+    apply_and_check_home(f"phone-editor-home-{flavor}", "Phone Films", absent=NAME_A)
+
+    layout.profiles_menu()
+    applied = layout.export()
+    assert applied["labels"][layout.ID_B] == "Phone Films", applied
+    assert layout.ID_A in applied["hidden"], applied
+    assert [item for item in applied["order"] if item in edits["tiles"]] == edits["tiles"], (applied, edits)
+    layout.restart()
+    undo_and_check(original)
+
+    # 2. Cancel on the TV keeps the phone's edits; continue with them in a new session.
+    layout.choose(EDIT_ROW)
+    with PhoneSession() as phone:
+        edits = browser("rename", phone.url, layout.ID_B, "Phone Shows")
+    assert edits["from"] == NAME_B, edits
+    expected = [f"Set label: {NAME_B} -> Phone Shows"]
+    preview(f"phone-editor-preview-cancel-{flavor}", expected)
+    tv.press("KEYCODE_DPAD_CENTER")
+    layout.profile_case(
+        f"phone-editor-kept-{flavor}",
+        lambda s: KEPT in s["visible"] and s["selected"] == [EDIT_ROW],
+    )
+    assert original == layout.export(), "Cancel must leave the layout unchanged"
+
+    layout.choose(EDIT_ROW)
+    with PhoneSession() as phone:
+        browser("continue", phone.url, layout.ID_B, "Phone Shows")
+    preview(f"phone-editor-preview-again-{flavor}", expected)
+    apply_and_check_home(f"phone-editor-home-again-{flavor}", "Phone Shows")
+    undo_and_check(original)
+
+    tv.press("KEYCODE_BACK")
+    tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "Returned to Home")
+    print(f"[{flavor}] Complete phone editor journey verified.", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--flavor", default="foss", choices=("foss", "play"))
+    args = parser.parse_args()
+    serial = os.environ.get("ANDROID_SERIAL", "")
+    avd = os.environ["PILOT_TEST_AVD"]
+    assert re.fullmatch("emulator-[0-9]+", serial) and tv.adb("emu", "avd", "name").splitlines()[0] == avd
+    run_journey(args.flavor)
+
+
+if __name__ == "__main__":
+    main()

@@ -26,12 +26,20 @@ class LanTransferSession(
     val credentials: LanCredentials,
     val bindIp: String,
     val port: Int,
-    val expiresAtMs: Long,
+    expiresAtMs: Long,
+    hardCapAtMs: Long = expiresAtMs + (HARD_CAP_MS - DEFAULT_TTL_MS),
 ) {
+    private val capAtMs: Long = maxOf(hardCapAtMs, expiresAtMs)
+    private var deadlineAtMs: Long = expiresAtMs
+    private val editorPeers = hashSetOf<String>()
     private var phase: TransferPhase = TransferPhase.LISTENING
     private var downloadedCount: Int = 0
     private var authFailures: Int = 0
     private var validationErrors: Int = 0
+
+    /** When the session ends unless an authenticated editor request restarts the idle window. */
+    val expiresAtMs: Long
+        @Synchronized get() = deadlineAtMs
 
     @Synchronized
     fun phase(): TransferPhase = phase
@@ -46,11 +54,33 @@ class LanTransferSession(
     fun validationErrors(): Int = validationErrors
 
     @Synchronized
-    fun remainingMs(nowMs: Long): Long = (expiresAtMs - nowMs).coerceAtLeast(0L)
+    fun remainingMs(nowMs: Long): Long = (deadlineAtMs - nowMs).coerceAtLeast(0L)
+
+    @Synchronized
+    fun capRemainingMs(nowMs: Long): Long = (capAtMs - nowMs).coerceAtLeast(0L)
+
+    /**
+     * Restarts the idle window for an authenticated editor request. It does not revive an ended
+     * session, does not shorten the current window and does not pass the hard cap.
+     */
+    @Synchronized
+    fun extend(nowMs: Long): Boolean {
+        checkExpiry(nowMs)
+        if (phase != TransferPhase.LISTENING) return false
+        deadlineAtMs = maxOf(deadlineAtMs, minOf(nowMs + DEFAULT_TTL_MS, capAtMs))
+        return true
+    }
+
+    /** Records a phone that loaded the editor. Returns true when the number of phones changed. */
+    @Synchronized
+    fun recordEditor(peer: String): Boolean = editorPeers.add(peer)
+
+    @Synchronized
+    fun editorCount(): Int = editorPeers.size
 
     @Synchronized
     fun checkExpiry(nowMs: Long): Boolean {
-        if (phase == TransferPhase.LISTENING && nowMs >= expiresAtMs) {
+        if (phase == TransferPhase.LISTENING && nowMs >= deadlineAtMs) {
             phase = TransferPhase.EXPIRED
         }
         return phase == TransferPhase.EXPIRED
@@ -129,6 +159,7 @@ class LanTransferSession(
 
     companion object {
         const val DEFAULT_TTL_MS = 5 * 60_000L
+        const val HARD_CAP_MS = 20 * 60_000L
         const val MAX_AUTH_FAILURES = 5
         const val MAX_VALIDATION_ERRORS = 20
         const val MAX_BODY_BYTES = 512 * 1024

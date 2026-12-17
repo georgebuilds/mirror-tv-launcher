@@ -310,7 +310,7 @@ def run():
         )
 
         # Round-trip the custom labels profile through LAN profile transfer and Apply.
-        layout.choose("Transfer over LAN")
+        layout.choose("Edit on your phone")
         bind_ip, port, code = lan.wait_for_lan_session()
         host_header = f"{bind_ip}:{port}"
         local_port = lan.adb_forward(port)

@@ -1,5 +1,9 @@
 # Activity log
 
+## 2026-12-16
+
+- Replaced the **Transfer over LAN** file page with **Edit on your phone**, a browser editor for Home's names and apps (rename, move, hide, add, review and send) served by the same session-only LAN server, with a 5-minute idle window capped at 20 minutes, a connected state on the TV, a draft kept after Cancel, and the raw JSON and `curl` flows unchanged; added `:core` parity, Node, headless Chrome, instrumentation and emulator checks in [offline layout profiles](layout-profile.md) and [pilot architecture](pilot.md).
+
 ## 2026-12-15
 
 - Wired `:core:jacocoTestReport` XML coverage generation (`core/build/reports/jacoco/test/jacocoTestReport.xml`), an informational `codecov.yml`, non-blocking `codecov/codecov-action@v6` uploads in `.github/workflows/pilot.yml`, and the Codecov badge in `README.md` while keeping all debug and release APK builds untouched in [pilot architecture](pilot.md).

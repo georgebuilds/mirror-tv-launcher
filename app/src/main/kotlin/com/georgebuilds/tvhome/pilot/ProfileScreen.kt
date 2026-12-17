@@ -24,14 +24,21 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.georgebuilds.tvhome.core.AmbientConfig
+import com.georgebuilds.tvhome.core.EditorCarried
+import com.georgebuilds.tvhome.core.EditorEntry
+import com.georgebuilds.tvhome.core.EditorEntryKind
+import com.georgebuilds.tvhome.core.EditorModel
 import com.georgebuilds.tvhome.core.HiddenAppsDiff
 import com.georgebuilds.tvhome.core.HomeAppearance
+import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeResolution
 import com.georgebuilds.tvhome.core.HomeRoleState
+import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.LabelsDiff
 import com.georgebuilds.tvhome.core.NativeSetupTarget
@@ -39,6 +46,7 @@ import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.SessionUndo
 import com.georgebuilds.tvhome.core.ShownAppsDiff
 import com.georgebuilds.tvhome.core.TargetId
+import com.georgebuilds.tvhome.core.WebThemeTokens
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -65,6 +73,10 @@ class ProfileScreen : Activity() {
     private var lanTransferDialog: LanTransferDialog? = null
     private var pendingStatusMessage: String? = null
     private var pendingLanImport: ProfileImport? = null
+    /** The last profile the phone editor sent, so that its preview can say where it came from. */
+    private var phoneImport: ProfileImport? = null
+    /** Phone edits that were previewed and not applied. Kept in memory until this screen closes. */
+    private var phoneDraft: PhoneDraft? = null
     private var unregisterAlternateObserver: (() -> Unit)? = null
     internal var tvInputDataSource: TvInputDataSource = defaultTvInputDataSource(this)
     internal val statusText: String get() = status.text.toString()
@@ -79,6 +91,9 @@ class ProfileScreen : Activity() {
         val label: TextView,
         val value: TextView?,
     )
+
+    /** [json] is the whole proposed profile, and [base] is the TV layout it was made from. */
+    private data class PhoneDraft(val base: HomeProfile, val json: String)
 
     internal data class Proposal(
         val current: HomeProfile,
@@ -595,7 +610,9 @@ class ProfileScreen : Activity() {
         menuContainer.removeAllViews()
         rows.clear()
 
-        addSectionHeader("APPEARANCE", palette, topSpacing = 0)
+        addMenuRow(ROW_LAN_TRANSFER, getString(R.string.profile_lan_transfer), onActivate = ::openLanTransfer)
+
+        addSectionHeader("APPEARANCE", palette, topSpacing = 6)
         addMenuRow(
             id = ROW_THEME,
             label = "Theme",
@@ -640,7 +657,6 @@ class ProfileScreen : Activity() {
             addMenuRow(ROW_EXPORT_TRANSFER, "Export transfer file", onActivate = { export(null) })
             addMenuRow(ROW_PREVIEW_TRANSFER, "Preview transfer file", onActivate = { load(null) })
         }
-        addMenuRow(ROW_LAN_TRANSFER, getString(R.string.profile_lan_transfer), onActivate = ::openLanTransfer)
         addMenuRow(ROW_EXPORT_PICKER, "Export with file picker", onActivate = { pick(true) })
         addMenuRow(ROW_PREVIEW_PICKER, "Preview with file picker", onActivate = { pick(false) })
         if (currentUndo != null) {
@@ -883,6 +899,9 @@ class ProfileScreen : Activity() {
     private fun launchLanTransferDialog() {
         if (isFinishing || isDestroyed || busy) return
         stopLanTransfer()
+        val carried = phoneDraft
+        // A draft made from another layout is reported to the phone once and then dropped.
+        if (carried != null && carried.base != currentProfile) phoneDraft = null
         val dialog = LanTransferDialog(
             activity = this,
             appearance = currentProfile.appearance,
@@ -890,9 +909,10 @@ class ProfileScreen : Activity() {
             io = io,
             exportProfile = ::exportCurrentProfileBytes,
             parseProfile = { bytes -> LayoutProfile.read(ByteArrayInputStream(bytes)) },
-            onProfileReceived = { imported ->
+            editorModel = { editorModel(carried) },
+            onProfileReceived = { imported, fromEditor ->
                 lanTransferDialog = null
-                if (!isFinishing && !isDestroyed) handleLanProfileReceived(imported)
+                if (!isFinishing && !isDestroyed) handleLanProfileReceived(imported, fromEditor)
             },
             onClosed = { handoff ->
                 lanTransferDialog = null
@@ -910,7 +930,8 @@ class ProfileScreen : Activity() {
         lanTransferDialog = null
     }
 
-    internal fun handleLanProfileReceived(imported: ProfileImport) {
+    internal fun handleLanProfileReceived(imported: ProfileImport, fromEditor: Boolean = false) {
+        phoneImport = if (fromEditor) imported else null
         if (busy) {
             pendingLanImport = imported
         } else {
@@ -927,11 +948,51 @@ class ProfileScreen : Activity() {
 
     private fun exportCurrentProfileBytes(): ByteArray {
         val profile = store.active()
-        val ids = readCatalog(profile, artwork = false, inputSource = tvInputDataSource)
-            .all
-            .orderedBy(profile.order)
-            .map { it.key }
-        return LayoutProfile.encode(profile.copy(order = ProfileImport(emptyList(), null).mergeOrder(profile, ids)))
+        return transferBytes(profile, installedTargets(profile))
+    }
+
+    private fun installedTargets(profile: HomeProfile): List<Target> =
+        readCatalog(profile, artwork = false, inputSource = tvInputDataSource).all.orderedBy(profile.order)
+
+    private fun transferBytes(profile: HomeProfile, installed: List<Target>): ByteArray {
+        val order = ProfileImport(emptyList(), null).mergeOrder(profile, installed.map { it.key })
+        return LayoutProfile.encode(profile.copy(order = order))
+    }
+
+    /** What the phone editor renders: the installed items, the current profile and the palettes. */
+    private fun editorModel(carried: PhoneDraft?): EditorModel {
+        val profile = store.active()
+        val installed = installedTargets(profile)
+        return EditorModel(
+            entries = installed.map { target ->
+                EditorEntry(
+                    id = target.key,
+                    name = target.label,
+                    tvName = target.defaultLabel,
+                    kind = when {
+                        target.kind == TargetKind.TV_INPUT -> EditorEntryKind.INPUT
+                        target.defaultHiddenOnHome -> EditorEntryKind.STANDARD
+                        else -> EditorEntryKind.APP
+                    },
+                    badge = target.inputBadge?.code,
+                )
+            },
+            baseJson = transferBytes(profile, installed).toString(Charsets.UTF_8),
+            palettes = editorPalettes(),
+            carried = carried?.let {
+                if (it.base == profile) EditorCarried(it.json, tvChanged = false)
+                else EditorCarried(null, tvChanged = true)
+            },
+        )
+    }
+
+    private fun editorPalettes(): Map<String, WebThemeTokens> = buildMap {
+        for (theme in HomeTheme.entries) {
+            for (mode in HomeColorMode.entries) {
+                val appearance = HomeAppearance(theme = theme, colorMode = mode)
+                put("${theme.value}-${mode.value}", HomePalette.of(appearance).toWebThemeTokens(appearance))
+            }
+        }
     }
 
     @Deprecated("Platform activity result callback")
@@ -1049,14 +1110,16 @@ class ProfileScreen : Activity() {
         saveFailed: Boolean = false,
     ) {
         status.setText(R.string.profile_idle_hint)
+        val fromPhone = isFromPhone(imported)
         val dialog = AlertDialog.Builder(this)
             .setTitle(when {
                 saveFailed -> "Could not save. Review and retry."
                 changed -> "Apps or profile changed. Review again."
                 else -> "Preview layout"
             })
-            .setView(reviewBody(candidate))
-            .setNegativeButton("Cancel", null)
+            .setView(reviewBody(candidate, fromPhone))
+            .setNegativeButton("Cancel") { _, _ -> if (fromPhone) keepPhoneDraft(candidate) }
+            .setOnCancelListener { if (fromPhone) keepPhoneDraft(candidate) }
             .setNeutralButton("See on Home", null)
             .setPositiveButton("Apply") { _, _ -> apply(imported, candidate) }
             .create()
@@ -1072,7 +1135,16 @@ class ProfileScreen : Activity() {
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { showHome(candidate) }
     }
 
-    private fun reviewBody(candidate: Proposal): LinearLayout {
+    private fun isFromPhone(imported: ProfileImport?): Boolean = imported != null && imported === phoneImport
+
+    private fun keepPhoneDraft(candidate: Proposal) {
+        phoneDraft = PhoneDraft(candidate.current, LayoutProfile.encode(candidate.proposed).toString(Charsets.UTF_8))
+        focusedRowId = ROW_LAN_TRANSFER
+        status.setText(R.string.profile_phone_edits_kept)
+        decorateRows()
+    }
+
+    private fun reviewBody(candidate: Proposal, fromPhone: Boolean): LinearLayout {
         val message = TextView(this).apply {
             textSize = 16f
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -1082,6 +1154,14 @@ class ProfileScreen : Activity() {
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padding, 0, padding, 0)
+        }
+        if (fromPhone) {
+            body.addView(TextView(this).apply {
+                setText(R.string.profile_review_from_phone)
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(0, 0, 0, dp(8))
+            })
         }
         if (candidate.pageCount == 1) {
             message.text = candidate.description(0)
@@ -1120,6 +1200,11 @@ class ProfileScreen : Activity() {
     }) { (result, latest, state) ->
         when (result) {
             LayoutStore.Result.SAVED -> {
+                if (isFromPhone(imported)) {
+                    phoneDraft = null
+                    // The application context keeps the message up after this screen closes onto Home.
+                    Toast.makeText(applicationContext, R.string.profile_applied_from_phone, Toast.LENGTH_LONG).show()
+                }
                 if (latest.proposed.panels.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 37 &&
                     checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     syncSession(state)

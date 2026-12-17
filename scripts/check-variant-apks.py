@@ -70,6 +70,10 @@ for flavor, build_type, apk in VARIANTS:
         names = set(archive.namelist())
         dex = b"".join(archive.read(name) for name in sorted(names) if name.endswith(".dex"))
 
+    # The TV reads the phone editor's sources from the APK when it serves the page.
+    for asset in ("editor.css", "editor-model.js", "editor-view.js"):
+        assert f"mirror-editor/{asset}" in names, f"{apk}: missing the phone editor's {asset}"
+
     resources = dump("--values", "resources", apk)
     dex_text = dex.decode("latin1")
 

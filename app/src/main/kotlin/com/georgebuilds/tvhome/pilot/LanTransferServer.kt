@@ -1,6 +1,7 @@
 package com.georgebuilds.tvhome.pilot
 
 import com.georgebuilds.tvhome.core.BodyReadResult
+import com.georgebuilds.tvhome.core.EditorModel
 import com.georgebuilds.tvhome.core.HeadParseResult
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
@@ -78,6 +79,7 @@ internal fun HomePalette.toWebThemeTokens(appearance: HomeAppearance): WebThemeT
     accentText = colorHex(accentText),
     success = colorHex(success),
     danger = colorHex(danger),
+    warning = colorHex(warning),
 )
 
 private fun colorHex(argb: Int): String = String.format(Locale.US, "#%06X", argb and 0xFFFFFF)
@@ -89,6 +91,7 @@ internal class LanTransferServer(
     enableDebugLoopbackBridge: Boolean,
     private val exportProfile: () -> ByteArray,
     private val parseProfile: (ByteArray) -> ProfileImport,
+    private val editorModel: () -> EditorModel,
     private val listener: Listener,
     ttlMs: Long = LanTransferSession.DEFAULT_TTL_MS,
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -96,6 +99,8 @@ internal class LanTransferServer(
 
     interface Listener {
         fun onDownloaded(count: Int)
+        /** Another phone loaded the editor; [count] is how many have. */
+        fun onEditorsChanged(count: Int)
         fun onValidationError(reason: String)
         fun onProfileReceived(imported: ProfileImport)
         fun onLocked()
@@ -140,11 +145,13 @@ internal class LanTransferServer(
         debugLoopbackSocket = bridgeSock
 
         val bindIp = ipv4.hostAddress ?: throw IOException("Missing IPv4 address.")
+        val startedAtMs = nowMs()
         session = LanTransferSession(
             credentials = credentials,
             bindIp = bindIp,
             port = primarySocket.localPort,
-            expiresAtMs = nowMs() + ttlMs,
+            expiresAtMs = startedAtMs + ttlMs,
+            hardCapAtMs = startedAtMs + LanTransferSession.HARD_CAP_MS,
         )
     }
 
@@ -240,6 +247,7 @@ internal class LanTransferServer(
                         writeResponse(socket, output, action.response)
                     }
                 }
+                RouteAction.SendEditorModel -> sendEditorModel(socket, output, peer.hostAddress.orEmpty())
                 RouteAction.ExportProfile -> {
                     if (!session.recordDownload(nowMs())) {
                         writeResponse(socket, output, LanTransferHttp.unavailableResponse(session.phase()))
@@ -288,6 +296,17 @@ internal class LanTransferServer(
             synchronized(activeClients) { activeClients.remove(socket) }
             closeQuietly(socket)
         }
+    }
+
+    private fun sendEditorModel(socket: Socket, output: java.io.OutputStream, peer: String) {
+        // The model reads the installed apps, so a failure there must not end the worker thread.
+        val model = runCatching(editorModel).getOrElse {
+            writeResponse(socket, output, LanTransferHttp.jsonError(500, "Internal Server Error", "Could not read Home."))
+            return
+        }
+        val load = LanTransferHttp.editorModelResponse(model, peer, session, nowMs())
+        if (load.devicesChanged) listener.onEditorsChanged(session.editorCount())
+        writeResponse(socket, output, load.response)
     }
 
     private fun handleProfileUpload(socket: Socket, output: java.io.OutputStream, body: ByteArray) {

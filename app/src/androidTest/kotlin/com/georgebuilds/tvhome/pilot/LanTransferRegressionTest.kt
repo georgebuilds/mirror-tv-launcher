@@ -4,8 +4,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
+import com.georgebuilds.tvhome.core.EditorEntry
+import com.georgebuilds.tvhome.core.EditorEntryKind
+import com.georgebuilds.tvhome.core.EditorModel
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
@@ -13,6 +18,7 @@ import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.LanCredentials
 import com.georgebuilds.tvhome.core.LanTransferHttp
+import com.georgebuilds.tvhome.core.LanTransferSession
 import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.QrCode
 import org.json.JSONObject
@@ -54,6 +60,11 @@ class LanTransferRegressionTest {
         hidden = setOf("example.tv/example.tv.Second"),
     )
     private val webTokens = HomePalette.of(storedProfile.appearance).toWebThemeTokens(storedProfile.appearance)
+    private val sampleModel = EditorModel(
+        entries = listOf(EditorEntry("example.tv/example.tv.First", "First", "First", EditorEntryKind.APP)),
+        baseJson = LayoutProfile.encode(storedProfile).toString(Charsets.UTF_8),
+        palettes = mapOf("lumen-dark" to webTokens),
+    )
 
     private class RecordingListener : LanTransferServer.Listener {
         val downloads = AtomicInteger(0)
@@ -63,6 +74,11 @@ class LanTransferRegressionTest {
         val receivedLatch = CountDownLatch(1)
         val lockedLatch = CountDownLatch(1)
         val stoppedLatch = CountDownLatch(1)
+        val editors = AtomicInteger(0)
+
+        override fun onEditorsChanged(count: Int) {
+            editors.set(count)
+        }
 
         override fun onDownloaded(count: Int) {
             downloads.set(count)
@@ -104,6 +120,8 @@ class LanTransferRegressionTest {
 
     private fun startLoopbackServer(
         listener: LanTransferServer.Listener,
+        ttlMs: Long = LanTransferSession.DEFAULT_TTL_MS,
+        editorModel: () -> EditorModel = { sampleModel },
         parseProfile: (ByteArray) -> ProfileImport = { LayoutProfile.read(ByteArrayInputStream(it)) },
     ): LanTransferServer = LanTransferServer(
         bindAddress = LanTransferServer.IPV4_LOOPBACK,
@@ -112,7 +130,9 @@ class LanTransferRegressionTest {
         enableDebugLoopbackBridge = true,
         exportProfile = { LayoutProfile.encode(storedProfile) },
         parseProfile = parseProfile,
+        editorModel = editorModel,
         listener = listener,
+        ttlMs = ttlMs,
     ).apply { start() }
 
     private fun rawExchange(port: Int, rawRequest: String): String {
@@ -188,6 +208,7 @@ class LanTransferRegressionTest {
                 enableDebugLoopbackBridge = false,
                 exportProfile = { LayoutProfile.encode(storedProfile) },
                 parseProfile = { LayoutProfile.read(ByteArrayInputStream(it)) },
+                editorModel = { sampleModel },
                 listener = RecordingListener(),
             ).close()
             fail("Expected release mode to reject loopback binding")
@@ -453,6 +474,7 @@ class LanTransferRegressionTest {
             enableDebugLoopbackBridge = true,
             exportProfile = { LayoutProfile.encode(storedProfile) },
             parseProfile = { LayoutProfile.read(ByteArrayInputStream(it)) },
+            editorModel = { sampleModel },
             listener = expiryListener,
             ttlMs = 150L,
         ).apply { start() }
@@ -542,7 +564,8 @@ class LanTransferRegressionTest {
                     },
                     exportProfile = { LayoutProfile.encode(storedProfile) },
                     parseProfile = { LayoutProfile.read(ByteArrayInputStream(it)) },
-                    onProfileReceived = {},
+                    editorModel = { sampleModel },
+                    onProfileReceived = { _, _ -> },
                     onClosed = {},
                 )
                 dialog.show()
@@ -592,6 +615,104 @@ class LanTransferRegressionTest {
         } finally {
             pool.shutdownNow()
             server.close()
+        }
+    }
+
+    @Test
+    fun servesTheEditorCountsPhonesAndKeepsTheSessionAliveForIt() {
+        val listener = RecordingListener()
+        // A short first window shows that loading the editor restarts it.
+        val server = startLoopbackServer(listener, ttlMs = 2_000L)
+        try {
+            val base = "http://127.0.0.1:${server.port}/t/${creds.token}"
+
+            // The page inlines the editor sources, which have to load from the APK at run time.
+            val (pageStatus, pagePair) = httpGet(base)
+            assertEquals(200, pageStatus)
+            assertTrue(pagePair.second.contains("MirrorEditorView.start"))
+            assertTrue(pagePair.second.contains("root.MirrorEditorModel = factory()"))
+
+            val (modelStatus, modelPair) = httpGet("$base/editor.json")
+            assertEquals(200, modelStatus)
+            assertNull(modelPair.first["access-control-allow-origin"])
+            val model = JSONObject(modelPair.second)
+            assertEquals("First", model.getJSONArray("entries").getJSONObject(0).getString("tvName"))
+            assertEquals(6, model.getJSONObject("limits").getInt("pageSize"))
+            assertTrue(model.isNull("carried"))
+            assertEquals(1, model.getJSONObject("session").getInt("devices"))
+            assertEquals(1, listener.editors.get())
+            val draft = model.getJSONObject("base")
+            assertEquals(listOf("example.tv/example.tv.Second"), LayoutProfile.read(ByteArrayInputStream(draft.toString().toByteArray())).hidden)
+
+            SystemClock.sleep(2_500L)
+            val (aliveStatus, alivePair) = httpPost("$base/keepalive", "", "text/plain")
+            assertEquals(200, aliveStatus)
+            val alive = JSONObject(alivePair.second)
+            assertTrue(alive.getLong("remainingMs") in 290_000L..300_000L)
+            assertTrue(alive.getLong("capMs") in 1_100_000L..1_200_000L)
+            assertEquals(1, alive.getInt("devices"))
+
+            // What the editor sends back goes through the unchanged upload route and validator.
+            draft.put("labels", JSONObject().put("example.tv/example.tv.First", "Films"))
+            val (sendStatus, _) = httpPost("$base/profile.json", draft.toString(), "application/json")
+            assertEquals(200, sendStatus)
+            assertTrue(listener.receivedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals("Films", listener.received.get()?.labels?.get("example.tv/example.tv.First"))
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun aFailureToReadHomeAnswersAnErrorAndKeepsTheSessionOpen() {
+        val listener = RecordingListener()
+        val server = startLoopbackServer(listener, editorModel = { throw IllegalStateException("No catalog.") })
+        try {
+            val base = "http://127.0.0.1:${server.port}/t/${creds.token}"
+            val (status, _) = httpGet("$base/editor.json")
+            assertEquals(500, status)
+            assertEquals(0, listener.editors.get())
+            assertEquals(200, httpGet("$base/profile.json").first)
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun cancellingThePreviewOfPhoneEditsKeepsThemAndSaysSo() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val screen = instrumentation.startActivitySync(
+            Intent(context, ProfileScreen::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as ProfileScreen
+
+        fun waitUi(label: String, predicate: () -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 15_000L
+            while (SystemClock.elapsedRealtime() < deadline) {
+                var ok = false
+                instrumentation.runOnMainSync { ok = predicate() }
+                if (ok) return
+                SystemClock.sleep(50)
+            }
+            fail(label)
+        }
+
+        try {
+            waitUi("ProfileScreen did not finish initial load") { !screen.isBusy }
+            instrumentation.runOnMainSync {
+                screen.handleLanProfileReceived(
+                    ProfileImport(emptyList(), HomeAppearance(HomeTheme.HEARTH)),
+                    fromEditor = true,
+                )
+            }
+            waitUi("The phone edits did not open Preview layout") { !screen.isBusy && screen.isReviewShowing }
+            instrumentation.waitForIdleSync()
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            waitUi("Back did not cancel Preview layout") { !screen.isReviewShowing }
+            waitUi("The status did not say the edits are kept") {
+                screen.statusText == context.getString(R.string.profile_phone_edits_kept)
+            }
+        } finally {
+            instrumentation.runOnMainSync { screen.finish() }
         }
     }
 }

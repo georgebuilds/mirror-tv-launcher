@@ -34,3 +34,10 @@ tasks.jacocoTestCoverageVerification {
     }
 }
 tasks.check { dependsOn(tasks.jacocoTestCoverageVerification, tasks.jacocoTestReport) }
+
+// The pages and model the headless Chrome test serves, rendered by the same code as the TV.
+tasks.register<JavaExec>("writeEditorFixture") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("com.georgebuilds.tvhome.core.EditorFixtureKt")
+    args(layout.buildDirectory.dir("editor-fixture").get().asFile.absolutePath)
+}
