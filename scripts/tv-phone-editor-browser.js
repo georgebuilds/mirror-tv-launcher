@@ -96,7 +96,16 @@ async function main() {
   const chrome = await launchChrome(WAIT_MS);
   try {
     const page = await chrome.openPage(url);
-    const result = await modes[mode](page, args);
+    let result;
+    try {
+      result = await modes[mode](page, args);
+    } catch (error) {
+      // Say what the phone was showing, or the failure cannot be read from a CI log.
+      await screenshot(page, 'phone-failure');
+      console.error('The page showed: ' + JSON.stringify((await page.text()).slice(0, 600)));
+      console.error('Page errors: ' + JSON.stringify(page.errors));
+      throw error;
+    }
     assert.deepEqual(page.errors, []);
     assert.deepEqual(await page.evaluate('window.__violations'), []);
     console.log(JSON.stringify(result));

@@ -54,6 +54,19 @@ class LanTransferEditorRoutesTest {
     private fun text(response: HttpResponse) = response.body.toString(Charsets.UTF_8)
 
     @Test
+    fun onlyTheCodePageLetsItsFormNameItsOrigin() {
+        val session = newSession()
+        assertEquals("same-origin", respond(route(session, "GET", "/")).response.referrerPolicy)
+        val wrong = LanTransferHttp.handleUnlockBody("code=AAAAAAAA".toByteArray(), host, session, tokens, 1_000L)
+        assertEquals("same-origin", wrong.response.referrerPolicy)
+        assertEquals("no-referrer", respond(route(session, "GET", "/t/${creds.token}")).response.referrerPolicy)
+
+        // The check itself is unchanged: a form that sends no usable origin is still refused.
+        val form = mapOf("origin" to "null", "content-type" to "application/x-www-form-urlencoded")
+        assertEquals(403, respond(route(session, "POST", "/unlock", headers = form)).response.status)
+    }
+
+    @Test
     fun editorModelNeedsTheTokenAndGet() {
         val session = newSession()
         assertEquals(RouteAction.SendEditorModel, route(session, "GET", "/t/${creds.token}/editor.json"))

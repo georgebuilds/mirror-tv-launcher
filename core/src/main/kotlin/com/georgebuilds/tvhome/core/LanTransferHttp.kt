@@ -17,6 +17,7 @@ class HttpResponse(
     val contentType: String,
     val body: ByteArray,
     val extraHeaders: Map<String, String> = emptyMap(),
+    val referrerPolicy: String = "no-referrer",
 )
 
 enum class BodyFraming {
@@ -215,7 +216,7 @@ object LanTransferHttp {
         if (session.phase() != TransferPhase.LISTENING) {
             return RouteAction.Respond(unavailablePage(session.phase(), allowedHost, tokens))
         }
-        return RouteAction.Respond(htmlResponse(200, "OK", LanTransferHtml.unlockPage(allowedHost, tokens)))
+        return RouteAction.Respond(codePageResponse(200, "OK", LanTransferHtml.unlockPage(allowedHost, tokens)))
     }
 
     private fun evaluateUnlock(
@@ -460,7 +461,7 @@ object LanTransferHttp {
         return when (session.verifyCode(code, nowMs)) {
             AuthResult.OK -> RouteAction.Respond(redirectResponse("/t/${session.credentials.token}"))
             AuthResult.REJECTED -> RouteAction.Respond(
-                htmlResponse(
+                codePageResponse(
                     403,
                     "Forbidden",
                     LanTransferHtml.unlockPage(allowedHost, tokens, wrongCodeMessage(session)),
@@ -578,6 +579,16 @@ object LanTransferHttp {
         extraHeaders = mapOf("Content-Security-Policy" to HTML_CSP),
     )
 
+    /**
+     * The code page posts a form. Under `no-referrer` a browser sends `Origin: null` with it, which
+     * the Origin check refuses, so this page names its own origin to its own server. Its address
+     * holds no secret.
+     */
+    private fun codePageResponse(status: Int, reason: String, html: String): HttpResponse {
+        val page = htmlResponse(status, reason, html)
+        return HttpResponse(page.status, page.reason, page.contentType, page.body, page.extraHeaders, "same-origin")
+    }
+
     fun profileDownloadResponse(jsonBytes: ByteArray): HttpResponse = HttpResponse(
         status = 200,
         reason = "OK",
@@ -626,7 +637,7 @@ object LanTransferHttp {
         header.append("Pragma: no-cache\r\n")
         header.append("X-Content-Type-Options: nosniff\r\n")
         header.append("X-Frame-Options: DENY\r\n")
-        header.append("Referrer-Policy: no-referrer\r\n")
+        header.append("Referrer-Policy: ").append(response.referrerPolicy).append("\r\n")
         header.append("Connection: close\r\n")
         for ((name, value) in response.extraHeaders) {
             header.append(name).append(": ").append(value).append("\r\n")

@@ -704,7 +704,10 @@ class LanTransferRegressionTest {
                     fromEditor = true,
                 )
             }
-            waitUi("The phone edits did not open Preview layout") { !screen.isBusy && screen.isReviewShowing }
+            // Back has to reach the dialog, so wait until it has taken focus from the screen behind it.
+            waitUi("The phone edits did not open Preview layout") {
+                !screen.isBusy && screen.isReviewShowing && !screen.hasWindowFocus()
+            }
             instrumentation.waitForIdleSync()
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             waitUi("Back did not cancel Preview layout") { !screen.isReviewShowing }

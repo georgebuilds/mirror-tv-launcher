@@ -46,12 +46,23 @@ fun main(args: Array<String>) {
     val session = LanTransferSession(LanCredentials(token, "K7M4P9W2", "K7M4-P9W2"), "127.0.0.1", 49152, 300_000L)
 
     File(directory, "model.json").writeText(EditorModelJson.encode(model, session, 0L))
-    File(directory, "editor.html").writeText(
-        LanTransferHtml.editorPage(host, token, "K7M4-P9W2", tokens, checkNotNull(EditorAssets.bundled)),
-    )
-    File(directory, "code.html").writeText(LanTransferHtml.unlockPage(host, tokens))
-    File(directory, "csp.txt").writeText(LanTransferHttp.HTML_CSP)
+    // The pages come with the TV's own response headers, which decide how a browser treats them.
+    for ((name, path) in listOf("code" to "/", "editor" to "/t/$token")) {
+        val request = HttpRequestHead("GET", path, "HTTP/1.1", mapOf("host" to host))
+        val response = (LanTransferHttp.evaluateHead(request, host, session, tokens, 0L) as RouteAction.Respond).response
+        File(directory, "$name.html").writeBytes(response.body)
+        File(directory, "$name-headers.json").writeText(JsonText.encode(headersOf(response)))
+    }
 }
+
+private fun headersOf(response: HttpResponse): Map<String, String> =
+    LanTransferHttp.serializeResponse(response).toString(Charsets.UTF_8)
+        .substringBefore("\r\n\r\n")
+        .split("\r\n")
+        .drop(1)
+        .associate { it.substringBefore(": ") to it.substringAfter(": ") }
+        // The fixture server frames its own responses.
+        .filterKeys { it != "Content-Length" && it != "Connection" }
 
 /** The version 3 fields the TV writes for a profile without labels, panels or rest settings. */
 private fun profileJson(profile: HomeProfile): String = JsonText.encode(

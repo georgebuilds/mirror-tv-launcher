@@ -42,8 +42,10 @@ async function startTv(overrides = {}) {
     response.end(body);
   };
   const json = (response, status, body) => reply(response, status, 'application/json', JSON.stringify(body));
-  const page = (response, name) =>
-    reply(response, 200, 'text/html; charset=utf-8', read(name), { 'Content-Security-Policy': read('csp.txt') });
+  const page = (response, name) => {
+    response.writeHead(200, JSON.parse(read(name + '-headers.json')));
+    response.end(read(name + '.html'));
+  };
 
   tv.server = http.createServer((request, response) => {
     let body = '';
@@ -51,12 +53,16 @@ async function startTv(overrides = {}) {
     request.on('data', (chunk) => { body += chunk; });
     request.on('end', () => {
       const route = request.method + ' ' + request.url;
-      if (route === 'GET /') return page(response, 'code.html');
+      // The TV refuses a POST from any other origin, including the "null" that some pages send.
+      if (request.method === 'POST' && request.headers.origin !== tv.origin) {
+        return reply(response, 403, 'text/plain', 'Cross-origin request rejected.');
+      }
+      if (route === 'GET /') return page(response, 'code');
       if (route === 'POST /unlock') {
         tv.unlocks.push(body);
         return reply(response, 200, 'text/plain', 'unlocked');
       }
-      if (route === `GET /t/${TOKEN}`) return page(response, 'editor.html');
+      if (route === `GET /t/${TOKEN}`) return page(response, 'editor');
       if (route === `GET /t/${TOKEN}/editor.json`) {
         return json(response, tv.editorStatus, tv.editorStatus === 200 ? tv.model : { ok: false });
       }
