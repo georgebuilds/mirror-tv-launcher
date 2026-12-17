@@ -208,7 +208,7 @@ class ProfileScreen : Activity() {
                 changes += "• LAN panel order updated"
             }
 
-            if (current.order != proposed.order) {
+            if (current.changesOrder(proposed, installed.map { it.key })) {
                 changes += "• App order updated"
             } else {
                 unchanged += "App order"
@@ -955,8 +955,7 @@ class ProfileScreen : Activity() {
         readCatalog(profile, artwork = false, inputSource = tvInputDataSource).all.orderedBy(profile.order)
 
     private fun transferBytes(profile: HomeProfile, installed: List<Target>): ByteArray {
-        val order = ProfileImport(emptyList(), null).mergeOrder(profile, installed.map { it.key })
-        return LayoutProfile.encode(profile.copy(order = order))
+        return LayoutProfile.encode(profile.copy(order = profile.effectiveOrder(installed.map { it.key })))
     }
 
     /** What the phone editor renders: the installed items, the current profile and the palettes. */

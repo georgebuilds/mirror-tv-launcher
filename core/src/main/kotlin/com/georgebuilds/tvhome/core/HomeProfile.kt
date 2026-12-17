@@ -99,6 +99,22 @@ data class HomeProfile(
 
     fun displayLabel(id: String, defaultLabel: String): String =
         labels[id] ?: defaultLabel
+
+    /**
+     * The sequence the TV shows: the saved order, then the installed items that it does not name.
+     * [installedIds] come in the order the TV shows them.
+     */
+    fun effectiveOrder(installedIds: List<String>): List<String> {
+        val named = order.toHashSet()
+        return order + installedIds.filterNot(named::contains)
+    }
+
+    /**
+     * Whether [proposed] changes the order. A proposal that only writes down the sequence the TV
+     * already shows does not, so a phone send that moves nothing is not reported as a move.
+     */
+    fun changesOrder(proposed: HomeProfile, installedIds: List<String>): Boolean =
+        proposed.order != order && proposed.order != effectiveOrder(installedIds)
 }
 
 data class ProfileImport(
