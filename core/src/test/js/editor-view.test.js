@@ -6,6 +6,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const { launchChrome, until } = require('./chrome.js');
 
@@ -318,7 +319,7 @@ scenario('warns before the hard cap, then shows the session as ended', { }, asyn
   await page.advance(101000);
   await page.sees('This session has ended.');
   await page.sees('Your changes are still on this phone.');
-  await page.sees('To keep going: on the TV, choose Edit on your phone, then send the saved file under Work with the file.');
+  await page.sees('To keep going: on the TV, choose Edit on your phone, then open the saved file under Work with the file.');
   await page.sees('Save a copy');
 });
 
@@ -686,6 +687,184 @@ scenario('takes the look back when changes are discarded and keeps it through a 
   assert.equal(await background(page), rgb(palettes['glade-dark'].bg));
   await page.tap('tab:rest');
   assert.deepEqual(await pressed(page), ['timer:30', 'display:panels']);
+});
+
+// A second phone
+
+const SECOND_PHONE = 'Another phone is also editing. Whoever sends first wins.';
+const answered = (devices) => ({ status: 200, body: { remainingMs: 300000, capMs: 1200000, devices } });
+
+scenario('says that another phone is editing as soon as it loads', {}, async (page, tv) => {
+  await loaded(page);
+  assert.ok(!(await page.text()).includes(SECOND_PHONE));
+  tv.model.session = { remainingMs: 300000, capMs: 1200000, devices: 2 };
+  tv.keepalive = answered(2);
+  await reload(page, tv);
+  await page.sees(SECOND_PHONE);
+  await page.tap(tile('Movies'));
+  await page.tap('hide');
+  await page.tap('review');
+  await page.waitFor(`document.querySelector('.sheet').innerText.includes(${JSON.stringify(SECOND_PHONE)})`);
+  await page.tap('send');
+  await page.sees('Sent. Check your TV.');
+  assert.ok(!(await page.text()).includes(SECOND_PHONE));
+});
+
+scenario('learns of another phone while the person is editing, without closing what is open', {}, async (page, tv) => {
+  await loaded(page);
+  await page.tap(tile('Movies'));
+  await page.tap('hide');
+  await page.advance(20000);
+  tv.keepalive = answered(2);
+  // The tap that opens Review is also the use that asks the TV.
+  await page.tap('review');
+  await page.waitFor(`document.querySelector('.sheet').innerText.includes(${JSON.stringify(SECOND_PHONE)})`);
+  assert.equal(await page.focused(), 'send');
+  await page.sees('Hidden: Movies');
+  await page.tap('keep-editing');
+  await page.sees(SECOND_PHONE);
+  await page.sees('1 change');
+  await page.sees('TV connected');
+});
+
+// Saved copies
+
+/** Writes a file that the phone could pick, and removes it when the test ends. */
+function savedFile(context, text) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mirror-copy-'));
+  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'mirror-layout.json');
+  fs.writeFileSync(file, text);
+  return file;
+}
+
+const openFiles = (page) => page.evaluate("document.getElementById('files').open = true");
+const status = (page) => page.evaluate("document.getElementById('status').textContent");
+
+/** Puts text in the file controls, as pasting does, and opens it in the editor. */
+async function openText(page, text) {
+  await openFiles(page);
+  await page.evaluate(`document.getElementById('json').value = ${JSON.stringify(text)}`);
+  await page.tap('open-copy');
+}
+
+test('opens in a new session the copy saved from one that ended, and sends it', async (context) => {
+  const first = await startTv();
+  const second = await startTv();
+  const page = await openPage(`${first.origin}/t/${TOKEN}`);
+  try {
+    await loaded(page);
+    await page.tap(tile('Movies'));
+    await page.tap('hide');
+    first.editorStatus = 410;
+    first.keepalive = { status: 410, body: { ok: false } };
+    await page.advance(20000);
+    await page.tap(tile('Series'));
+    await page.sees('This session has ended.');
+    await openText(page, JSON.stringify(first.model.base));
+    assert.match(await status(page), /This session is closed\./);
+    await page.tap('save-copy');
+    await page.waitFor('!!window.__saved');
+    const copy = await page.evaluate('window.__saved');
+
+    // A new session is a new origin, so only the file carries the edits across.
+    await page.navigate(`${second.origin}/t/${TOKEN}`);
+    await loaded(page);
+    await page.sees('No changes yet');
+    await openFiles(page);
+    await page.choose('#file', savedFile(context, copy));
+    await page.sees('Loaded mirror-layout.json. Open it in the editor, or send it to the TV.');
+    await page.tap('open-copy');
+    await page.sees('Saved copy opened. Nothing changes on the TV until you send it.');
+    assert.equal(await status(page), 'Opened in the editor above. Nothing is sent until you choose Review & send.');
+    assert.equal((await page.tiles())[0], 'Series');
+    assert.equal(await page.focused(), 'tab:apps');
+    await page.sees('1 change');
+    assert.deepEqual(second.sent, [], 'opening a copy sends nothing');
+    await page.tap('review');
+    await page.sees('Hidden: Movies');
+    await page.tap('send');
+    await page.sees('Sent. Check your TV.');
+    assert.deepEqual(second.sent.map(JSON.parse), [JSON.parse(copy)]);
+    assert.deepEqual(page.errors, []);
+    assert.deepEqual(await page.evaluate('window.__violations'), []);
+  } finally {
+    await page.close();
+    for (const tv of [first, second]) {
+      tv.server.closeAllConnections();
+      tv.server.close();
+    }
+  }
+});
+
+scenario('asks before a saved copy replaces other changes', {}, async (page, tv) => {
+  await loaded(page);
+  await page.tap(tile('Movies'));
+  await page.tap('hide');
+  const copy = JSON.stringify({ ...tv.model.base, theme: 'glade' });
+  await openText(page, copy);
+  await page.sees('Opening the saved copy replaces the changes on this phone.');
+  assert.equal(await page.focused(), 'open-keep');
+  assert.equal(await status(page), '');
+  await page.press('Escape', 27);
+  await page.waitFor('!document.querySelector("[role=alertdialog]")');
+  assert.equal(await page.focused(), 'open-copy');
+  assert.equal((await page.tiles())[0], 'Series');
+  await openText(page, copy);
+  await page.tap('open-keep');
+  assert.equal(await page.focused(), 'open-copy');
+  assert.equal((await page.tiles())[0], 'Series');
+  await page.sees('1 change');
+  await openText(page, copy);
+  await page.tap('open-replace');
+  await page.sees('Saved copy opened.');
+  assert.equal((await page.tiles())[0], 'Movies');
+  await page.sees('1 change');
+  assert.equal(await background(page), rgb(tv.model.palettes['glade-dark'].bg));
+  // The same copy again replaces nothing, so it does not ask.
+  await openText(page, copy);
+  await page.sees('Opened in the editor above.');
+  assert.equal(await page.evaluate('!!document.querySelector("[role=alertdialog]")'), false);
+});
+
+scenario('keeps the changes when a file cannot be opened', {}, async (page, tv) => {
+  await loaded(page);
+  await page.tap(tile('Movies'));
+  await page.tap('hide');
+  await openText(page, '');
+  assert.equal(await status(page), 'Choose a JSON file or paste profile JSON first.');
+  await openText(page, '{"version":3,"order":[],}');
+  assert.equal(await status(page), 'The editor can’t open this file. Send it to the TV to see what is wrong with it.');
+  await openText(page, '{"version":2,"order":[]}');
+  assert.match(await status(page), /This file uses an older format/);
+  assert.equal((await page.tiles())[0], 'Series');
+  await page.sees('1 change');
+  await openText(page, JSON.stringify(tv.model.base));
+  await page.tap('open-replace');
+  await page.sees('Saved copy opened. It matches the TV’s layout.');
+  await page.sees('No changes yet');
+  assert.deepEqual(tv.sent, []);
+});
+
+scenario('does not open a copy before the Home screen has loaded', { editorStatus: 500 }, async (page) => {
+  await page.sees('Couldn’t load your Home from the TV.');
+  await openText(page, '{"version":3,"order":[]}');
+  assert.equal(await status(page), 'The editor has not loaded your TV’s Home yet.');
+});
+
+scenario('says that another phone was first when a profile file loses the race', {}, async (page, tv) => {
+  await loaded(page);
+  await page.tap(tile('Movies'));
+  await page.tap('hide');
+  tv.send = { status: 409, body: { ok: false } };
+  await openFiles(page);
+  await page.evaluate(`document.getElementById('json').value = '{"version":3,"order":[]}';
+    document.getElementById('send').click()`);
+  await page.sees('Another phone sent just before you. This file was not sent.');
+  await page.sees('Another phone sent just before you. Your changes were not sent.');
+  await page.sees('Hidden: Movies');
+  await page.sees('Save a copy');
+  assert.equal(await page.evaluate("document.getElementById('send').disabled"), true);
 });
 
 test('the code page refuses letters that codes never use before the TV counts a try', async () => {

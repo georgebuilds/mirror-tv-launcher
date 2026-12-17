@@ -22,6 +22,15 @@
     conflict: 'Another phone sent just before you. Your changes were not sent.',
     rejected: 'The TV could not use these changes. Your changes are still here.',
     noAnswer: 'Couldn\u2019t send. The TV isn\u2019t answering: the session may have ended, or another phone may have sent first. Your changes are still here.',
+    secondPhone: 'Another phone is also editing. Whoever sends first wins.',
+    replace: 'Opening the saved copy replaces the changes on this phone.',
+    opened: 'Saved copy opened. Nothing changes on the TV until you send it.',
+    openedSame: 'Saved copy opened. It matches the TV\u2019s layout.',
+    openedStatus: 'Opened in the editor above. Nothing is sent until you choose Review & send.',
+    openEarly: 'The editor has not loaded your TV\u2019s Home yet.',
+    openLate: 'This session is closed. On the TV, choose Edit on your phone, then open the saved copy on the new page.',
+    openFormat: 'The editor can\u2019t open this file. Send it to the TV to see what is wrong with it.',
+    openOld: 'This file uses an older format, so the editor can\u2019t open it. You can still send it to the TV.',
     emptyWarning: 'Home will be empty. Every app stays in All apps.',
     reviewHint: 'Nothing changes on the TV yet. You will see a preview there and choose Apply.',
     renameHint: 'Leave it empty to use the TV name.',
@@ -70,12 +79,14 @@
       limits: null,
       time: { idleWarning: false, capWarning: false },
       sending: false,
-      sendError: null
+      sendError: null,
+      devices: 0
     };
     var lastSent = 0;
     var pendingKeepalive = null;
     var toastTimer = null;
     var sheetOpener = null;
+    var reviewPhones = null;
 
     function el(tag, attributes) {
       var node = doc.createElement(tag);
@@ -112,7 +123,8 @@
     }
 
     function find(key) {
-      return key ? host.querySelector('[data-focus="' + key.replace(/["\\]/g, '\\$&') + '"]') : null;
+      // The whole document: a sheet opened from the file controls returns focus to its button there.
+      return key ? doc.querySelector('[data-focus="' + key.replace(/["\\]/g, '\\$&') + '"]') : null;
     }
 
     function focusKey(key) {
@@ -379,10 +391,12 @@
       var sending = state.sending;
       var error = state.sendError;
       var label = sending ? 'Sending to your TV\u2026' : error ? 'Try sending again' : 'Send to TV';
+      reviewPhones = el('div', { 'class': 'toast warn', text: TEXT.secondPhone, hidden: state.devices <= 1 });
       openSheet('review', 'Review changes', el('div', {},
         el('p', { 'class': 'big', text: 'Review changes' }),
         changeList(changes()),
         visible().length === 0 && el('div', { 'class': 'toast warn', text: TEXT.emptyWarning }),
+        reviewPhones,
         error && el('div', { 'class': 'toast err', role: 'alert', text: error === 'rejected' ? TEXT.rejected : TEXT.noAnswer }),
         error === 'unreachable' && saveCopyButton(),
         el('div', { 'class': 'stack' },
@@ -408,6 +422,47 @@
       closeSheet();
       render('review');
       announce('Changes discarded.');
+    }
+
+    // Saved copies
+
+    /** Puts a saved copy in the editor, asking first when that would replace other changes. */
+    function openCopy(answer) {
+      if (state.phase !== 'editing') {
+        answer.message = state.phase === 'loading' || state.phase === 'failed' ? TEXT.openEarly : TEXT.openLate;
+        return;
+      }
+      var result = Model.openCopy(answer.text, state.model.base, entries());
+      if (result.error) {
+        answer.message = result.error === 'old' ? TEXT.openOld : TEXT.openFormat;
+        return;
+      }
+      answer.ok = true;
+      sheetOpener = 'open-copy';
+
+      function replace() {
+        apply(result.draft);
+        state.tab = 'apps';
+        deselect();
+        setToast(changes().length ? TEXT.opened : TEXT.openedSame);
+        render('tab:apps');
+      }
+
+      if (changes().length && Model.changes(state.draft, result.draft, entries()).length) {
+        openSheet('replace', 'Replace your changes?', el('div', {},
+          el('p', { 'class': 'big', text: 'Replace your changes?' }),
+          el('p', { 'class': 'p', text: TEXT.replace }),
+          el('div', { 'class': 'stack' },
+            button('Open saved copy', 'open-replace', function () {
+              closeSheet();
+              replace();
+            }, 'btn wide'),
+            button('Keep my changes', 'open-keep', closeSheet, 'btn quiet wide'))), 'alertdialog');
+        focusKey('open-keep');
+      } else {
+        replace();
+        answer.message = TEXT.openedStatus;
+      }
     }
 
     // Prompts
@@ -744,7 +799,7 @@
         if (state.draft && hasChanges()) {
           main.append(
             el('p', { 'class': 'p', text: 'Your changes are still on this phone.' }),
-            el('p', { 'class': 'p', text: 'To keep going: on the TV, choose Edit on your phone, then send the saved file under Work with the file.' }),
+            el('p', { 'class': 'p', text: 'To keep going: on the TV, choose Edit on your phone, then open the saved file under Work with the file.' }),
             saveCopyButton('btn wide'));
         } else {
           main.append(el('p', { 'class': 'p', text: 'To edit again, choose Edit on your phone on the TV.' }));
@@ -811,6 +866,7 @@
         notices.append(el('div', { 'class': 'toast warn', role: 'alert' },
           el('span', { text: TEXT.cap }), saveCopyButton('btn quiet')));
       }
+      if (state.devices > 1) notices.append(el('div', { 'class': 'toast warn', text: TEXT.secondPhone }));
       if (state.tvChanged) notices.append(el('div', { 'class': 'toast warn', role: 'alert', text: TEXT.tvChanged }));
     }
 
@@ -885,6 +941,16 @@
       renderChip();
     }
 
+    /** Takes the number of phones that the TV says have loaded the editor in this session. */
+    function setDevices(count) {
+      var alone = state.devices <= 1;
+      state.devices = count;
+      if (!alone || count <= 1) return;
+      renderNotices();
+      if (reviewPhones) reviewPhones.hidden = false;
+      announce(TEXT.secondPhone);
+    }
+
     function setUnreachable(value) {
       if (state.unreachable === value) return;
       state.unreachable = value;
@@ -909,6 +975,7 @@
           if (state.phase !== 'editing') return;
           state.limits = Model.deadlines(status, now());
           setUnreachable(false);
+          setDevices(status.devices);
           tick();
         });
       }).catch(function () {
@@ -963,8 +1030,10 @@
       lastSent = now();
       state.phase = 'editing';
       state.tvChanged = !!(model.carried && model.carried.tvChanged);
+      state.devices = model.session.devices;
       render();
       tick();
+      if (state.devices > 1) announce(TEXT.secondPhone);
       if (!resumed && model.carried && model.carried.draft) {
         var count = Model.changes(model.base, model.carried.draft, model.entries).length;
         if (count) openCarried(model.carried.draft, count);
@@ -1040,6 +1109,13 @@
       state.draft = null;
       forget();
       finish('sent');
+    });
+    doc.addEventListener('mirror:send-conflict', function () {
+      // A file that lost the race to this page's own send changes nothing about that send.
+      if (state.phase !== 'sent') finish('conflict');
+    });
+    doc.addEventListener('mirror:open-copy', function (event) {
+      openCopy(event.detail);
     });
     win.setInterval(tick, 1000);
     load();

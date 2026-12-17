@@ -89,6 +89,12 @@ async function openPage(debugPort, url, waitMs) {
     source: `window.__clockOffset = 0;
       window.mirrorEditorEnv = { now: function () { return Date.now() + window.__clockOffset; } };
       window.__violations = [];
+      // Keeps the text of the last file the page offered to save.
+      var createObjectURL = URL.createObjectURL;
+      URL.createObjectURL = function (blob) {
+        blob.text().then(function (text) { window.__saved = text; });
+        return createObjectURL.call(URL, blob);
+      };
       window.__answers = 0;
       // Counts a JSON answer once the page's own handler for it has run.
       var json = Response.prototype.json;
@@ -136,6 +142,11 @@ async function openPage(debugPort, url, waitMs) {
   page.chip = () => page.evaluate('document.getElementById("chip").innerText.trim()');
   page.focused = () => page.evaluate('document.activeElement && document.activeElement.getAttribute("data-focus")');
   page.tiles = () => page.evaluate('[...document.querySelectorAll("button.tile .name")].map((n) => n.textContent)');
+  // Chooses a file on this machine in a file input, as the phone's file picker would.
+  page.choose = async (selector, file) => {
+    const { result } = await send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
+    await send('DOM.setFileInputFiles', { files: [file], objectId: result.objectId });
+  };
   page.navigate = (to) => send('Page.navigate', { url: to });
   page.close = async () => {
     socket.close();

@@ -15,6 +15,10 @@
   var IDLE_WARNING_MS = 60000;
   var CAP_WARNING_MS = 120000;
   var KEEPALIVE_GAP_MS = 20000;
+  var COPY_LENGTH = 512 * 1024;
+  var COPY_FIELDS = ['version', 'order', 'hidden', 'shown', 'labels', 'theme', 'colorMode', 'layout',
+    'railPosition', 'panelPlacement', 'panels', 'ambient'];
+  var REST_FIELDS = ['idleMinutes', 'showClock', 'showPanels'];
   var BANNED = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
   var NUMBER_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
   var NAMES = {
@@ -300,6 +304,78 @@
     return JSON.stringify([missing(profile.order), missing(profile.hidden).sort(), missing(profile.shown).sort(), labels]);
   }
 
+  function isObject(value) {
+    return !!value && typeof value === 'object' && !Array.isArray(value);
+  }
+
+  function hasOnly(object, keys) {
+    return Object.keys(object).every(function (key) { return has(keys, key); });
+  }
+
+  function isIdList(value) {
+    return Array.isArray(value) && new Set(value).size === value.length &&
+      value.every(function (id) { return typeof id === 'string'; });
+  }
+
+  /**
+   * Whether a parsed file has the shape of a version 3 profile, so that the editor can show it as the
+   * TV would read it. The TV still checks everything that is sent.
+   */
+  function isProfile(file) {
+    if (!hasOnly(file, COPY_FIELDS) || !isIdList(file.order)) return false;
+    var lists = [file.hidden, file.shown].filter(function (list) { return list !== undefined; });
+    if (!lists.every(isIdList)) return false;
+    if ((file.hidden || []).some(function (id) { return has(file.shown, id); })) return false;
+    var labels = file.labels;
+    if (labels !== undefined && (!isObject(labels) || Object.keys(labels).length > LABEL_COUNT ||
+        !Object.keys(labels).every(function (id) {
+          return typeof labels[id] === 'string' && checkLabel(labels[id]).status === 'ok';
+        }))) return false;
+    if (!Object.keys(NAMES).every(function (field) {
+      return file[field] === undefined || own(NAMES[field], file[field]);
+    })) return false;
+    if (file.panels !== undefined && (!Array.isArray(file.panels) || !file.panels.every(function (panel) {
+      return isObject(panel) && typeof panel.title === 'string';
+    }))) return false;
+    var rest = file.ambient;
+    return rest === undefined || (isObject(rest) && hasOnly(rest, REST_FIELDS) &&
+      (rest.idleMinutes === undefined || has(IDLE_MINUTES, rest.idleMinutes)) &&
+      [rest.showClock, rest.showPanels].every(function (value) {
+        return value === undefined || typeof value === 'boolean';
+      }));
+  }
+
+  /**
+   * Reads a saved profile copy into a draft. The order is merged with the TV's as the TV merges an
+   * uploaded file, so the editor shows what Preview layout would. Returns { draft }, or
+   * { error: 'format' | 'old' }: older formats open only on the TV.
+   */
+  function openCopy(text, base, entries) {
+    var file;
+    try {
+      file = text.length <= COPY_LENGTH ? JSON.parse(text) : null;
+    } catch (error) {
+      file = null;
+    }
+    if (!isObject(file)) return { error: 'format' };
+    if (file.version === 1 || file.version === 2 || file.theme === 'spruce-night' || file.theme === 'warm-paper') {
+      return { error: 'old' };
+    }
+    if (file.version !== 3 || !isProfile(file)) return { error: 'format' };
+    Object.keys(file.labels || {}).forEach(function (id) { file.labels[id] = trimLabel(file.labels[id]); });
+    var named = new Set(file.order);
+    var unnamed = ids(ordered(base, entries)).filter(function (id) { return !named.has(id); });
+    file.order = reorderVisible(base.order, file.order.concat(unnamed));
+    return { draft: tidy(file) };
+  }
+
+  /** The panels of a profile as text that does not depend on the order of each panel's fields. */
+  function panelsText(profile) {
+    return JSON.stringify((profile.panels || []).map(function (panel) {
+      return Object.keys(panel).sort().map(function (key) { return [key, panel[key]]; });
+    }));
+  }
+
   /** What Preview layout on the TV will differ by, as lines of { title, detail }. */
   function changes(base, draft, entries) {
     var lines = [];
@@ -345,7 +421,7 @@
       }
     });
     // Only a profile file can change the panels themselves.
-    if (JSON.stringify(base.panels || []) !== JSON.stringify(draft.panels || [])) {
+    if (panelsText(base) !== panelsText(draft)) {
       lines.push({ title: 'Panels changed', detail: null });
     }
     var restBefore = restOf(base);
@@ -429,6 +505,7 @@
     rename: rename,
     duplicateName: duplicateName,
     initials: initials,
+    openCopy: openCopy,
     changes: changes,
     changeCount: changeCount,
     deadlines: deadlines,

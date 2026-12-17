@@ -36,6 +36,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.UUID
 import kotlin.math.pow
@@ -565,6 +566,31 @@ class LayoutProfileRegressionTest {
         assertTrue(store.undo())
         assertEquals(sessionStart, store.active())
         assertNull(store.undoSnapshot())
+    }
+
+    @Test fun aPhoneSendThatMovesNothingDoesNotReportAnOrderChange() {
+        val installed = listOf(a, b)
+        val targets = listOf(target(a, "First App"), target(b, "Second App"))
+        // The saved order is shorter than the installed apps, and the phone starts from the complete one.
+        for (stored in listOf(HomeProfile(), HomeProfile(listOf(a)))) {
+            fun preview(sent: HomeProfile): String {
+                val imported = LayoutProfile.read(ByteArrayInputStream(LayoutProfile.encode(sent)))
+                val proposed = imported.propose(stored, installed)
+                return ProfileScreen.Proposal(stored, proposed, targets, targets, emptyList()).description(0)
+            }
+            val base = stored.copy(order = stored.effectiveOrder(installed))
+
+            val restyled = preview(base.copy(appearance = HomeAppearance(HomeTheme.HEARTH)))
+            assertTrue(restyled, restyled.contains("• Theme: Lumen -> Hearth"))
+            assertFalse(restyled, restyled.contains("App order updated"))
+            assertTrue(restyled, restyled.contains("Panels (Top), App order, "))
+
+            val untouched = preview(base)
+            assertTrue(untouched, untouched.contains("This file matches the current TV layout."))
+
+            val moved = preview(base.copy(order = listOf(b, a)))
+            assertTrue(moved, moved.contains("• App order updated"))
+        }
     }
 
     @Test fun proposalDescriptionFormatsDiffsPanelsAndIdenticalLayouts() {

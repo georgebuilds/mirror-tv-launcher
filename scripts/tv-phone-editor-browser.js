@@ -3,6 +3,7 @@
 // Prints one JSON line. The TV is reached through `adb forward` on the same port number.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { launchChrome } = require(path.join(__dirname, '../core/src/test/js/chrome.js'));
 
@@ -31,6 +32,22 @@ async function rename(page, id, name) {
   await page.tap('done');
 }
 
+// Picks a saved copy in the file controls and opens it in the editor.
+async function openCopy(page, text) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mirror-copy-'));
+  try {
+    const file = path.join(directory, 'mirror-layout.json');
+    fs.writeFileSync(file, text);
+    await page.evaluate("document.getElementById('files').open = true");
+    await page.choose('#file', file);
+    await page.sees('Loaded mirror-layout.json.');
+    await page.tap('open-copy');
+    await page.sees('Saved copy opened.');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 async function send(page) {
   await page.tap('review');
   await page.sees('Nothing changes on the TV yet.');
@@ -51,7 +68,7 @@ const modes = {
     return { editorUrl: await page.evaluate('location.href') };
   },
 
-  // Rename one app, move it to the front, hide another, and send.
+  // Rename one app, move it to the front, hide another, send, and save a copy of what was sent.
   async arrange(page, [renameId, name, hideId]) {
     await page.sees('TV connected');
     const from = await tileName(page, renameId);
@@ -68,7 +85,9 @@ const modes = {
     await page.waitFor(`!${tile(page, hideId)}`);
     const tiles = await tileIds(page);
     await send(page);
-    return { from, hidden, tiles };
+    await page.tap('save-copy');
+    await page.waitFor('!!window.__saved');
+    return { from, hidden, tiles, copy: await page.evaluate('window.__saved') };
   },
 
   async rename(page, [id, name]) {
@@ -79,9 +98,11 @@ const modes = {
     return { from };
   },
 
-  // Choose a look and screen rest settings, and send them.
-  async restyle(page, [theme, mode, layout, rail, minutes, display]) {
+  // Open the copy saved in an earlier session, choose a look and screen rest settings, and send.
+  async restyle(page, [theme, mode, layout, rail, minutes, display, copy]) {
     await page.sees('TV connected');
+    await openCopy(page, copy);
+    await screenshot(page, 'phone-saved-copy');
     const background = () => page.evaluate('getComputedStyle(document.body).backgroundColor');
     const before = await background();
     await page.tap('tab:look');

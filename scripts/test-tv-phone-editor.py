@@ -62,12 +62,13 @@ class PhoneSession:
             lan.adb_forward_remove(self.port)
 
 
-def preview(name, expected):
+def preview(name, expected, absent=()):
     return layout.profile_case(
         name,
         lambda s: [t.lower() for t in s["focused"]] == ["cancel"]
         and FROM_PHONE in s["visible"]
-        and any(all(line in text for line in expected) for text in s["visible"]),
+        and any(all(line in text for line in expected) and not any(line in text for line in absent)
+                for text in s["visible"]),
     )
 
 
@@ -89,8 +90,9 @@ def undo_and_check(original):
     assert layout.export() == original, "Undo must restore the layout from before the phone edits"
 
 
-def change_look(flavor, original):
-    """Changes the look and screen rest on the phone, previews them on the TV, applies and undoes."""
+def change_look(flavor, original, copy):
+    """Opens the saved copy in a new session, changes the look and screen rest on top of it, previews
+    everything on the TV, applies and undoes."""
     rest = original.get("ambient", {})
     minutes = 15 if rest.get("idleMinutes") == 10 else 10
     clock_only = (rest.get("showClock", True), rest.get("showPanels", True)) == (True, False)
@@ -106,11 +108,16 @@ def change_look(flavor, original):
     layout.choose(EDIT_ROW)
     with PhoneSession() as phone:
         browser("restyle", phone.url, look["theme"], look["colorMode"], look["layout"], look["railPosition"],
-                str(minutes), display)
+                str(minutes), display, copy)
     names = {"theme": "Theme", "colorMode": "Mode", "layout": "Layout", "railPosition": "Rail"}
     preview(f"phone-editor-preview-look-{flavor}", [
         f"{names[key]}: {original[key].title()} -> {value.title()}" for key, value in look.items()
-    ] + [f"-> {minutes} min ({label})"])
+    ] + [
+        f"-> {minutes} min ({label})",
+        f"Set label: {NAME_B} -> Phone Films",
+        "App order updated",
+        f"Hide on Home: {NAME_A}",
+    ])
     layout.capture(f"phone-editor-preview-look-{flavor}")
 
     layout.applies()
@@ -120,6 +127,7 @@ def change_look(flavor, original):
     layout.profiles_menu()
     applied = layout.export()
     assert {key: applied[key] for key in look} == look, applied
+    assert applied["labels"][layout.ID_B] == "Phone Films" and layout.ID_A in applied["hidden"], applied
     assert applied["ambient"] == {"idleMinutes": minutes, "showClock": shows[0], "showPanels": shows[1]}, applied
     layout.restart()
     undo_and_check(original)
@@ -131,13 +139,14 @@ def run_journey(flavor):
     layout.profiles_menu()
     original = layout.export()
 
-    # 1. Rename, move, hide and send; preview on the TV, apply, check Home, and undo.
+    # 1. Rename, move, hide and send; save a copy; preview on the TV, apply, check Home, and undo.
     saved = layout.pull("shared_prefs/layout.xml")
     layout.choose(EDIT_ROW)
     with PhoneSession() as phone:
         layout.capture(f"phone-editor-connected-{flavor}")
         edits = browser("arrange", phone.url, layout.ID_B, "Phone Films", layout.ID_A)
     assert (edits["from"], edits["hidden"]) == (NAME_B, NAME_A), edits
+    edits_sent = edits["copy"]
     preview(f"phone-editor-preview-{flavor}", [
         f"Set label: {NAME_B} -> Phone Films",
         "App order updated",
@@ -161,7 +170,9 @@ def run_journey(flavor):
         edits = browser("rename", phone.url, layout.ID_B, "Phone Shows")
     assert edits["from"] == NAME_B, edits
     expected = [f"Set label: {NAME_B} -> Phone Shows"]
-    preview(f"phone-editor-preview-cancel-{flavor}", expected)
+    # A rename moves nothing, whatever part of the order the TV had saved.
+    unmoved = ["App order updated"]
+    preview(f"phone-editor-preview-cancel-{flavor}", expected, unmoved)
     tv.press("KEYCODE_DPAD_CENTER")
     layout.profile_case(
         f"phone-editor-kept-{flavor}",
@@ -172,12 +183,12 @@ def run_journey(flavor):
     layout.choose(EDIT_ROW)
     with PhoneSession() as phone:
         browser("continue", phone.url, layout.ID_B, "Phone Shows")
-    preview(f"phone-editor-preview-again-{flavor}", expected)
+    preview(f"phone-editor-preview-again-{flavor}", expected, unmoved)
     apply_and_check_home(f"phone-editor-home-again-{flavor}", "Phone Shows")
     undo_and_check(original)
 
-    # 3. Look and screen rest.
-    change_look(flavor, original)
+    # 3. Open the copy from the first session, then change the look and screen rest.
+    change_look(flavor, original, edits_sent)
 
     tv.press("KEYCODE_BACK")
     tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "Returned to Home")

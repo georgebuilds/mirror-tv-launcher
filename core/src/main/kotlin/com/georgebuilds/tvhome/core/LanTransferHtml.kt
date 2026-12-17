@@ -152,7 +152,7 @@ $body
         assets: EditorAssets?,
     ): String {
         val safeToken = escapeHtml(token)
-        val files = fileControls(escapeHtml(hostLabel), safeToken, escapeHtml(formattedCode), assets == null)
+        val files = fileControls(escapeHtml(hostLabel), safeToken, escapeHtml(formattedCode), editable = assets != null)
         val header = if (assets == null) {
             """<header class="head"><h1>Your TV's Home</h1></header>
 <div class="banner err" role="alert">The editor could not be loaded. You can still use the profile file below.</div>"""
@@ -189,26 +189,41 @@ var box=document.getElementById('json');
 var file=document.getElementById('file');
 var drop=document.getElementById('drop');
 var send=document.getElementById('send');
+var edit=document.getElementById('open-copy');
 var status=document.getElementById('status');
 function show(ok,msg){status.className='banner '+(ok?'ok':'err');status.textContent=msg;}
 function loadFile(f){
 if(!f)return;
 if(f.size>524288){show(false,'File exceeds 512 KiB.');return;}
 var r=new FileReader();
-r.onload=function(){box.value=r.result;show(true,'Loaded '+f.name+'. Press Send to TV for review.');};
+r.onload=function(){box.value=r.result;show(true,'Loaded '+f.name+(edit?'. Open it in the editor, or send it to the TV.':'. Press Send to TV for review.'));};
 r.readAsText(f,'utf-8');
 }
 file.addEventListener('change',function(){loadFile(file.files[0]);});
 drop.addEventListener('dragover',function(e){e.preventDefault();});
 drop.addEventListener('drop',function(e){e.preventDefault();if(e.dataTransfer&&e.dataTransfer.files)loadFile(e.dataTransfer.files[0]);});
+function chosen(){
+if(box.value.trim())return box.value;
+show(false,'Choose a JSON file or paste profile JSON first.');
+return null;
+}
+if(edit)edit.addEventListener('click',function(){
+var body=chosen();
+if(body===null)return;
+var detail={text:body,ok:false,message:''};
+document.dispatchEvent(new CustomEvent('mirror:open-copy',{detail:detail}));
+if(detail.message)show(detail.ok,detail.message);
+else{status.className='';status.textContent='';}
+});
 send.addEventListener('click',function(){
-var body=box.value;
-if(!body.trim()){show(false,'Choose a JSON file or paste profile JSON first.');return;}
+var body=chosen();
+if(body===null)return;
 send.disabled=true;
 fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:body})
 .then(function(res){return res.json().catch(function(){return {};}).then(function(d){return {ok:res.ok,status:res.status,data:d};});})
 .then(function(r){
 if(r.ok){show(true,'Profile received on the TV. Use your TV remote to inspect Preview layout and press Apply or Cancel. This local session is now closed.');document.dispatchEvent(new CustomEvent('mirror:file-sent'));}
+else if(r.status===409){show(false,'Another phone sent just before you. This file was not sent.');document.dispatchEvent(new CustomEvent('mirror:send-conflict'));}
 else{send.disabled=false;show(false,'TV rejected profile (HTTP '+r.status+'): '+(r.data.error||'Invalid layout profile.')+' Fix the JSON and try again.');}
 })
 .catch(function(){send.disabled=false;show(false,'Could not reach the TV. Check if the session is still open.');});
@@ -219,10 +234,17 @@ else{send.disabled=false;show(false,'TV rejected profile (HTTP '+r.status+'): '+
 </html>"""
     }
 
-    private fun fileControls(safeHost: String, safeToken: String, safeCode: String, open: Boolean): String {
+    /** The profile file controls. They are open, and cannot open a copy, when there is no editor. */
+    private fun fileControls(safeHost: String, safeToken: String, safeCode: String, editable: Boolean): String {
+        val openCopy = if (editable) {
+            """<button class="btn quiet" id="open-copy" data-focus="open-copy" type="button">Open in editor</button>
+"""
+        } else {
+            ""
+        }
         val curlPull = "curl -fsS -H 'X-Mirror-Code: $safeCode' http://$safeHost/profile.json -o mirror-layout.json"
         val curlPush = "curl -fsS -X POST -H 'X-Mirror-Code: $safeCode' -H 'Content-Type: application/json' --data-binary @mirror-layout.json http://$safeHost/profile.json"
-        return """<details class="card" id="files"${if (open) " open" else ""}>
+        return """<details class="card" id="files"${if (editable) "" else " open"}>
 <summary>Work with the file</summary>
 <h2>Download current profile</h2>
 <p class="p">Download the TV's active layout profile JSON to edit on this device or pass to a local assistant.</p>
@@ -234,7 +256,9 @@ Up to 512 KiB · UTF-8 JSON (v1, v2, or v3)
 <input id="file" type="file" accept=".json,application/json">
 </label>
 <textarea id="json" rows="7" spellcheck="false" aria-label="Layout JSON" placeholder="Or paste layout JSON here..."></textarea>
-<button class="btn" id="send" type="button">Send to TV for review</button>
+<div class="actions">
+$openCopy<button class="btn" id="send" type="button">Send to TV for review</button>
+</div>
 <div id="status" role="status" aria-live="polite"></div>
 <details>
 <summary>Command line (curl)</summary>
@@ -261,6 +285,8 @@ h2{font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;cursor:pointer;font-family:inherit;font-size:15px;font-weight:700;line-height:1.2;padding:10px 16px;border-radius:8px;border:1px solid var(--btn);background:var(--btn);color:var(--accent-text);text-decoration:none}
 .btn.wide{display:flex;width:100%}
 .btn:disabled{opacity:.55;cursor:default}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.actions .btn{flex:1 1 200px}
 :focus-visible{outline:3px solid var(--ring);outline-offset:2px}
 .drop{display:block;border:1.5px dashed var(--border);background:var(--art);border-radius:8px;padding:14px;text-align:center;margin-bottom:10px;font-size:13.5px;color:var(--secondary);cursor:pointer}
 .drop strong{color:var(--text);display:block;margin-bottom:2px}
