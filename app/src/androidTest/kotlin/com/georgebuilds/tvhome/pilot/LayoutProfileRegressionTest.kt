@@ -228,6 +228,9 @@ class LayoutProfileRegressionTest {
                 assertTrue("$tag secondaryText/surface", contrastRatio(palette.secondaryText, palette.surface) >= 4.5)
                 assertTrue("$tag secondaryText/art", contrastRatio(palette.secondaryText, palette.art) >= 4.5)
                 assertTrue("$tag accentText/ring", contrastRatio(palette.accentText, palette.ring) >= 3.0)
+                // The phone editor puts small text on the ring when dark and on the deeper accent when light.
+                val button = if (mode == HomeColorMode.DARK) palette.ring else palette.accentDeep
+                assertTrue("$tag accentText/phone button", contrastRatio(palette.accentText, button) >= 4.5)
                 assertTrue("$tag ring/background", contrastRatio(palette.ring, palette.background) >= 3.0)
                 assertTrue("$tag ring/surface", contrastRatio(palette.ring, palette.surface) >= 3.0)
             }

@@ -405,6 +405,289 @@ scenario('still sends a profile file, then treats the editor as finished', {}, a
   assert.ok(!(await page.text()).includes('Save a copy'));
 });
 
+// Look and Screen rest
+
+/** Loads the editor again, after the test has changed what the TV answers. */
+async function reload(page, tv) {
+  await page.evaluate('sessionStorage.clear(); window.__old = true');
+  await page.navigate(`${tv.origin}/t/${TOKEN}`);
+  await page.waitFor('!window.__old && document.body.innerText.includes("TV connected")');
+}
+
+const rgb = (hex) => {
+  const value = parseInt(hex.slice(1), 16);
+  return `rgb(${value >> 16}, ${(value >> 8) & 255}, ${value & 255})`;
+};
+const background = (page) => page.evaluate('getComputedStyle(document.body).backgroundColor');
+const pressed = (page) => page.evaluate(
+  '[...document.querySelectorAll("#editor-panel [aria-pressed=true]")].map((n) => n.getAttribute("data-focus"))',
+);
+const PANELS = [
+  { id: 'office', title: 'Office', template: 'agenda', source: 'http://10.0.0.2/agenda', refreshSeconds: 90 },
+  { id: 'media', title: 'Media <b>', template: 'chips', source: 'http://10.0.0.2/chips', refreshSeconds: 90 },
+];
+
+/** Every control on screen is tall enough for a thumb, and nothing scrolls sideways. */
+async function assertThumbSized(page) {
+  const small = await page.evaluate(`[...document.querySelectorAll('#editor button')]
+    .filter((n) => n.offsetParent !== null)
+    .map((n) => [n.textContent.trim(), Math.round(n.getBoundingClientRect().height)])
+    .filter(([, height]) => height < 48)`);
+  assert.deepEqual(small, []);
+  assert.equal(await page.evaluate('document.documentElement.scrollWidth'), 320);
+}
+
+scenario('has Apps, Look and Screen rest tabs that the arrow keys move between', {}, async (page) => {
+  await loaded(page);
+  const tabs = () => page.evaluate(`[...document.querySelectorAll('[role=tablist] [role=tab]')]
+    .map((n) => [n.textContent, n.getAttribute('aria-selected'), n.tabIndex])`);
+  assert.deepEqual(await tabs(), [['Apps', 'true', 0], ['Look', 'false', -1], ['Screen rest', 'false', -1]]);
+  const panel = () => page.evaluate('document.getElementById("editor-panel").getAttribute("aria-labelledby")');
+  assert.equal(await panel(), 'tab-apps');
+
+  await page.evaluate(`${page.element('tab:apps')}.focus()`);
+  await page.press('ArrowRight', 39);
+  assert.equal(await page.focused(), 'tab:look');
+  assert.equal(await panel(), 'tab-look');
+  await page.press('End', 35);
+  assert.equal(await page.focused(), 'tab:rest');
+  await page.press('ArrowRight', 39);
+  assert.equal(await page.focused(), 'tab:apps');
+  await page.press('ArrowLeft', 37);
+  assert.equal(await page.focused(), 'tab:rest');
+  await page.press('Home', 36);
+  assert.deepEqual(await tabs(), [['Apps', 'true', 0], ['Look', 'false', -1], ['Screen rest', 'false', -1]]);
+
+  // Leaving the Apps tab drops the selection, so the bar offers to send again.
+  await page.tap(tile('Movies'));
+  await page.tap('tab:look');
+  await page.sees('No changes yet');
+  assert.equal(await page.evaluate(`${page.element('review')}.disabled`), true);
+  await page.tap('tab:apps');
+  assert.equal(await page.evaluate('document.querySelectorAll("button.tile.on").length'), 0);
+});
+
+scenario('restyles the page and the rough preview as the look is chosen, and sends it', {}, async (page, tv) => {
+  await loaded(page);
+  const palettes = tv.model.palettes;
+  await page.tap('tab:look');
+  assert.deepEqual(await pressed(page), ['theme:lumen', 'colorMode:dark', 'layout:grid', 'railPosition:left']);
+  const text = await page.text();
+  assert.match(text, /Rough preview\. The TV shows the real one before anything changes\./);
+  assert.match(text, /Grid is three across\. List is one column\./);
+  assert.match(text, /The column with Device settings and All apps\./);
+  assert.ok(!text.includes('Panel position'), 'a profile without panels has no panel position');
+  const preview = () => page.evaluate(`(() => {
+    const mini = document.querySelector('.mini');
+    const tiles = [...mini.querySelectorAll('.mini-tile')];
+    return {
+      label: mini.getAttribute('aria-label'),
+      parts: [...mini.children].map((n) => n.className),
+      rail: [...mini.querySelectorAll('.mini-rail b')].map((n) => n.textContent),
+      tiles: tiles.map((n) => n.textContent),
+      columns: new Set(tiles.map((n) => Math.round(n.getBoundingClientRect().left))).size,
+    };
+  })()`);
+  assert.deepEqual(await preview(), {
+    label: 'Rough preview of the first screen',
+    parts: ['mini-rail', 'mini-apps'],
+    rail: ['Device settings', 'All apps', 'Layout profile'],
+    tiles: FIRST_NAMES.slice(0, 6),
+    columns: 3,
+  });
+  await assertThumbSized(page);
+
+  await page.tap('theme:hearth');
+  await page.waitFor(`getComputedStyle(document.body).backgroundColor === '${rgb(palettes['hearth-dark'].bg)}'`);
+  assert.equal(await page.focused(), 'theme:hearth');
+  await page.sees('1 change');
+  await page.tap('colorMode:light');
+  assert.equal(await background(page), rgb(palettes['hearth-light'].bg));
+  // Light themes put button text on the deeper accent.
+  assert.equal(
+    await page.evaluate(`getComputedStyle(${page.element('review')}).backgroundColor`),
+    rgb(palettes['hearth-light'].accentDeep),
+  );
+  // Each swatch shows its own theme in the chosen mode.
+  assert.equal(
+    await page.evaluate(`getComputedStyle(${page.element('theme:glade')}.querySelector('.sw')).backgroundColor`),
+    rgb(palettes['glade-light'].bg),
+  );
+  await page.tap('layout:list');
+  await page.tap('railPosition:right');
+  await page.sees('4 changes');
+  const after = await preview();
+  assert.deepEqual(after.parts, ['mini-apps', 'mini-rail']);
+  assert.equal(after.columns, 1);
+  assert.deepEqual(await pressed(page), ['theme:hearth', 'colorMode:light', 'layout:list', 'railPosition:right']);
+  await page.tap('tab:apps');
+  assert.ok(await page.evaluate('!!document.querySelector(".grid1 button.tile")'), 'Apps follows the layout');
+
+  await page.tap('review');
+  const review = await page.text();
+  for (const line of ['Theme: Lumen → Hearth', 'Mode: Dark → Light', 'Layout: Grid → List', 'Rail side: Left → Right']) {
+    assert.ok(review.includes(line), line);
+  }
+  await page.tap('send');
+  await page.sees('Sent. Check your TV.');
+  assert.deepEqual(
+    JSON.parse(tv.sent[0]),
+    { ...tv.model.base, theme: 'hearth', colorMode: 'light', layout: 'list', railPosition: 'right' },
+  );
+});
+
+scenario('offers the panel position only when the profile has panels', {}, async (page, tv) => {
+  await loaded(page);
+  tv.model.base = { ...tv.model.base, panels: PANELS };
+  await reload(page, tv);
+  await page.tap('tab:look');
+  await page.sees('Panel position');
+  await page.sees('Edit them in the profile file.');
+  assert.deepEqual(
+    await page.evaluate('[...document.querySelectorAll(".panel-names li")].map((n) => n.textContent)'),
+    ['Office', 'Media <b>'],
+  );
+  const panelsIn = (part) => page.evaluate(`[...document.querySelectorAll('.${part} .mini-panels i')].map((n) => n.textContent)`);
+  assert.deepEqual(await panelsIn('mini-apps'), ['Office', 'Media <b>']);
+  await page.tap('panelPlacement:rail');
+  assert.deepEqual(await panelsIn('mini-rail'), ['Office', 'Media <b>']);
+  assert.deepEqual(await panelsIn('mini-apps'), []);
+  await page.sees('1 change');
+  await assertThumbSized(page);
+  await page.tap('panelPlacement:top');
+  await page.sees('No changes yet');
+  await page.tap('panelPlacement:rail');
+  await page.tap('review');
+  await page.sees('Panel position: Top → In rail');
+  await page.tap('send');
+  await page.sees('Sent. Check your TV.');
+  assert.deepEqual(JSON.parse(tv.sent[0]), { ...tv.model.base, panelPlacement: 'rail' });
+});
+
+scenario('sets the screen rest timer and what the resting screen shows', {}, async (page, tv) => {
+  await loaded(page);
+  await page.tap('tab:rest');
+  await page.sees('After the remote has been idle on Home, Mirror dims to a resting screen.');
+  const texts = (label) => page.evaluate(`[...document.querySelectorAll('[aria-labelledby="label-${label}"] button')]
+    .map((n) => n.textContent)`);
+  assert.deepEqual(await texts('timer'), ['Off', '5 min', '10', '15', '30']);
+  assert.deepEqual(await texts('display'), ['Clock & panels', 'Clock only', 'Blackout']);
+  assert.equal(await page.evaluate(`${page.element('timer:30')}.getAttribute('aria-label')`), '30 minutes');
+  assert.deepEqual(await pressed(page), ['timer:0', 'display:panels']);
+  await assertThumbSized(page);
+
+  await page.tap('timer:10');
+  await page.sees('1 change');
+  assert.equal(await page.focused(), 'timer:10');
+  await page.tap('display:blackout');
+  await page.sees('2 changes');
+  // Going back to the defaults leaves nothing to send.
+  await page.tap('timer:0');
+  await page.tap('display:panels');
+  await page.sees('No changes yet');
+  await page.tap('timer:15');
+  await page.tap('display:clock');
+  await page.tap('review');
+  await page.sees('Start after: Off → 15 min');
+  await page.sees('While resting, show: Clock & panels → Clock only');
+  await page.tap('send');
+  await page.sees('Sent. Check your TV.');
+  assert.deepEqual(
+    JSON.parse(tv.sent[0]),
+    { ...tv.model.base, ambient: { idleMinutes: 15, showClock: true, showPanels: false } },
+  );
+});
+
+scenario('keeps a panels-only rest screen from the profile file as a choice', {}, async (page, tv) => {
+  await loaded(page);
+  tv.model.base = { ...tv.model.base, ambient: { idleMinutes: 5, showClock: false, showPanels: true } };
+  await reload(page, tv);
+  await page.tap('tab:rest');
+  await page.sees('Panels only (from your file)');
+  assert.deepEqual(await pressed(page), ['timer:5', 'display:panelsOnly']);
+  await assertThumbSized(page);
+  await page.tap('display:blackout');
+  await page.sees('1 change');
+  await page.tap('display:panelsOnly');
+  await page.sees('No changes yet');
+});
+
+scenario('stays readable on all eight palettes', {}, async (page, tv) => {
+  await loaded(page);
+  await page.tap('tab:look');
+  const contrast = (selector) => page.evaluate(`(() => {
+    const node = document.querySelector(${JSON.stringify(selector)});
+    const channel = (v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+    const parse = (color) => color.match(/[\\d.]+/g).map(Number);
+    const light = ([r, g, b]) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    let behind = node;
+    while (parse(getComputedStyle(behind).backgroundColor)[3] === 0) behind = behind.parentElement;
+    const a = light(parse(getComputedStyle(node).color));
+    const b = light(parse(getComputedStyle(behind).backgroundColor));
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  })()`);
+  const pairs = [
+    '.tab[aria-selected="true"]', '.tab[aria-selected="false"]', '.segment[aria-pressed="true"]',
+    '.segment[aria-pressed="false"]', '.label', '.hint', '.swatch', '.mini b', '.mini-tile', '.bar .count', '#chip',
+  ];
+  const seen = new Set();
+  for (const mode of ['dark', 'light']) {
+    await page.tap('colorMode:' + mode);
+    for (const theme of ['lumen', 'hearth', 'glade', 'filament']) {
+      await page.tap('theme:' + theme);
+      const palette = tv.model.palettes[`${theme}-${mode}`];
+      assert.equal(await background(page), rgb(palette.bg), `${theme}-${mode}`);
+      seen.add(palette.bg + palette.ring);
+      for (const selector of pairs) {
+        const ratio = await contrast(selector);
+        assert.ok(ratio >= 4.5, `${theme}-${mode} ${selector} is ${ratio.toFixed(2)}:1`);
+      }
+    }
+  }
+  assert.equal(seen.size, 8);
+});
+
+scenario('shows the preview beside the controls in landscape without reloading', {}, async (page) => {
+  await loaded(page);
+  await page.tap('tab:look');
+  await page.tap('theme:glade');
+  const boxes = () => page.evaluate(`[...document.querySelector('.look').children]
+    .map((n) => n.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, top: r.top }))`);
+  let [preview, controls] = await boxes();
+  assert.ok(controls.top > preview.top, 'one column in portrait');
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 740, height: 360, deviceScaleFactor: 2, mobile: true });
+  await page.waitFor('window.innerWidth === 740');
+  [preview, controls] = await boxes();
+  assert.equal(controls.top, preview.top);
+  assert.ok(controls.left >= preview.right);
+  await page.sees('1 change');
+  assert.equal(await page.evaluate('document.documentElement.scrollWidth'), 740);
+});
+
+scenario('takes the look back when changes are discarded and keeps it through a reload', {}, async (page, tv) => {
+  await loaded(page);
+  const { palettes } = tv.model;
+  await page.tap('tab:look');
+  await page.tap('theme:filament');
+  await page.navigate(`${tv.origin}/t/${TOKEN}`);
+  await page.sees('1 change');
+  await page.waitFor(`getComputedStyle(document.body).backgroundColor === '${rgb(palettes['filament-dark'].bg)}'`);
+  await page.tap('review');
+  await page.tap('discard');
+  await page.sees('No changes yet');
+  assert.equal(await background(page), rgb(palettes['lumen-dark'].bg));
+
+  await page.evaluate('sessionStorage.clear()');
+  tv.model.carried = { draft: { ...tv.model.base, theme: 'glade', ambient: { idleMinutes: 30 } }, tvChanged: false };
+  await page.navigate(`${tv.origin}/t/${TOKEN}`);
+  await page.sees('You sent 2 changes that were not applied.');
+  await page.tap('carried-continue');
+  await page.sees('2 changes');
+  assert.equal(await background(page), rgb(palettes['glade-dark'].bg));
+  await page.tap('tab:rest');
+  assert.deepEqual(await pressed(page), ['timer:30', 'display:panels']);
+});
+
 test('the code page refuses letters that codes never use before the TV counts a try', async () => {
   const tv = await startTv();
   const page = await openPage(`${tv.origin}/`);

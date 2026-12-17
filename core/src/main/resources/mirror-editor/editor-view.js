@@ -8,6 +8,8 @@
   var STORAGE_KEY = 'mirror-editor';
   var ENDED_STATUSES = [403, 410, 429];
   var REJECTED_STATUSES = [400, 411, 413, 415];
+  var TABS = [['apps', 'Apps'], ['look', 'Look'], ['rest', 'Screen rest']];
+  var PREVIEW_RAIL = ['Device settings', 'All apps', 'Layout profile'];
   var TEXT = {
     note: 'Changes stay on this phone until you send them. You approve them on the TV.',
     loading: 'Reading your TV\u2019s Home\u2026',
@@ -25,7 +27,12 @@
     renameHint: 'Leave it empty to use the TV name.',
     long: 'Use 32 characters or fewer (some emoji count as two).',
     char: 'This has a character the TV can\u2019t show. Some combined emoji aren\u2019t supported.',
-    count: 'You can rename up to 256 items.'
+    count: 'You can rename up to 256 items.',
+    roughPreview: 'Rough preview. The TV shows the real one before anything changes.',
+    layoutNote: 'Grid is three across. List is one column.',
+    railNote: 'The column with Device settings and All apps.',
+    panelNote: 'Edit them in the profile file.',
+    restNote: 'After the remote has been idle on Home, Mirror dims to a resting screen.'
   };
 
   function sessionStore(win) {
@@ -49,6 +56,7 @@
 
     var state = {
       phase: 'loading',
+      tab: 'apps',
       model: null,
       draft: null,
       baseText: '',
@@ -91,12 +99,13 @@
     }
 
     var notices = el('div', { 'class': 'notices' });
-    var main = el('div', { 'class': 'main' });
+    var tabs = el('div', { 'class': 'tabs', role: 'tablist', 'aria-label': 'Editor sections', hidden: true });
+    var main = el('div', { 'class': 'main', id: 'editor-panel' });
     var dock = el('div', { 'class': 'dock' });
     var sheetLayer = el('div', { 'class': 'overlay', hidden: true });
     var alertLayer = el('div', { 'class': 'overlay', hidden: true });
     var live = el('div', { 'class': 'sr', role: 'status', 'aria-live': 'polite' });
-    host.append(notices, main, dock, sheetLayer, alertLayer, live);
+    host.append(notices, tabs, main, dock, sheetLayer, alertLayer, live);
 
     function announce(text) {
       live.textContent = text;
@@ -503,6 +512,205 @@
       }
     }
 
+    // Look and Screen rest
+
+    function change(draft, key) {
+      apply(draft);
+      render(key);
+    }
+
+    function paletteFor(theme) {
+      return state.model.palettes[theme + '-' + Model.look(state.draft, 'colorMode')];
+    }
+
+    /** The page takes the draft's theme and mode, so that the choice is seen before it is sent. */
+    function restyle() {
+      if (!state.model || !state.draft) return;
+      var palette = paletteFor(Model.look(state.draft, 'theme'));
+      if (!palette) return;
+      var variables = Model.themeVariables(palette);
+      Object.keys(variables).forEach(function (name) {
+        doc.documentElement.style.setProperty(name, variables[name]);
+      });
+    }
+
+    /** A titled set of buttons of which one is pressed. */
+    function group(key, title, note, style, buttons) {
+      var set = el('div', {
+        'class': style, role: 'group', 'aria-labelledby': 'label-' + key, 'aria-describedby': note && 'note-' + key
+      });
+      buttons.forEach(function (node) { set.append(node); });
+      return el('div', { 'class': 'group' },
+        el('p', { 'class': 'label', id: 'label-' + key, text: title }),
+        note && el('p', { 'class': 'hint', id: 'note-' + key, text: note }),
+        set);
+    }
+
+    function segments(key, title, note, options) {
+      var buttons = options.map(function (option) {
+        return button(option.text, key + ':' + option.value, option.choose, 'segment',
+          { 'aria-pressed': option.pressed ? 'true' : 'false', 'aria-label': option.label });
+      });
+      return group(key, title, note, buttons.length > 3 && key === 'display' ? 'seg pairs' : 'seg', buttons);
+    }
+
+    function lookSegments(field, title, note) {
+      var current = Model.look(state.draft, field);
+      return segments(field, title, note, Object.keys(Model.NAMES[field]).map(function (value) {
+        return {
+          value: value,
+          text: Model.NAMES[field][value],
+          pressed: value === current,
+          choose: function () { change(Model.setLook(state.draft, field, value), field + ':' + value); }
+        };
+      }));
+    }
+
+    function themeSwatches() {
+      var current = Model.look(state.draft, 'theme');
+      var buttons = Object.keys(Model.NAMES.theme).map(function (value) {
+        var sample = el('span', { 'class': 'sw', 'aria-hidden': 'true' }, el('b'), el('i'));
+        var palette = paletteFor(value);
+        if (palette) {
+          ['bg', 'surface', 'border', 'ring'].forEach(function (name) {
+            sample.style.setProperty('--sw-' + name, palette[name]);
+          });
+        }
+        return el('button', {
+          type: 'button',
+          'class': 'swatch',
+          'data-focus': 'theme:' + value,
+          'aria-pressed': value === current ? 'true' : 'false',
+          onclick: function () { change(Model.setLook(state.draft, 'theme', value), 'theme:' + value); }
+        }, sample, el('span', { text: Model.NAMES.theme[value] }));
+      });
+      return group('theme', 'Theme', null, 'swatches', buttons);
+    }
+
+    function panelTitles() {
+      return (state.draft.panels || []).map(function (panel) { return panel.title; });
+    }
+
+    /** A small sketch of the first screen: where the rail and panels sit, and grid or list. */
+    function roughPreview() {
+      var draft = state.draft;
+      var titles = panelTitles();
+      var inRail = titles.length > 0 && Model.look(draft, 'panelPlacement') === 'rail';
+      var rail = el('div', { 'class': 'mini-rail' });
+      PREVIEW_RAIL.forEach(function (title) { rail.append(el('b', { text: title })); });
+      var apps = el('div', { 'class': 'mini-apps' });
+      if (titles.length) {
+        var panels = el('div', { 'class': 'mini-panels' });
+        titles.forEach(function (title) { panels.append(el('i', { text: title })); });
+        (inRail ? rail : apps).append(panels);
+      }
+      var tiles = el('div', { 'class': columns() === 1 ? 'mini-list' : 'mini-grid' });
+      var first = Model.boards(draft, entries(), state.model.limits.pageSize)[0];
+      (first ? first.items : []).forEach(function (item) {
+        tiles.append(el('span', { 'class': 'mini-tile', text: nameOf(item.entry) }));
+      });
+      apps.append(tiles);
+      var right = Model.look(draft, 'railPosition') === 'right';
+      return el('div', {
+        'class': 'mini' + (inRail ? ' wide-rail' : ''), role: 'img', 'aria-label': 'Rough preview of the first screen'
+      }, right ? apps : rail, right ? rail : apps);
+    }
+
+    function renderLook() {
+      var titles = panelTitles();
+      var controls = el('div', {},
+        themeSwatches(),
+        lookSegments('colorMode', 'Mode'),
+        lookSegments('layout', 'Layout', TEXT.layoutNote),
+        lookSegments('railPosition', 'Rail side', TEXT.railNote));
+      if (titles.length) {
+        var names = el('ul', { 'class': 'panel-names' });
+        titles.forEach(function (title) { names.append(el('li', { text: title })); });
+        controls.append(
+          lookSegments('panelPlacement', 'Panel position'),
+          names,
+          el('p', { 'class': 'hint', text: TEXT.panelNote }));
+      }
+      main.append(el('div', { 'class': 'look' },
+        el('div', {}, roughPreview(), el('p', { 'class': 'hint', text: TEXT.roughPreview })),
+        controls));
+    }
+
+    function renderRest() {
+      var rest = Model.restOf(state.draft);
+      var shown = Model.restDisplay(rest);
+      var displays = ['panels', 'clock', 'blackout'];
+      // Only a profile file can choose a rest screen with panels and no clock, so it is offered back.
+      if (shown === 'panelsOnly' || Model.restDisplay(Model.restOf(state.model.base)) === 'panelsOnly') {
+        displays.push('panelsOnly');
+      }
+      main.append(
+        el('p', { 'class': 'note', text: TEXT.restNote }),
+        segments('timer', 'Start after', null, Model.IDLE_MINUTES.map(function (minutes) {
+          return {
+            value: minutes,
+            // The row is narrow, so only the first time spells out its unit.
+            text: minutes === 0 || minutes === 5 ? Model.timerLabel(minutes) : String(minutes),
+            label: minutes === 0 ? null : minutes + ' minutes',
+            pressed: minutes === rest.idleMinutes,
+            choose: function () { change(Model.setRest(state.draft, { idleMinutes: minutes }), 'timer:' + minutes); }
+          };
+        })),
+        segments('display', 'While resting, show', null, displays.map(function (value) {
+          var display = Model.REST_DISPLAYS[value];
+          return {
+            value: value,
+            text: value === 'panelsOnly' ? display.label + ' (from your file)' : display.label,
+            pressed: value === shown,
+            choose: function () {
+              change(Model.setRest(state.draft, { showClock: display.showClock, showPanels: display.showPanels }),
+                'display:' + value);
+            }
+          };
+        })));
+    }
+
+    // Tabs
+
+    function showTab(name) {
+      state.tab = name;
+      deselect();
+      setToast(null);
+      render('tab:' + name);
+    }
+
+    function onTabKey(event) {
+      var at = TABS.findIndex(function (tab) { return tab[0] === state.tab; });
+      var to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: TABS.length - 1 }[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      showTab(TABS[(to + TABS.length) % TABS.length][0]);
+    }
+
+    function renderTabs() {
+      tabs.textContent = '';
+      tabs.hidden = state.phase !== 'editing';
+      if (tabs.hidden) {
+        main.removeAttribute('role');
+        main.removeAttribute('aria-labelledby');
+        return;
+      }
+      TABS.forEach(function (tab) {
+        var selected = state.tab === tab[0];
+        var node = button(tab[1], 'tab:' + tab[0], function () { showTab(tab[0]); }, 'tab', {
+          id: 'tab-' + tab[0],
+          role: 'tab',
+          'aria-selected': selected ? 'true' : 'false',
+          'aria-controls': 'editor-panel',
+          tabindex: selected ? '0' : '-1'
+        });
+        node.addEventListener('keydown', onTabKey);
+        tabs.append(node);
+      });
+      main.setAttribute('role', 'tabpanel');
+      main.setAttribute('aria-labelledby', 'tab-' + state.tab);
+    }
+
     function renderMain() {
       main.textContent = '';
       if (state.phase === 'loading') {
@@ -513,7 +721,9 @@
         main.append(el('div', { 'class': 'toast err', role: 'alert', text: TEXT.loadFailed }),
           button('Try again', 'reload', load, 'btn wide'));
       } else if (state.phase === 'editing') {
-        renderBoards();
+        if (state.tab === 'look') renderLook();
+        else if (state.tab === 'rest') renderRest();
+        else renderBoards();
       } else if (state.phase === 'sent') {
         var steps = el('ol', { 'class': 'steps' },
           el('li', { text: 'Pick up the TV remote. Cancel is selected, so nothing changes by accident.' }),
@@ -631,8 +841,10 @@
     function render(focus) {
       var active = doc.activeElement;
       var key = focus || (active && host.contains(active) ? active.getAttribute('data-focus') : null);
+      restyle();
       renderChip();
       renderNotices();
+      renderTabs();
       renderMain();
       renderDock();
       if (key) focusKey(key);

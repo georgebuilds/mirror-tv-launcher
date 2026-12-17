@@ -48,6 +48,39 @@ class EditorParityTest {
     }
 
     @Test
+    fun lookOptionsMatchTheSharedTable() {
+        val options = HomeTheme.entries.map { listOf("theme", it.value, it.label) } +
+            HomeColorMode.entries.map { listOf("colorMode", it.value, it.label) } +
+            HomeLayout.entries.map { listOf("layout", it.value, it.label) } +
+            RailPosition.entries.map { listOf("railPosition", it.value, it.label) } +
+            PanelPlacement.entries.map { listOf("panelPlacement", it.value, it.label) }
+        assertEquals(rows("look.tsv"), options)
+        // The browser fills a left-out field with these, as the TV does.
+        val defaults = HomeAppearance()
+        assertEquals(
+            listOf("lumen", "dark", "grid", "left", "top"),
+            listOf(
+                defaults.theme.value,
+                defaults.colorMode.value,
+                defaults.layout.value,
+                defaults.railPosition.value,
+                defaults.panelPlacement.value,
+            ),
+        )
+    }
+
+    @Test
+    fun screenRestLabelsMatchTheSharedTable() {
+        val table = rows("rest.tsv")
+        for (row in table) {
+            val config = AmbientConfig(row[0].toInt(), showClock = row[1] == "1", showPanels = row[2] == "1")
+            assertEquals(row[3], config.timerLabel, row.toString())
+            assertEquals(row[4], config.displayLabel, row.toString())
+        }
+        assertEquals(AmbientConfig.ALLOWED_IDLE_MINUTES, table.map { it[0].toInt() })
+    }
+
+    @Test
     fun labelRulesMatchTheSharedTable() {
         for (row in rows("labels.tsv")) {
             val typed = unescape(row[0])

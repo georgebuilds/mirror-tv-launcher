@@ -103,7 +103,7 @@ class LanTransferHtmlTest {
             tokens = darkTokens,
             assets = assets,
         )
-        assertTrue(page.length < 64 * 1024, "Expected editor page < 64 KiB, was ${page.length}")
+        assertTrue(page.length < 96 * 1024, "Expected editor page < 96 KiB, was ${page.length}")
         assertTrue(page.contains("<div id=\"editor\"></div>"))
         assertTrue(page.contains("MirrorEditorView.start({"))
         assertTrue(page.contains("base:'/t/k9Xm2vQp8Lz4wR7nJ3cB1A/'"))

@@ -89,6 +89,42 @@ def undo_and_check(original):
     assert layout.export() == original, "Undo must restore the layout from before the phone edits"
 
 
+def change_look(flavor, original):
+    """Changes the look and screen rest on the phone, previews them on the TV, applies and undoes."""
+    rest = original.get("ambient", {})
+    minutes = 15 if rest.get("idleMinutes") == 10 else 10
+    clock_only = (rest.get("showClock", True), rest.get("showPanels", True)) == (True, False)
+    display, label, shows = ("blackout", "Blackout", (False, False)) if clock_only \
+        else ("clock", "Clock only", (True, False))
+    look = {
+        "theme": "glade" if original["theme"] == "hearth" else "hearth",
+        "colorMode": "dark" if original["colorMode"] == "light" else "light",
+        "layout": "grid" if original["layout"] == "list" else "list",
+        "railPosition": "left" if original["railPosition"] == "right" else "right",
+    }
+
+    layout.choose(EDIT_ROW)
+    with PhoneSession() as phone:
+        browser("restyle", phone.url, look["theme"], look["colorMode"], look["layout"], look["railPosition"],
+                str(minutes), display)
+    names = {"theme": "Theme", "colorMode": "Mode", "layout": "Layout", "railPosition": "Rail"}
+    preview(f"phone-editor-preview-look-{flavor}", [
+        f"{names[key]}: {original[key].title()} -> {value.title()}" for key, value in look.items()
+    ] + [f"-> {minutes} min ({label})"])
+    layout.capture(f"phone-editor-preview-look-{flavor}")
+
+    layout.applies()
+    tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "phone look applied on Home")
+    layout.restart()
+    layout.capture(f"phone-editor-home-look-{flavor}")
+    layout.profiles_menu()
+    applied = layout.export()
+    assert {key: applied[key] for key in look} == look, applied
+    assert applied["ambient"] == {"idleMinutes": minutes, "showClock": shows[0], "showPanels": shows[1]}, applied
+    layout.restart()
+    undo_and_check(original)
+
+
 def run_journey(flavor):
     layout.EVIDENCE.mkdir(parents=True, exist_ok=True)
     layout.restart()
@@ -139,6 +175,9 @@ def run_journey(flavor):
     preview(f"phone-editor-preview-again-{flavor}", expected)
     apply_and_check_home(f"phone-editor-home-again-{flavor}", "Phone Shows")
     undo_and_check(original)
+
+    # 3. Look and screen rest.
+    change_look(flavor, original)
 
     tv.press("KEYCODE_BACK")
     tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "Returned to Home")

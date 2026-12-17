@@ -79,6 +79,26 @@ const modes = {
     return { from };
   },
 
+  // Choose a look and screen rest settings, and send them.
+  async restyle(page, [theme, mode, layout, rail, minutes, display]) {
+    await page.sees('TV connected');
+    const background = () => page.evaluate('getComputedStyle(document.body).backgroundColor');
+    const before = await background();
+    await page.tap('tab:look');
+    await page.tap('theme:' + theme);
+    await page.tap('colorMode:' + mode);
+    await page.tap('layout:' + layout);
+    await page.tap('railPosition:' + rail);
+    assert.notEqual(await background(), before, 'the page did not take the chosen look');
+    await screenshot(page, 'phone-look');
+    await page.tap('tab:rest');
+    await page.tap('timer:' + minutes);
+    await page.tap('display:' + display);
+    await screenshot(page, 'phone-rest');
+    await send(page);
+    return {};
+  },
+
   // Take up the edits that the TV did not apply last time, and send them again.
   async continue(page, [id, name]) {
     await page.sees('Pick up where you left off?');
@@ -92,7 +112,7 @@ const modes = {
 
 async function main() {
   const [mode, url, ...args] = process.argv.slice(2);
-  assert.ok(modes[mode] && url, 'Usage: tv-phone-editor-browser.js <unlock|arrange|rename|continue> <url> [arguments]');
+  assert.ok(modes[mode] && url, 'Usage: tv-phone-editor-browser.js <unlock|arrange|rename|restyle|continue> <url> [arguments]');
   const chrome = await launchChrome(WAIT_MS);
   try {
     const page = await chrome.openPage(url);
