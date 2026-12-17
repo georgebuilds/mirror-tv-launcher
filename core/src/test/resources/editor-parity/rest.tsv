@@ -1,0 +1,6 @@
+# idleMinutes, showClock, showPanels, timer label, display label. Fields are separated by tabs.
+0	1	1	Off	Clock & panels
+5	1	1	5 min	Clock & panels
+10	1	0	10 min	Clock only
+15	0	0	15 min	Blackout
+30	0	1	30 min	Panels only

@@ -1,0 +1,13 @@
+# profile field, value, label, in the order the TV steps through them. Fields are separated by tabs.
+theme	lumen	Lumen
+theme	hearth	Hearth
+theme	glade	Glade
+theme	filament	Filament
+colorMode	dark	Dark
+colorMode	light	Light
+layout	grid	Grid
+layout	list	List
+railPosition	left	Left
+railPosition	right	Right
+panelPlacement	top	Top
+panelPlacement	rail	In rail

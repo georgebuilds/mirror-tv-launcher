@@ -45,6 +45,27 @@ test('label rules match the table shared with Kotlin', () => {
   }
 });
 
+test('look options and their order match the table shared with Kotlin', () => {
+  const table = rows('look.tsv');
+  const options = Object.entries(Model.NAMES)
+    .flatMap(([field, names]) => Object.entries(names).map(([value, label]) => [field, value, label]));
+  assert.deepEqual(options, table);
+  assert.deepEqual(
+    ['theme', 'colorMode', 'layout', 'railPosition', 'panelPlacement'].map((field) => Model.look({}, field)),
+    ['lumen', 'dark', 'grid', 'left', 'top'],
+  );
+});
+
+test('screen rest labels match the table shared with Kotlin', () => {
+  const table = rows('rest.tsv');
+  for (const [minutes, showClock, showPanels, timer, display] of table) {
+    const rest = { idleMinutes: Number(minutes), showClock: showClock === '1', showPanels: showPanels === '1' };
+    assert.equal(Model.timerLabel(rest.idleMinutes), timer, minutes);
+    assert.equal(Model.REST_DISPLAYS[Model.restDisplay(rest)].label, display, minutes);
+  }
+  assert.deepEqual(Model.IDLE_MINUTES, table.map((row) => Number(row[0])));
+});
+
 const app = (name) => ({ id: 'tv.' + name.replace(/ /g, '') + '/.Main', name, tvName: name, kind: 'app', badge: null });
 const movies = app('Movies');
 const series = app('Series');
@@ -137,7 +158,7 @@ test('the change list covers hiding, adding and moves made together', () => {
   ]);
 });
 
-test('the change list covers what only a profile file can change', () => {
+test('the change list covers look, rest and what only a profile file can change', () => {
   const draft = {
     ...base,
     order: base.order.filter((id) => id !== 'gone/.One'),
@@ -156,12 +177,50 @@ test('the change list covers what only a profile file can change', () => {
     'Rail side: Left → Right',
     'Panel position: Top → In rail',
     'Panels changed',
-    'Screen rest changed',
+    'Start after: Off → 5 min',
     'Saved entries for apps that are not installed changed',
   ]);
   assert.equal(Model.changeCount(0), 'No changes yet');
   assert.equal(Model.changeCount(1), '1 change');
   assert.equal(Model.changeCount(3), '3 changes');
+});
+
+test('a look choice is written the way the TV writes a profile', () => {
+  assert.deepEqual(Model.setLook(base, 'theme', 'hearth'), { ...base, theme: 'hearth' });
+  assert.equal(base.theme, 'lumen', 'the draft it was made from stays');
+  const inRail = Model.setLook(base, 'panelPlacement', 'rail');
+  assert.equal(inRail.panelPlacement, 'rail');
+  const onTop = Model.setLook(inRail, 'panelPlacement', 'top');
+  assert.equal(JSON.stringify(onTop), JSON.stringify(base), 'the TV leaves out a top placement');
+});
+
+test('screen rest keeps the settings that are not changed and leaves the defaults out', () => {
+  const timed = Model.setRest(base, { idleMinutes: 10 });
+  assert.deepEqual(timed.ambient, { idleMinutes: 10, showClock: true, showPanels: true });
+  const dimmed = Model.setRest(timed, { showClock: true, showPanels: false });
+  assert.deepEqual(dimmed.ambient, { idleMinutes: 10, showClock: true, showPanels: false });
+  assert.equal(Model.setRest(timed, { idleMinutes: 0 }).ambient, undefined);
+  assert.deepEqual(Model.setRest(dimmed, { idleMinutes: 0 }).ambient, { idleMinutes: 0, showClock: true, showPanels: false });
+  assert.deepEqual(Model.restOf({ ambient: { showClock: false } }), { idleMinutes: 0, showClock: false, showPanels: true });
+
+  assert.deepEqual(Model.changes(base, dimmed, entries), [
+    { title: 'Start after: Off → 10 min', detail: 'Screen rest.' },
+    { title: 'While resting, show: Clock & panels → Clock only', detail: 'Screen rest.' },
+  ]);
+  const fromFile = { ...base, ambient: { idleMinutes: 0, showClock: false, showPanels: true } };
+  assert.deepEqual(Model.changes(fromFile, Model.setRest(fromFile, { showPanels: false }), entries), [
+    { title: 'While resting, show: Panels only → Blackout', detail: 'Screen rest.' },
+  ]);
+  // Spelling out the defaults is not a change.
+  assert.deepEqual(Model.changes(base, { ...base, ambient: { idleMinutes: 0 }, panelPlacement: 'top' }, entries), []);
+});
+
+test('light palettes put button text on the deeper accent', () => {
+  const palette = { isDark: false, ring: '#ring', accentDeep: '#deep', bg: '#bg', accentText: '#on' };
+  assert.equal(Model.themeVariables(palette)['--btn'], '#deep');
+  assert.equal(Model.themeVariables({ ...palette, isDark: true })['--btn'], '#ring');
+  assert.equal(Model.themeVariables(palette)['--accent-text'], '#on');
+  assert.equal(Model.themeVariables(palette)['--bg'], '#bg');
 });
 
 test('tiles use initials', () => {

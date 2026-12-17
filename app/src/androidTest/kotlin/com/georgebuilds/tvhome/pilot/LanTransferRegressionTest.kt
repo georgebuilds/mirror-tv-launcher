@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
+import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.EditorEntry
 import com.georgebuilds.tvhome.core.EditorEntryKind
 import com.georgebuilds.tvhome.core.EditorModel
@@ -19,8 +20,10 @@ import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.LanCredentials
 import com.georgebuilds.tvhome.core.LanTransferHttp
 import com.georgebuilds.tvhome.core.LanTransferSession
+import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.QrCode
+import com.georgebuilds.tvhome.core.RailPosition
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -652,12 +655,25 @@ class LanTransferRegressionTest {
             assertTrue(alive.getLong("capMs") in 1_100_000L..1_200_000L)
             assertEquals(1, alive.getInt("devices"))
 
-            // What the editor sends back goes through the unchanged upload route and validator.
+            // What the editor sends back goes through the unchanged upload route and validator. The
+            // Look and Screen rest tabs add the two optional fields only when they leave the default.
+            val plain = LayoutProfile.read(ByteArrayInputStream(draft.toString().toByteArray()))
+            assertEquals(PanelPlacement.TOP, plain.appearance?.panelPlacement)
+            assertEquals(AmbientConfig.DEFAULT, plain.ambient)
+            draft.put("theme", "hearth").put("colorMode", "light").put("layout", "list")
+                .put("railPosition", "right").put("panelPlacement", "rail")
+                .put("ambient", JSONObject().put("idleMinutes", 10).put("showClock", true).put("showPanels", false))
             draft.put("labels", JSONObject().put("example.tv/example.tv.First", "Films"))
             val (sendStatus, _) = httpPost("$base/profile.json", draft.toString(), "application/json")
             assertEquals(200, sendStatus)
             assertTrue(listener.receivedLatch.await(5, TimeUnit.SECONDS))
-            assertEquals("Films", listener.received.get()?.labels?.get("example.tv/example.tv.First"))
+            val received = checkNotNull(listener.received.get())
+            assertEquals("Films", received.labels["example.tv/example.tv.First"])
+            assertEquals(
+                HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT, HomeLayout.LIST, RailPosition.RIGHT, PanelPlacement.RAIL),
+                received.appearance,
+            )
+            assertEquals(AmbientConfig(idleMinutes = 10, showClock = true, showPanels = false), received.ambient)
         } finally {
             server.close()
         }

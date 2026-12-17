@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+- Added **Look** and **Screen rest** tabs to **Edit on your phone** (theme, mode, grid or list, rail side, panel position, rest timer and resting screen) with a rough preview and a live restyle in the eight TV palettes, sent through the unchanged upload route and validator; added parity tables, Node, headless Chrome, instrumentation and emulator cases in [offline layout profiles](layout-profile.md) and [pilot architecture](pilot.md).
 - Replaced the **Transfer over LAN** file page with **Edit on your phone**, a browser editor for Home's names and apps (rename, move, hide, add, review and send) served by the same session-only LAN server, with a 5-minute idle window capped at 20 minutes, a connected state on the TV, a draft kept after Cancel, and the raw JSON and `curl` flows unchanged; added `:core` parity, Node, headless Chrome, instrumentation and emulator checks in [offline layout profiles](layout-profile.md) and [pilot architecture](pilot.md).
 
 ## 2026-12-15

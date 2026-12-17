@@ -39,5 +39,8 @@ tasks.check { dependsOn(tasks.jacocoTestCoverageVerification, tasks.jacocoTestRe
 tasks.register<JavaExec>("writeEditorFixture") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("com.georgebuilds.tvhome.core.EditorFixtureKt")
-    args(layout.buildDirectory.dir("editor-fixture").get().asFile.absolutePath)
+    args(
+        layout.buildDirectory.dir("editor-fixture").get().asFile.absolutePath,
+        rootProject.file("app/src/main/kotlin/com/georgebuilds/tvhome/pilot/HomePalette.kt").absolutePath,
+    )
 }

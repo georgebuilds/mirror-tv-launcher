@@ -7,22 +7,10 @@ import java.io.File
  * TV. Run with `./gradlew :core:writeEditorFixture`.
  */
 fun main(args: Array<String>) {
-    val directory = File(args.single()).apply { mkdirs() }
-    val tokens = WebThemeTokens(
-        isDark = true,
-        bg = "#0B0F1A",
-        surface = "#141A2A",
-        art = "#1F2640",
-        border = "#1F2640",
-        text = "#E4E8F2",
-        secondary = "#8A93A8",
-        ring = "#9DB2DC",
-        accentDeep = "#B5C5E5",
-        accentText = "#0B0F1A",
-        success = "#88B595",
-        danger = "#D17869",
-        warning = "#DCB073",
-    )
+    val (output, paletteSource) = args
+    val directory = File(output).apply { mkdirs() }
+    val palettes = tvPalettes(File(paletteSource).readText())
+    val tokens = palettes.getValue("lumen-dark")
     val host = "127.0.0.1:49152"
     val token = "fixtureFixtureFixture1"
 
@@ -42,7 +30,7 @@ fun main(args: Array<String>) {
         shown = setOf(byName.getValue("Weather")),
     )
     val base = profileJson(profile)
-    val model = EditorModel(entries, base, mapOf("lumen-dark" to tokens))
+    val model = EditorModel(entries, base, palettes)
     val session = LanTransferSession(LanCredentials(token, "K7M4P9W2", "K7M4-P9W2"), "127.0.0.1", 49152, 300_000L)
 
     File(directory, "model.json").writeText(EditorModelJson.encode(model, session, 0L))
@@ -53,6 +41,37 @@ fun main(args: Array<String>) {
         File(directory, "$name.html").writeBytes(response.body)
         File(directory, "$name-headers.json").writeText(JsonText.encode(headersOf(response)))
     }
+}
+
+/**
+ * The TV's palettes, read from the app's source, so that the browser tests restyle with the real
+ * tokens. Core does not depend on the app, and a second copy of the colours would drift.
+ */
+private fun tvPalettes(source: String): Map<String, WebThemeTokens> {
+    val palettes = source.split("private val ").mapNotNull { block ->
+        val (theme, mode) = Regex("^(\\w+)_(DARK|LIGHT) = HomePalette\\(").find(block)?.destructured
+            ?: return@mapNotNull null
+        val colors = Regex("(\\w+) = 0xFF([0-9A-F]{6})").findAll(block)
+            .associate { it.groupValues[1] to "#" + it.groupValues[2] }
+        "${theme.lowercase()}-${mode.lowercase()}" to WebThemeTokens(
+            isDark = mode == "DARK",
+            bg = colors.getValue("background"),
+            surface = colors.getValue("surface"),
+            art = colors.getValue("art"),
+            border = colors.getValue("border"),
+            text = colors.getValue("text"),
+            secondary = colors.getValue("secondaryText"),
+            ring = colors.getValue("ring"),
+            accentDeep = colors.getValue("accentDeep"),
+            accentText = colors.getValue("accentText"),
+            success = colors.getValue("success"),
+            danger = colors.getValue("danger"),
+            warning = colors.getValue("warning"),
+        )
+    }.toMap()
+    val expected = HomeTheme.entries.flatMap { theme -> HomeColorMode.entries.map { "${theme.value}-${it.value}" } }
+    check(palettes.keys == expected.toSet()) { "Expected the TV's palettes $expected, found ${palettes.keys}." }
+    return palettes
 }
 
 private fun headersOf(response: HttpResponse): Map<String, String> =

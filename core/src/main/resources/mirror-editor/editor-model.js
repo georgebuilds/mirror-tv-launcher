@@ -1,7 +1,7 @@
 /*
  * Rules for the phone editor. This file does not touch the DOM, a clock or randomness.
- * The visibility, reorder and label rules repeat core's Kotlin rules; the shared tables in
- * core/src/test/resources/editor-parity/ keep the two sides the same.
+ * The visibility, reorder, label, look and screen rest rules repeat core's Kotlin rules; the shared
+ * tables in core/src/test/resources/editor-parity/ keep the two sides the same.
  */
 (function (root, factory) {
   'use strict';
@@ -23,6 +23,17 @@
     layout: { grid: 'Grid', list: 'List' },
     railPosition: { left: 'Left', right: 'Right' },
     panelPlacement: { top: 'Top', rail: 'In rail' }
+  };
+  var LOOK_DEFAULTS = { theme: 'lumen', colorMode: 'dark', layout: 'grid', railPosition: 'left', panelPlacement: 'top' };
+  var LOOK_TITLES = {
+    theme: 'Theme', colorMode: 'Mode', layout: 'Layout', railPosition: 'Rail side', panelPlacement: 'Panel position'
+  };
+  var IDLE_MINUTES = [0, 5, 10, 15, 30];
+  var REST_DISPLAYS = {
+    panels: { label: 'Clock & panels', showClock: true, showPanels: true },
+    clock: { label: 'Clock only', showClock: true, showPanels: false },
+    blackout: { label: 'Blackout', showClock: false, showPanels: false },
+    panelsOnly: { label: 'Panels only', showClock: false, showPanels: true }
   };
 
   function own(object, key) {
@@ -217,9 +228,67 @@
     return amount + (count === 1 ? ' app shifts ' : ' apps shift ') + direction + ' one.';
   }
 
-  function ambientOf(profile) {
+  /** The value a profile has for a look field, or the TV's default when the field is left out. */
+  function look(profile, field) {
+    return profile[field] || LOOK_DEFAULTS[field];
+  }
+
+  /** Returns a draft with one look field set, written the way the TV writes a profile. */
+  function setLook(draft, field, value) {
+    var next = copy(draft);
+    if (field === 'panelPlacement' && value === LOOK_DEFAULTS.panelPlacement) delete next.panelPlacement;
+    else next[field] = value;
+    return next;
+  }
+
+  /** The screen rest settings of a profile, with the TV's defaults for what is left out. */
+  function restOf(profile) {
     var ambient = profile.ambient || {};
-    return [ambient.idleMinutes || 0, ambient.showClock !== false, ambient.showPanels !== false].join();
+    return {
+      idleMinutes: ambient.idleMinutes || 0,
+      showClock: ambient.showClock !== false,
+      showPanels: ambient.showPanels !== false
+    };
+  }
+
+  /** Returns a draft with some screen rest settings changed. The TV leaves the defaults out. */
+  function setRest(draft, changed) {
+    var next = copy(draft);
+    var rest = restOf(draft);
+    Object.keys(changed).forEach(function (key) { rest[key] = changed[key]; });
+    if (rest.idleMinutes === 0 && rest.showClock && rest.showPanels) delete next.ambient;
+    else next.ambient = rest;
+    return next;
+  }
+
+  /** Which of the REST_DISPLAYS a resting screen shows. */
+  function restDisplay(rest) {
+    return Object.keys(REST_DISPLAYS).find(function (key) {
+      return REST_DISPLAYS[key].showClock === rest.showClock && REST_DISPLAYS[key].showPanels === rest.showPanels;
+    });
+  }
+
+  /** Mirrors AmbientConfig.timerLabel. */
+  function timerLabel(minutes) {
+    return minutes === 0 ? 'Off' : minutes + ' min';
+  }
+
+  /** The page's CSS variables for one of the TV's palettes. Text on --btn stays readable in light themes. */
+  function themeVariables(palette) {
+    return {
+      '--bg': palette.bg,
+      '--surface': palette.surface,
+      '--art': palette.art,
+      '--border': palette.border,
+      '--text': palette.text,
+      '--secondary': palette.secondary,
+      '--ring': palette.ring,
+      '--btn': palette.isDark ? palette.ring : palette.accentDeep,
+      '--accent-text': palette.accentText,
+      '--success': palette.success,
+      '--warning': palette.warning,
+      '--danger': palette.danger
+    };
   }
 
   function savedFor(profile, installed) {
@@ -268,24 +337,33 @@
       lines.push({ title: 'Added to Home: ' + displayName(draft, byId.get(id)), detail: 'Position ' + (index + 1) + '.' });
     });
 
-    // The Apps tab cannot change these, but a profile file that was sent and cancelled can.
-    [
-      ['theme', 'Theme', 'lumen'],
-      ['colorMode', 'Mode', 'dark'],
-      ['layout', 'Layout', 'grid'],
-      ['railPosition', 'Rail side', 'left'],
-      ['panelPlacement', 'Panel position', 'top']
-    ].forEach(function (field) {
-      var was = base[field[0]] || field[2];
-      var now = draft[field[0]] || field[2];
+    Object.keys(LOOK_TITLES).forEach(function (field) {
+      var was = look(base, field);
+      var now = look(draft, field);
       if (was !== now) {
-        lines.push({ title: field[1] + ': ' + NAMES[field[0]][was] + ' → ' + NAMES[field[0]][now], detail: null });
+        lines.push({ title: LOOK_TITLES[field] + ': ' + NAMES[field][was] + ' → ' + NAMES[field][now], detail: null });
       }
     });
+    // Only a profile file can change the panels themselves.
     if (JSON.stringify(base.panels || []) !== JSON.stringify(draft.panels || [])) {
       lines.push({ title: 'Panels changed', detail: null });
     }
-    if (ambientOf(base) !== ambientOf(draft)) lines.push({ title: 'Screen rest changed', detail: null });
+    var restBefore = restOf(base);
+    var restAfter = restOf(draft);
+    if (restBefore.idleMinutes !== restAfter.idleMinutes) {
+      lines.push({
+        title: 'Start after: ' + timerLabel(restBefore.idleMinutes) + ' → ' + timerLabel(restAfter.idleMinutes),
+        detail: 'Screen rest.'
+      });
+    }
+    var showed = restDisplay(restBefore);
+    var shows = restDisplay(restAfter);
+    if (showed !== shows) {
+      lines.push({
+        title: 'While resting, show: ' + REST_DISPLAYS[showed].label + ' → ' + REST_DISPLAYS[shows].label,
+        detail: 'Screen rest.'
+      });
+    }
     var installed = new Set(ids(entries));
     if (savedFor(base, installed) !== savedFor(draft, installed)) {
       lines.push({ title: 'Saved entries for apps that are not installed changed', detail: null });
@@ -325,6 +403,16 @@
   return {
     LABEL_LENGTH: LABEL_LENGTH,
     LABEL_COUNT: LABEL_COUNT,
+    NAMES: NAMES,
+    IDLE_MINUTES: IDLE_MINUTES,
+    REST_DISPLAYS: REST_DISPLAYS,
+    look: look,
+    setLook: setLook,
+    restOf: restOf,
+    setRest: setRest,
+    restDisplay: restDisplay,
+    timerLabel: timerLabel,
+    themeVariables: themeVariables,
     copy: copy,
     trimLabel: trimLabel,
     checkLabel: checkLabel,
