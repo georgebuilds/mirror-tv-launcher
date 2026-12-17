@@ -113,6 +113,7 @@ class LanTransferHtmlTest {
         assertTrue(page.contains("The visual editor needs JavaScript. You can still download the profile file below."))
         assertTrue(page.contains("<details class=\"card\" id=\"files\">"))
         assertTrue(page.contains("<summary>Work with the file</summary>"))
+        assertTrue(page.contains("id=\"open-copy\" data-focus=\"open-copy\" type=\"button\">Open in editor</button>"))
         assertFileControls(page)
         // The page is self-contained: the only URLs it names are the TV's own.
         assertFalse(page.contains("https://"))
@@ -137,6 +138,8 @@ class LanTransferHtmlTest {
         assertTrue(page.contains("<details class=\"card\" id=\"files\" open>"))
         assertFalse(page.contains("MirrorEditorView"))
         assertFalse(page.contains("id=\"editor\""))
+        // A saved copy has nowhere to open without the editor.
+        assertFalse(page.contains("Open in editor"))
         assertFileControls(page)
     }
 

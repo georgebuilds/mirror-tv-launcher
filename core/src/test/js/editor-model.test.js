@@ -246,3 +246,90 @@ test('warnings follow the time the TV last reported', () => {
   assert.equal(Model.keepaliveDelay(0, 5000), 15000);
   assert.equal(Model.keepaliveDelay(0, 25000), 0);
 });
+
+// Saved copies
+
+const open = (copy, from = base) => Model.openCopy(typeof copy === 'string' ? copy : JSON.stringify(copy), from, entries);
+
+test('a saved copy opens as a draft that Review can send', () => {
+  const draft = Model.setLook(Model.rename(Model.toggle(base, movies), hdmi, 'Console').draft, 'theme', 'hearth');
+  const opened = open(JSON.stringify(draft, null, 2) + '\n');
+  assert.deepEqual(opened, { draft });
+  assert.deepEqual(open(base), { draft: base });
+  assert.deepEqual(Model.changes(base, open(base).draft, entries), []);
+});
+
+test('a saved copy takes the order the TV would merge it into', () => {
+  const copy = { version: 3, order: [music.id, movies.id, 'gone/.Two'] };
+  const { draft } = open(copy);
+  // As ProfileImport.mergeOrder does: the copy's items, then the installed items it leaves out in the
+  // TV's order, take the TV's slots for them. An entry that only the TV names keeps its slot.
+  assert.deepEqual(draft.order, [
+    music.id, 'gone/.One', movies.id, 'gone/.Two', series.id, kids.id, hdmi.id, weather.id,
+  ]);
+});
+
+test('fields that a saved copy leaves out take the TV defaults', () => {
+  const full = Model.setRest(
+    Model.setLook(Model.setLook(base, 'theme', 'glade'), 'railPosition', 'right'),
+    { idleMinutes: 10 },
+  );
+  const { draft } = open({ version: 3, order: full.order }, full);
+  assert.deepEqual(Model.changes(full, draft, entries).map((line) => line.title), [
+    'Theme: Glade → Lumen',
+    'Rail side: Right → Left',
+    'Start after: 10 min → Off',
+  ]);
+});
+
+test('a saved copy trims names and drops empty lists', () => {
+  const { draft } = open({ version: 3, order: base.order, shown: [], labels: { [hdmi.id]: '  Console  ' } });
+  assert.deepEqual(draft.labels, { [hdmi.id]: 'Console' });
+  assert.ok(!('shown' in draft));
+  assert.ok(!('labels' in open({ version: 3, order: base.order, labels: {} }).draft));
+});
+
+test('panels that differ only in the order of their fields are the same panels', () => {
+  const panel = { id: 'office', title: 'Office', template: 'chips', source: 'http://192.168.1.2/c', refreshSeconds: 60 };
+  const from = { ...base, panels: [panel] };
+  const reordered = Object.fromEntries(Object.entries(panel).reverse());
+  assert.deepEqual(Model.changes(from, open({ ...from, panels: [reordered] }, from).draft, entries), []);
+  assert.deepEqual(
+    Model.changes(from, open({ ...from, panels: [{ ...panel, title: 'Den' }] }, from).draft, entries),
+    [{ title: 'Panels changed', detail: null }],
+  );
+});
+
+test('older profile formats are left to the TV', () => {
+  for (const copy of [
+    { version: 1, order: [] },
+    { version: 2, order: [], theme: 'lumen' },
+    { version: 3, order: [], theme: 'spruce-night' },
+    { version: 3, order: [], theme: 'warm-paper' },
+  ]) {
+    assert.deepEqual(open(copy), { error: 'old' }, JSON.stringify(copy));
+  }
+});
+
+test('a file that is not a profile does not open', () => {
+  const ok = { version: 3, order: [] };
+  const labels = Object.fromEntries(Array.from({ length: 257 }, (_, index) => ['tv.a' + index + '/.Main', 'A']));
+  const bad = [
+    'not json', '', 'null', '[]', '"version"', '{"version":3,"order":[]} trailing',
+    { order: [] }, { version: '3', order: [] }, { version: 4, order: [] }, { version: 3 },
+    { ...ok, extra: true },
+    { ...ok, order: 'a' }, { ...ok, order: [1] }, { ...ok, order: ['a', 'a'] },
+    { ...ok, hidden: {} }, { ...ok, shown: [null] }, { ...ok, hidden: ['a'], shown: ['a'] },
+    { ...ok, labels: [] }, { ...ok, labels: { a: 1 } }, { ...ok, labels: { a: ' ' } },
+    { ...ok, labels: { a: 'x'.repeat(33) } }, { ...ok, labels: { a: 'two\nlines' } }, { ...ok, labels },
+    { ...ok, theme: 'neon' }, { ...ok, theme: 'constructor' }, { ...ok, colorMode: 1 }, { ...ok, layout: null },
+    { ...ok, panels: {} }, { ...ok, panels: [null] }, { ...ok, panels: [{ id: 'a' }] },
+    { ...ok, ambient: [] }, { ...ok, ambient: { idleMinutes: 7 } }, { ...ok, ambient: { showClock: 1 } },
+    { ...ok, ambient: { dim: true } },
+    JSON.stringify(ok) + ' '.repeat(512 * 1024),
+  ];
+  for (const copy of bad) {
+    const text = typeof copy === 'string' ? copy : JSON.stringify(copy);
+    assert.deepEqual(open(text), { error: 'format' }, text.slice(0, 80));
+  }
+});

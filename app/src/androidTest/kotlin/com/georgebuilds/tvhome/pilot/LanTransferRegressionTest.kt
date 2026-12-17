@@ -39,6 +39,7 @@ import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
@@ -138,8 +139,11 @@ class LanTransferRegressionTest {
         ttlMs = ttlMs,
     ).apply { start() }
 
-    private fun rawExchange(port: Int, rawRequest: String): String {
-        Socket("127.0.0.1", port).use { socket ->
+    /** [from] is another loopback address, which the TV counts as another phone. */
+    private fun rawExchange(port: Int, rawRequest: String, from: String = "127.0.0.1"): String {
+        Socket().use { socket ->
+            socket.bind(InetSocketAddress(from, 0))
+            socket.connect(InetSocketAddress("127.0.0.1", port), 5_000)
             socket.soTimeout = 5_000
             socket.getOutputStream().write(rawRequest.toByteArray(Charsets.UTF_8))
             socket.getOutputStream().flush()
@@ -674,6 +678,37 @@ class LanTransferRegressionTest {
                 received.appearance,
             )
             assertEquals(AmbientConfig(idleMinutes = 10, showClock = true, showPanels = false), received.ambient)
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun countsASecondPhoneAndLetsOnlyTheFirstSendReachTheTv() {
+        val listener = RecordingListener()
+        val server = startLoopbackServer(listener)
+        try {
+            val path = "/t/${creds.token}"
+            val base = "http://127.0.0.1:${server.port}$path"
+            val first = JSONObject(httpGet("$base/editor.json").second.second)
+            assertEquals(1, first.getJSONObject("session").getInt("devices"))
+
+            val second = rawExchange(
+                server.port,
+                "GET $path/editor.json HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\n\r\n",
+                from = "127.0.0.2",
+            )
+            assertTrue(second, second.startsWith("HTTP/1.1 200"))
+            assertEquals(2, JSONObject(second.substringAfter("\r\n\r\n")).getJSONObject("session").getInt("devices"))
+            assertEquals(2, listener.editors.get())
+            // The phone that loaded first learns of the second from its next keepalive.
+            val (_, alive) = httpPost("$base/keepalive", "", "text/plain")
+            assertEquals(2, JSONObject(alive.second).getInt("devices"))
+
+            val (sendStatus, _) = httpPost("$base/profile.json", first.getJSONObject("base").toString(), "application/json")
+            assertEquals(200, sendStatus)
+            assertTrue(listener.receivedLatch.await(5, TimeUnit.SECONDS))
+            assertSocketClosed(server.port, "The first send should close the session for the other phone")
         } finally {
             server.close()
         }
