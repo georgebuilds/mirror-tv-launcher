@@ -3,7 +3,7 @@ set -eu
 
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
 cache_root="${XDG_CACHE_HOME:-$HOME/.cache}"
-# Use an explicit toolchain first. The prior cache still serves existing Cronus worktrees.
+# Use an explicit toolchain first, then fall back to local XDG cache locations.
 for cache in "$cache_root/mirror-tv-launcher" "$cache_root/tv-home-pilot"; do
     if [ -z "${JAVA_HOME:-}" ] && [ -x "$cache/jdk21/bin/java" ]; then
         export JAVA_HOME="$cache/jdk21"

@@ -78,7 +78,7 @@ jobs:
         run: sudo chmod a+rw /dev/kvm
       - name: Run remote journeys and instrumentation on Android TV
         run: sh scripts/run-tv-emulator.sh ${{ matrix.api }} ${{ matrix.arch }}
-      - name: Keep TV checks and screenshots with the private run
+      - name: Upload TV checks and screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

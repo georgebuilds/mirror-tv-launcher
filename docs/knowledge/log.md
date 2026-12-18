@@ -1,5 +1,9 @@
 # Activity log
 
+## 2026-12-18
+
+- Added the root MIT `LICENSE`, scrubbed internal host, workflow, and private-only references across documentation, workflows, scripts, and landing copy, and prepared `georgebuilds/mirror-tv-launcher` for public release as an MIT-licensed Beta in [pilot architecture](pilot.md) and [offline layout profiles](layout-profile.md).
+
 ## 2026-12-16
 
 - Added recovery polish to **Edit on your phone**: a saved profile copy opens in the editor (**Open in editor** under **Work with the file**, version 3 only, still sent through the unchanged upload route and validator), each phone says when another is also editing, and a file upload that loses to another phone says so. **Preview layout** no longer reports **App order updated** when a send only writes out the order the TV already shows; added core, instrumentation, Node, headless Chrome and emulator cases in [offline layout profiles](layout-profile.md).
@@ -28,9 +32,9 @@
 
 - Added the left/right rail and optional read-only LAN agenda and chips to [v3 profiles](layout-profile.md).
 
-- Named the private launcher Mirror TV Launcher and documented its worktree hooks. Existing Android installs retain the same application ID.
+- Named the launcher Mirror TV Launcher and documented its worktree hooks. Existing Android installs retain the same application ID.
 - Added the native grid and list, a permanent Settings rail, and [offline v2 profiles](layout-profile.md) with v1 compatibility, full-screen preview and complete Undo.
 
-- 2026-12-12. Started the private Android TV pilot with TV app discovery, settings access and selection restoration.
+- 2026-12-12. Started the Android TV pilot with TV app discovery, settings access and selection restoration.
 - 2026-12-12. Added an original TV fixture and a separate emulator journey covering TV app discovery, D-pad launch and focus restoration on Back.
 - 2026-12-12. Added remote app reordering and offline version 1 layout profiles with a preview and persistent one-step undo.

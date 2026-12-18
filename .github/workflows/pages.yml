@@ -87,7 +87,7 @@ jobs:
           path: landing
 
   # Deploys the public GitHub Pages landing site on pushes to `main` and manual
-  # workflow dispatches while the repository remains private.
+  # workflow dispatches.
   deploy:
     name: Deploy GitHub Pages
     needs: validate

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Start a fresh TV image on the private CI runner.
+# Start a fresh TV image on the CI runner.
 set -eu
 sdk=${ANDROID_HOME:?}
 export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$PATH"
