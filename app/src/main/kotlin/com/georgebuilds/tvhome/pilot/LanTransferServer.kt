@@ -249,11 +249,15 @@ internal class LanTransferServer(
                 }
                 RouteAction.SendEditorModel -> sendEditorModel(socket, output, peer.hostAddress.orEmpty())
                 RouteAction.ExportProfile -> {
+                    // Export reads storage and installed apps, so a failure there must not end the worker thread.
+                    val bytes = runCatching(exportProfile).getOrElse {
+                        writeResponse(socket, output, LanTransferHttp.jsonError(500, "Internal Server Error", "Could not read Home."))
+                        return
+                    }
                     if (!session.recordDownload(nowMs())) {
                         writeResponse(socket, output, LanTransferHttp.unavailableResponse(session.phase()))
                         return
                     }
-                    val bytes = exportProfile()
                     listener.onDownloaded(session.downloadedCount())
                     writeResponse(socket, output, LanTransferHttp.profileDownloadResponse(bytes))
                 }

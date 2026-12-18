@@ -126,13 +126,14 @@ class LanTransferRegressionTest {
         listener: LanTransferServer.Listener,
         ttlMs: Long = LanTransferSession.DEFAULT_TTL_MS,
         editorModel: () -> EditorModel = { sampleModel },
+        exportProfile: () -> ByteArray = { LayoutProfile.encode(storedProfile) },
         parseProfile: (ByteArray) -> ProfileImport = { LayoutProfile.read(ByteArrayInputStream(it)) },
     ): LanTransferServer = LanTransferServer(
         bindAddress = LanTransferServer.IPV4_LOOPBACK,
         credentials = creds,
         webTokens = webTokens,
         enableDebugLoopbackBridge = true,
-        exportProfile = { LayoutProfile.encode(storedProfile) },
+        exportProfile = exportProfile,
         parseProfile = parseProfile,
         editorModel = editorModel,
         listener = listener,
@@ -724,6 +725,27 @@ class LanTransferRegressionTest {
             assertEquals(500, status)
             assertEquals(0, listener.editors.get())
             assertEquals(200, httpGet("$base/profile.json").first)
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun aFailureToExportHomeAnswersAnErrorWithoutCountingADownload() {
+        val listener = RecordingListener()
+        val server = startLoopbackServer(listener, exportProfile = { throw IllegalStateException("No storage.") })
+        try {
+            val base = "http://127.0.0.1:${server.port}"
+            // More failures than worker threads, so a lost worker would leave the last request unanswered.
+            repeat(3) {
+                val (status, pair) = httpGet("$base/t/${creds.token}/profile.json")
+                assertEquals(500, status)
+                assertTrue(pair.second, pair.second.contains("Could not read Home."))
+            }
+            assertEquals(500, httpGet("$base/profile.json", mapOf("X-Mirror-Code" to creds.formattedCode)).first)
+            assertEquals(0, server.session.downloadedCount())
+            assertEquals(0, listener.downloads.get())
+            assertEquals(200, httpGet("$base/t/${creds.token}/editor.json").first)
         } finally {
             server.close()
         }
