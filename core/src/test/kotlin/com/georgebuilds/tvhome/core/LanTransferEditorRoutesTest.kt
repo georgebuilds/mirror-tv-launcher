@@ -1,5 +1,7 @@
 package com.georgebuilds.tvhome.core
 
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -96,6 +98,35 @@ class LanTransferEditorRoutesTest {
             ).response.status,
         )
         assertEquals(410, respond(route(session, "POST", "/t/${creds.token}/keepalive", nowMs = 900_000L)).response.status)
+    }
+
+    @Test
+    fun keepaliveDoesNotReportSuccessForASessionThatEndedMidRequest() {
+        // A keepalive at 1s restarts the window past the initial 300s deadline, so a 200 must
+        // leave the deadline moved. The other worker sends the profile at the same moment.
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            repeat(20_000) {
+                val session = newSession()
+                val barrier = CyclicBarrier(2)
+                val keepalive = pool.submit<Int> {
+                    barrier.await()
+                    respond(route(session, "POST", "/t/${creds.token}/keepalive")).response.status
+                }
+                pool.submit {
+                    barrier.await()
+                    session.tryClaimHandoff(1_000L)
+                }.get()
+                val status = keepalive.get()
+                if (status == 200) {
+                    assertEquals(301_000L, session.expiresAtMs, "200 keepalive without restarting the window")
+                } else {
+                    assertEquals(409, status)
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test
