@@ -285,10 +285,8 @@ object LanTransferHttp {
                 }
                 "keepalive" -> {
                     if (head.method != "POST") return methodNotAllowed("POST")
-                    val auth = session.verifyToken(token, nowMs)
+                    val auth = session.verifyTokenAndExtend(token, nowMs)
                     if (auth != AuthResult.OK) return authFailureResponse(auth, session)
-                    // Another worker can end the session between the token check and the extension.
-                    if (!session.extend(nowMs)) return RouteAction.Respond(unavailableResponse(session.phase()))
                     return RouteAction.Respond(jsonResponse(EditorModelJson.sessionStatus(session, nowMs)))
                 }
             }
