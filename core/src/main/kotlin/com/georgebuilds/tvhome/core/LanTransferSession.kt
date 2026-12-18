@@ -94,6 +94,17 @@ class LanTransferSession(
         return recordStrikeLocked()
     }
 
+    /**
+     * Checks [candidate] and, when it matches, restarts the idle window under the same lock, so a
+     * handoff or close cannot land between the two.
+     */
+    @Synchronized
+    fun verifyTokenAndExtend(candidate: String, nowMs: Long): AuthResult {
+        val auth = verifyToken(candidate, nowMs)
+        if (auth == AuthResult.OK) extend(nowMs)
+        return auth
+    }
+
     @Synchronized
     fun verifyCode(candidate: String, nowMs: Long): AuthResult {
         checkExpiry(nowMs)

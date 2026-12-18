@@ -49,6 +49,21 @@ class LanTransferSessionTest {
     }
 
     @Test
+    fun verifyTokenAndExtendRestartsTheWindowOnlyForAMatchingTokenOnAnOpenSession() {
+        val session = newSession(expiresAtMs = 300_000L)
+        assertEquals(AuthResult.REJECTED, session.verifyTokenAndExtend("wrong", 1_000L))
+        assertEquals(300_000L, session.expiresAtMs)
+        assertEquals(1, session.authFailures())
+
+        assertEquals(AuthResult.OK, session.verifyTokenAndExtend(creds.token, 1_000L))
+        assertEquals(301_000L, session.expiresAtMs)
+
+        assertTrue(session.tryClaimHandoff(2_000L))
+        assertEquals(AuthResult.UNAVAILABLE, session.verifyTokenAndExtend(creds.token, 3_000L))
+        assertEquals(301_000L, session.expiresAtMs)
+    }
+
+    @Test
     fun verifiesTokenCodeAndLocksAfterFiveMixedFailures() {
         val session = newSession()
         assertEquals(AuthResult.OK, session.verifyToken(creds.token, 1_000L))

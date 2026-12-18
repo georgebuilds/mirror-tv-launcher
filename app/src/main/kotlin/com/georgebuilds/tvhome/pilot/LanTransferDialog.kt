@@ -429,10 +429,7 @@ internal class LanTransferDialog(
                     parseProfile = parseProfile,
                     editorModel = editorModel,
                     listener = listener,
-                ).also {
-                    serverRef = it
-                    it.start()
-                }
+                ).also { serverRef = it }
             } catch (_: IOException) {
                 null
             } catch (_: IllegalArgumentException) {
@@ -458,6 +455,8 @@ internal class LanTransferDialog(
                 interfaces = found
                 interfaceIndex = nextIndex
                 activeServer = created
+                // Accept requests only once the listener's events can reach this dialog.
+                created.start()
                 qrView.matrix = qrMatrix
                 transitionTo(UiState.LISTENING, focusId = preferredFocusId)
                 mainHandler.postDelayed(tickRunnable, TICK_INTERVAL_MS)

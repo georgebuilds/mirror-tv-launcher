@@ -1000,6 +1000,20 @@ class LayoutProfileRegressionTest {
         }
     }
 
+    @Test fun unsupportedRailPositionAndPanelTemplateExplainTheProblem() {
+        val panel = """{"id":"demo","title":"Demo","template":"ticker","source":"http://10.0.2.2/chips","refreshSeconds":30}"""
+        val cases = listOf(
+            """{"version":3,"order":[],"railPosition":"top"}""" to "Unknown rail position.",
+            """{"version":3,"order":[],"railPosition":1}""" to "Expected a rail position name.",
+            """{"version":3,"order":[],"panels":[$panel]}""" to "Unknown panel template.",
+        )
+        for ((json, expectedMessage) in cases) {
+            val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
+            assertTrue(json, error is IllegalArgumentException)
+            assertEquals(json, expectedMessage, error?.message)
+        }
+    }
+
     @Test fun cacheIsScopedToCommittedRevisionEvenAfterUndo() = withStore { store, _, _ ->
         val doc = """{"version":3,"railPosition":"right","order":[],"panels":[{"id":"demo","title":"Demo","template":"chips","source":"http://10.0.2.2/chips","refreshSeconds":30}]}"""
         val active = LayoutProfile.read(doc.byteInputStream()).propose(HomeProfile(), emptyList())
