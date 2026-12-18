@@ -74,8 +74,10 @@ internal object PanelJson {
             require(id.matches(idPattern) && panels.none { it.id == id })
             val interval = obj.getValue("refreshSeconds").toInt()
             require(interval in 30..900)
-            panels += HookPanel(id, obj.plain("title", 32), PanelTemplate.entries.first { it.value == obj["template"] },
-                source(obj.getValue("source")), interval)
+            val title = obj.plain("title", 32)
+            val template = PanelTemplate.entries.firstOrNull { it.value == obj["template"] }
+                ?: throw IllegalArgumentException("Unknown panel template.")
+            panels += HookPanel(id, title, template, source(obj.getValue("source")), interval)
         }
         reader.endArray()
         return panels

@@ -256,9 +256,10 @@ internal object LayoutProfile {
                         reader.endObject()
                     }
                     "railPosition" -> {
-                        require(reader.peek() == JsonToken.STRING)
+                        require(reader.peek() == JsonToken.STRING) { "Expected a rail position name." }
                         val value = reader.nextString()
-                        rail = RailPosition.entries.first { it.value == value }
+                        rail = RailPosition.entries.firstOrNull { it.value == value }
+                            ?: throw IllegalArgumentException("Unknown rail position.")
                     }
                     "panelPlacement" -> {
                         require(reader.peek() == JsonToken.STRING) { "Expected a panel placement name." }
