@@ -250,9 +250,11 @@ class SyncJourneyInstrumentedTest {
                 currentProfile.statusText == "Theme set to Glade. Saved on this TV (unsynced)."
         }
         seekProfileRowById(currentProfile, R.id.profile_sync_unsynced)
+        var rowLabels = emptyList<String>()
+        instrumentation.runOnMainSync { rowLabels = currentProfile.menuRowLabels }
         assertTrue(
             "Expected Unsynced changes on this TV row",
-            "Unsynced changes on this TV" in currentProfile.menuRowLabels,
+            "Unsynced changes on this TV" in rowLabels,
         )
 
         // Remote theme differs from both applied Hearth and local Glade -> stages conflict.

@@ -34,6 +34,7 @@ import com.georgebuilds.tvhome.pilot.JourneyTestSupport.resetAppState
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.surface
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.undoFromProfileToHome
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitForExternalWindowFocus
+import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitForReturnFromHomePreview
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitOnUi
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.writeImportFile
 import org.json.JSONArray
@@ -257,7 +258,9 @@ class HiddenAppsJourneyInstrumentedTest {
         injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
         waitOnUi("See on Home hidden preview did not render 1 hidden without A") {
             val previewDlg = currentProfile.activeHomePreviewDialog
-            if (previewDlg == null || !previewDlg.isShowing) return@waitOnUi false
+            if (previewDlg == null || !previewDlg.isShowing || previewDlg.window?.decorView?.hasWindowFocus() != true) {
+                return@waitOnUi false
+            }
             val texts = dialogTexts(previewDlg)
             texts.any { "Preview only." in it } &&
                 LABEL_A !in texts &&
@@ -265,11 +268,11 @@ class HiddenAppsJourneyInstrumentedTest {
                 texts.any { "· 1 hidden" in it }
         }
         injectKey(KeyEvent.KEYCODE_BACK)
-        waitOnUi("Back from hidden See on Home did not focus See on Home") {
-            currentProfile.activeHomePreviewDialog == null &&
-                hiddenReviewDlg.isShowing &&
-                focusedDialogButtonText(hiddenReviewDlg).equals("See on Home", ignoreCase = true)
-        }
+        waitForReturnFromHomePreview(
+            currentProfile,
+            hiddenReviewDlg,
+            "Back from hidden See on Home did not focus See on Home",
+        )
         injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         waitOnUi("RIGHT did not focus Cancel") {
             focusedDialogButtonText(hiddenReviewDlg).equals("Cancel", ignoreCase = true)
@@ -322,14 +325,15 @@ class HiddenAppsJourneyInstrumentedTest {
             val previewDlg = currentProfile.activeHomePreviewDialog
             previewDlg != null &&
                 previewDlg.isShowing &&
+                previewDlg.window?.decorView?.hasWindowFocus() == true &&
                 dialogTexts(previewDlg).any { "All apps hidden from Home" in it }
         }
         injectKey(KeyEvent.KEYCODE_BACK)
-        waitOnUi("Back from all-hidden preview did not focus See on Home") {
-            currentProfile.activeHomePreviewDialog == null &&
-                allHiddenReview.isShowing &&
-                focusedDialogButtonText(allHiddenReview).equals("See on Home", ignoreCase = true)
-        }
+        waitForReturnFromHomePreview(
+            currentProfile,
+            allHiddenReview,
+            "Back from all-hidden preview did not focus See on Home",
+        )
         injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         waitOnUi("RIGHT did not focus Cancel for all-hidden") {
             focusedDialogButtonText(allHiddenReview).equals("Cancel", ignoreCase = true)

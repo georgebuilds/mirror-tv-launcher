@@ -32,6 +32,7 @@ import com.georgebuilds.tvhome.pilot.JourneyTestSupport.seekHomeControl
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.surface
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.undoFromProfileToHome
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitForExternalWindowFocus
+import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitForReturnFromHomePreview
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitOffUi
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitOnUi
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.writeImportFile
@@ -316,11 +317,11 @@ class PanelsJourneyInstrumentedTest {
         assertPlacement(previewDlg.window!!.decorView, side = "right", placement = "rail")
 
         injectKey(KeyEvent.KEYCODE_BACK)
-        waitOnUi("Back from preview did not focus See on Home") {
-            currentProfile.activeHomePreviewDialog == null &&
-                reviewDlg.isShowing &&
-                focusedDialogButtonText(reviewDlg).equals("See on Home", ignoreCase = true)
-        }
+        waitForReturnFromHomePreview(
+            currentProfile,
+            reviewDlg,
+            "Back from preview did not focus See on Home",
+        )
         injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         waitOnUi("DPAD_RIGHT did not focus Cancel") {
             focusedDialogButtonText(reviewDlg).equals("Cancel", ignoreCase = true)
@@ -524,11 +525,11 @@ class PanelsJourneyInstrumentedTest {
         assertPlacement(topPreviewDlg.window!!.decorView, side = "left", placement = "top")
 
         injectKey(KeyEvent.KEYCODE_BACK)
-        waitOnUi("Back from Top preview did not return to review") {
-            currentProfile.activeHomePreviewDialog == null &&
-                topReviewDlg.isShowing &&
-                focusedDialogButtonText(topReviewDlg).equals("See on Home", ignoreCase = true)
-        }
+        waitForReturnFromHomePreview(
+            currentProfile,
+            topReviewDlg,
+            "Back from Top preview did not return to review",
+        )
         injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         waitOnUi("RIGHT did not focus Cancel") {
             focusedDialogButtonText(topReviewDlg).equals("Cancel", ignoreCase = true)

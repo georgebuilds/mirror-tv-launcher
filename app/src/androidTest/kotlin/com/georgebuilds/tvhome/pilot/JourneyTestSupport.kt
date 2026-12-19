@@ -496,6 +496,19 @@ internal object JourneyTestSupport {
         return checkNotNull(profile.activeReviewDialog)
     }
 
+    fun waitForReturnFromHomePreview(
+        profile: ProfileScreen,
+        reviewDialog: AlertDialog,
+        label: String,
+    ) {
+        waitOnUi(label) {
+            profile.activeHomePreviewDialog == null &&
+                reviewDialog.isShowing &&
+                reviewDialog.window?.decorView?.hasWindowFocus() == true &&
+                focusedDialogButtonText(reviewDialog).equals("See on Home", ignoreCase = true)
+        }
+    }
+
     fun applyFromReviewDialog(profile: ProfileScreen, home: HomeScreen) {
         var dlg: AlertDialog? = null
         var refreshesBefore = 0

@@ -32,6 +32,7 @@ import com.georgebuilds.tvhome.pilot.JourneyTestSupport.shell
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.surface
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.undoFromProfileToHome
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitForExternalWindowFocus
+import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitForReturnFromHomePreview
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitOnUi
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.writeImportFile
 import org.json.JSONArray
@@ -218,6 +219,7 @@ class LayoutJourneyInstrumentedTest {
             val previewDlg = currentProfile.activeHomePreviewDialog
             previewDlg != null &&
                 previewDlg.isShowing &&
+                previewDlg.window?.decorView?.hasWindowFocus() == true &&
                 dialogTexts(previewDlg).any { "Preview only." in it }
         }
         injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -225,17 +227,17 @@ class LayoutJourneyInstrumentedTest {
             val previewDlg = currentProfile.activeHomePreviewDialog
             previewDlg != null &&
                 previewDlg.isShowing &&
+                previewDlg.window?.decorView?.hasWindowFocus() == true &&
                 dialogTexts(previewDlg).any { "Preview only." in it }
         }
         assertEquals("See on Home must not write prefs", savedPrefs, layoutPrefsSnapshot())
 
         injectKey(KeyEvent.KEYCODE_BACK)
-        waitOnUi("Back from See on Home must return to review with See on Home focused") {
-            currentProfile.activeHomePreviewDialog == null &&
-                reviewDlg.isShowing &&
-                reviewDlg.window?.decorView?.hasWindowFocus() == true &&
-                focusedDialogButtonText(reviewDlg).equals("See on Home", ignoreCase = true)
-        }
+        waitForReturnFromHomePreview(
+            currentProfile,
+            reviewDlg,
+            "Back from See on Home must return to review with See on Home focused",
+        )
         injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         waitOnUi("DPAD_RIGHT from See on Home must focus Cancel") {
             focusedDialogButtonText(reviewDlg).equals("Cancel", ignoreCase = true)
@@ -311,6 +313,7 @@ class LayoutJourneyInstrumentedTest {
             waitOnUi("Stale apply did not reopen refreshed review dialog") {
                 val refreshed = currentProfile.activeReviewDialog
                 if (refreshed == null || !refreshed.isShowing || refreshed === catalogReviewDlg) return@waitOnUi false
+                if (refreshed.window?.decorView?.hasWindowFocus() != true) return@waitOnUi false
                 val texts = dialogTexts(refreshed)
                 texts.contains("Apps or profile changed. Review again.") &&
                     focusedDialogButtonText(refreshed).equals("Cancel", ignoreCase = true) &&

@@ -34,6 +34,7 @@ import com.georgebuilds.tvhome.pilot.JourneyTestSupport.seekHomeComponent
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.surface
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.undoFromProfileToHome
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitForExternalWindowFocus
+import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitForReturnFromHomePreview
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitOnUi
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.writeImportFile
 import org.json.JSONArray
@@ -397,7 +398,9 @@ class TvInputsJourneyInstrumentedTest {
         injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
         waitOnUi("See on Home did not render custom labels and subtitles") {
             val previewDlg = currentProfile.activeHomePreviewDialog
-            if (previewDlg == null || !previewDlg.isShowing) return@waitOnUi false
+            if (previewDlg == null || !previewDlg.isShowing || previewDlg.window?.decorView?.hasWindowFocus() != true) {
+                return@waitOnUi false
+            }
             val texts = dialogTexts(previewDlg)
             texts.any { "Preview only." in it } &&
                 "PS5" in texts &&
@@ -406,11 +409,11 @@ class TvInputsJourneyInstrumentedTest {
                 "TV Tuner" in texts
         }
         injectKey(KeyEvent.KEYCODE_BACK)
-        waitOnUi("Back from labels preview did not focus See on Home") {
-            currentProfile.activeHomePreviewDialog == null &&
-                labelsReview.isShowing &&
-                focusedDialogButtonText(labelsReview).equals("See on Home", ignoreCase = true)
-        }
+        waitForReturnFromHomePreview(
+            currentProfile,
+            labelsReview,
+            "Back from labels preview did not focus See on Home",
+        )
         injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         waitOnUi("RIGHT did not focus Cancel") {
             focusedDialogButtonText(labelsReview).equals("Cancel", ignoreCase = true)
