@@ -16,9 +16,26 @@
   var CAP_WARNING_MS = 120000;
   var KEEPALIVE_GAP_MS = 20000;
   var COPY_LENGTH = 512 * 1024;
-  var COPY_FIELDS = ['version', 'order', 'hidden', 'shown', 'labels', 'theme', 'colorMode', 'layout',
+  var MAX_PACKAGE_TARGET_LENGTH = 255;
+  var MAX_OVERLAYS = 8;
+  var MAX_META_LENGTH = 64;
+  var MAX_SCHEMA_URL_LENGTH = 256;
+  var COPY_FIELDS = ['$schema', 'version', 'meta', 'order', 'hidden', 'shown', 'labels', 'newApps', 'theme',
+    'colorMode', 'layout', 'railPosition', 'panelPlacement', 'panels', 'ambient', 'devices'];
+  var PATCH_FIELDS = ['order', 'hidden', 'shown', 'labels', 'newApps', 'theme', 'colorMode', 'layout',
     'railPosition', 'panelPlacement', 'panels', 'ambient'];
   var REST_FIELDS = ['idleMinutes', 'showClock', 'showPanels'];
+  var NEW_APPS_FIELDS = ['tv', 'standard', 'position'];
+  var NEW_APPS_VISIBILITY = ['show', 'hide'];
+  var NEW_APPS_POSITION = ['end', 'start'];
+  var NEW_APPS_LABELS = { show: 'Show', hide: 'Hide' };
+  var NEW_APPS_POS_LABELS = { end: 'End', start: 'Start' };
+  var META_FIELDS = ['name', 'revision', 'source'];
+  var MATCH_FIELDS = ['tvName', 'deviceCodename'];
+  var OVERLAY_FIELDS = ['id', 'match', 'set'];
+  var CREDENTIAL_KEYS = ['token', 'pat', 'secret', 'password', 'apikey', 'api_key', 'authorization', 'bearer'];
+  var DEVICE_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
+  var ID_SEGMENT = /^[\p{L}\p{Nl}\p{Sc}\p{Pc}][\p{L}\p{Nl}\p{Sc}\p{Pc}\p{Nd}\p{Mn}\p{Mc}]*$/u;
   var BANNED = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
   var NUMBER_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
   var NAMES = {
@@ -52,8 +69,150 @@
     return (list || []).filter(function (item) { return item !== id; });
   }
 
+  function withoutAll(list, drop) {
+    var removed = new Set(drop);
+    return (list || []).filter(function (item) { return !removed.has(item); });
+  }
+
   function has(list, id) {
     return !!list && list.indexOf(id) >= 0;
+  }
+
+  function isDottedName(part) {
+    return !!part && part.split('.').every(function (segment) { return ID_SEGMENT.test(segment); });
+  }
+
+  /** Mirrors TargetId.isPackageTarget. */
+  function isPackageTarget(id) {
+    return typeof id === 'string' &&
+      id.indexOf('pkg:') === 0 &&
+      id.length <= MAX_PACKAGE_TARGET_LENGTH &&
+      isDottedName(id.slice(4));
+  }
+
+  function packageOf(id) {
+    if (isPackageTarget(id)) return id.slice(4);
+    if (typeof id === 'string' && id.indexOf('input:') !== 0 && id.indexOf('pkg:') !== 0) {
+      var slash = id.indexOf('/');
+      if (slash > 0 && id.indexOf('/', slash + 1) < 0) return id.slice(0, slash);
+    }
+    return null;
+  }
+
+  function crossesPackage(targets, others) {
+    var packages = new Set();
+    (targets || []).forEach(function (id) {
+      if (isPackageTarget(id)) packages.add(packageOf(id));
+    });
+    if (packages.size === 0) return false;
+    return (others || []).some(function (id) {
+      var pkg = packageOf(id);
+      return pkg !== null && packages.has(pkg);
+    });
+  }
+
+  function hasPackageConflict(hidden, shown) {
+    return crossesPackage(hidden, shown) || crossesPackage(shown, hidden);
+  }
+
+  /** Mirrors NewAppsPolicy defaults. */
+  function newAppsOf(profile) {
+    var policy = (profile && profile.newApps) || {};
+    return {
+      tv: policy.tv || 'show',
+      standard: policy.standard || 'hide',
+      position: policy.position || 'end'
+    };
+  }
+
+  function isDefaultNewApps(policy) {
+    return policy.tv === 'show' && policy.standard === 'hide' && policy.position === 'end';
+  }
+
+  function defaultHidden(profile, entry) {
+    if (entry.kind === 'input') return false;
+    var policy = newAppsOf(profile);
+    return entry.kind === 'app' ? policy.tv === 'hide' : policy.standard === 'hide';
+  }
+
+  /** Mirrors TargetResolver.resolve against the TV's installed entries. */
+  function resolveKeys(profile, entries) {
+    var homeByPkg = {};
+    (entries || []).forEach(function (entry) {
+      if (entry.kind === 'input') return;
+      var pkg = packageOf(entry.id);
+      if (!pkg) return;
+      var prior = homeByPkg[pkg];
+      var better = !prior ||
+        (entry.kind !== prior.kind ? entry.kind === 'app' : entry.id < prior.id);
+      if (better) homeByPkg[pkg] = entry;
+    });
+    var packageHome = {};
+    Object.keys(homeByPkg).forEach(function (pkg) { packageHome[pkg] = homeByPkg[pkg].id; });
+
+    var componentToKey = {};
+    var pkgKeys = [];
+    savedIds(profile || {}).forEach(function (key) {
+      if (isPackageTarget(key)) pkgKeys.push(key);
+      else if (!own(componentToKey, key)) componentToKey[key] = key;
+    });
+    pkgKeys.forEach(function (key) {
+      var comp = packageHome[key.slice(4)];
+      if (comp && !own(componentToKey, comp)) componentToKey[comp] = key;
+    });
+
+    function canonical(key) {
+      if (!isPackageTarget(key)) return key;
+      var pkg = key.slice(4);
+      return own(packageHome, pkg) ? packageHome[pkg] : key;
+    }
+
+    function packageKeyFor(component) {
+      var pkg = packageOf(component);
+      return pkg && packageHome[pkg] === component ? 'pkg:' + pkg : null;
+    }
+
+    function aliases(component) {
+      var pkgKey = packageKeyFor(component);
+      return pkgKey ? [component, pkgKey] : [component];
+    }
+
+    function matches(list, component) {
+      if (has(list, component)) return true;
+      var pkgKey = packageKeyFor(component);
+      return !!pkgKey && has(list, pkgKey);
+    }
+
+    function preferredKey(component, version) {
+      if (own(componentToKey, component)) return componentToKey[component];
+      if (version < 4) return component;
+      return packageKeyFor(component) || component;
+    }
+
+    return {
+      canonical: canonical,
+      packageKeyFor: packageKeyFor,
+      aliases: aliases,
+      matches: matches,
+      preferredKey: preferredKey
+    };
+  }
+
+  function hasFleetFields(profile) {
+    if (!profile) return false;
+    if (profile.$schema !== undefined) return true;
+    if (profile.meta && (profile.meta.name !== undefined || profile.meta.revision !== undefined || profile.meta.source !== undefined)) {
+      return true;
+    }
+    return Array.isArray(profile.devices) && profile.devices.length > 0;
+  }
+
+  /** Mirrors ProfileVersion.lowest. */
+  function profileVersion(profile) {
+    if (hasFleetFields(profile)) return 4;
+    if (!isDefaultNewApps(newAppsOf(profile))) return 4;
+    if (savedIds(profile).some(isPackageTarget)) return 4;
+    return 3;
   }
 
   // Once control, format and line separator characters are rejected, trim() removes the same
@@ -72,12 +231,22 @@
   }
 
   /** Mirrors HomeProfile.toggleVisibility. */
-  function toggleVisibility(hidden, shown, id, standard) {
-    var visible = !has(hidden, id) && (!standard || has(shown, id));
-    if (standard) {
-      return { hidden: without(hidden, id), shown: visible ? without(shown, id) : without(shown, id).concat(id) };
+  function toggleVisibility(hidden, shown, id, defaultHiddenFlag, writeKey, aliases) {
+    var drop = aliases || [id];
+    var target = writeKey || id;
+    var inHidden = drop.some(function (key) { return has(hidden, key); });
+    var inShown = drop.some(function (key) { return has(shown, key); });
+    var visible = !inHidden && (!defaultHiddenFlag || inShown);
+    if (defaultHiddenFlag) {
+      return {
+        hidden: withoutAll(hidden, drop),
+        shown: visible ? withoutAll(shown, drop) : withoutAll(shown, drop).concat(target)
+      };
     }
-    return { hidden: visible ? without(hidden, id).concat(id) : without(hidden, id), shown: without(shown, id) };
+    return {
+      hidden: visible ? withoutAll(hidden, drop).concat(target) : withoutAll(hidden, drop),
+      shown: withoutAll(shown, drop)
+    };
   }
 
   /** Mirrors the TV's move: visible items take the visible slots in their new order. */
@@ -88,33 +257,80 @@
     return result.concat(visible.slice(next));
   }
 
-  function isVisible(draft, entry) {
-    if (has(draft.hidden, entry.id)) return false;
-    return entry.kind !== 'standard' || has(draft.shown, entry.id);
+  function mergeOrderWithKeys(order, visibleKeys, movingComponents, keys) {
+    var filled = new Set();
+    var next = 0;
+    var result = [];
+    (order || []).forEach(function (key) {
+      var component = keys.canonical(key);
+      if (!movingComponents.has(component)) {
+        result.push(key);
+      } else if (!filled.has(component)) {
+        filled.add(component);
+        result.push(visibleKeys[next++]);
+      }
+    });
+    return result.concat(visibleKeys.slice(next));
+  }
+
+  function isExplicitlyHidden(draft, entry, entries) {
+    var keys = resolveKeys(draft, entries || [entry]);
+    return keys.matches(draft.hidden || [], entry.id);
+  }
+
+  function isNewByPolicy(draft, entry, entries) {
+    if (entry.kind !== 'app') return false;
+    if (!defaultHidden(draft, entry)) return false;
+    var keys = resolveKeys(draft, entries || [entry]);
+    return !keys.matches(draft.hidden || [], entry.id) && !keys.matches(draft.shown || [], entry.id);
+  }
+
+  function isVisible(draft, entry, entries) {
+    var keys = resolveKeys(draft, entries || [entry]);
+    if (keys.matches(draft.hidden || [], entry.id)) return false;
+    return !defaultHidden(draft, entry) || keys.matches(draft.shown || [], entry.id);
   }
 
   function ordered(draft, entries) {
+    var keys = resolveKeys(draft, entries);
     var rank = new Map();
-    draft.order.forEach(function (id, index) { rank.set(id, index); });
+    var orderList = draft.order || [];
+    orderList.forEach(function (key, index) {
+      if (!isPackageTarget(key) && !rank.has(key)) rank.set(key, index);
+    });
+    orderList.forEach(function (key, index) {
+      if (isPackageTarget(key)) {
+        var canonical = keys.canonical(key);
+        if (!rank.has(canonical)) rank.set(canonical, index);
+      }
+    });
+    var unnamedRank = newAppsOf(draft).position === 'start' ? -1 : orderList.length;
     return entries.map(function (entry, index) {
-      return { entry: entry, rank: rank.has(entry.id) ? rank.get(entry.id) : draft.order.length + index };
-    }).sort(function (a, b) { return a.rank - b.rank; }).map(function (item) { return item.entry; });
+      return {
+        entry: entry,
+        rank: rank.has(entry.id) ? rank.get(entry.id) : unnamedRank,
+        index: index
+      };
+    }).sort(function (a, b) { return (a.rank - b.rank) || (a.index - b.index); }).map(function (item) { return item.entry; });
   }
 
   function visibleEntries(draft, entries) {
-    return ordered(draft, entries).filter(function (entry) { return isVisible(draft, entry); });
+    return ordered(draft, entries).filter(function (entry) { return isVisible(draft, entry, entries); });
   }
 
   function offHomeEntries(draft, entries) {
-    return ordered(draft, entries).filter(function (entry) { return !isVisible(draft, entry); });
+    return ordered(draft, entries).filter(function (entry) { return !isVisible(draft, entry, entries); });
   }
 
   function ids(entries) {
     return entries.map(function (entry) { return entry.id; });
   }
 
-  function displayName(draft, entry) {
-    return own(draft.labels, entry.id) ? draft.labels[entry.id] : entry.tvName;
+  function displayName(draft, entry, entries) {
+    if (own(draft.labels, entry.id)) return draft.labels[entry.id];
+    var keys = resolveKeys(draft, entries || [entry]);
+    var pkgKey = keys.packageKeyFor(entry.id);
+    return pkgKey && own(draft.labels, pkgKey) ? draft.labels[pkgKey] : entry.tvName;
   }
 
   function boards(draft, entries, pageSize) {
@@ -132,24 +348,37 @@
   }
 
   function savedIds(profile) {
-    return [].concat(profile.order, profile.hidden || [], profile.shown || [], Object.keys(profile.labels || {}));
+    return [].concat(profile.order || [], profile.hidden || [], profile.shown || [], Object.keys(profile.labels || {}));
   }
 
   function unavailableCount(draft, entries) {
     var installed = new Set(ids(entries));
-    return new Set(savedIds(draft).filter(function (id) { return !installed.has(id); })).size;
+    var keys = resolveKeys(draft, entries);
+    return new Set(savedIds(draft).filter(function (id) { return !installed.has(keys.canonical(id)); })).size;
   }
 
   /** Returns a draft with the lists the profile format leaves out when empty removed. */
   function tidy(draft) {
     if (draft.shown && draft.shown.length === 0) delete draft.shown;
     if (draft.labels && Object.keys(draft.labels).length === 0) delete draft.labels;
+    if (draft.newApps && isDefaultNewApps(newAppsOf(draft))) delete draft.newApps;
+    if (draft.version === 3 || draft.version === 4) draft.version = profileVersion(draft);
     return draft;
   }
 
-  function toggle(draft, entry) {
+  function toggle(draft, entry, entries) {
     var next = copy(draft);
-    var lists = toggleVisibility(next.hidden || [], next.shown || [], entry.id, entry.kind === 'standard');
+    var keys = resolveKeys(draft, entries || [entry]);
+    var version = Math.max(draft.version || 3, profileVersion(draft));
+    var writeKey = keys.preferredKey(entry.id, version);
+    var lists = toggleVisibility(
+      next.hidden || [],
+      next.shown || [],
+      entry.id,
+      defaultHidden(draft, entry),
+      writeKey,
+      keys.aliases(entry.id)
+    );
     next.hidden = lists.hidden;
     next.shown = lists.shown;
     return tidy(next);
@@ -163,26 +392,34 @@
     var target = Math.max(0, Math.min(index, rest.length));
     rest.splice(target, 0, id);
     var next = copy(draft);
-    next.order = reorderVisible(next.order, rest);
-    return next;
+    var keys = resolveKeys(draft, entries);
+    var version = Math.max(draft.version || 3, profileVersion(draft));
+    var movedKeys = rest.map(function (component) { return keys.preferredKey(component, version); });
+    next.order = mergeOrderWithKeys(next.order, movedKeys, new Set(rest), keys);
+    return tidy(next);
   }
 
   /**
    * Applies the rename sheet's text. An empty name and the TV's own name remove the custom name.
    * Returns { draft } or { error: 'long' | 'char' | 'count' }.
    */
-  function rename(draft, entry, raw) {
+  function rename(draft, entry, raw, entries) {
     var checked = checkLabel(raw);
     if (checked.status === 'long' || checked.status === 'char') return { error: checked.status };
     var value = checked.value;
-    if (value === displayName(draft, entry)) return { draft: draft };
+    if (value === displayName(draft, entry, entries)) return { draft: draft };
     var next = copy(draft);
     var labels = next.labels || {};
+    var keys = resolveKeys(draft, entries || [entry]);
+    var aliases = keys.aliases(entry.id);
     if (value === null || value === entry.tvName) {
-      delete labels[entry.id];
+      aliases.forEach(function (alias) { delete labels[alias]; });
     } else {
-      if (!own(labels, entry.id) && Object.keys(labels).length >= LABEL_COUNT) return { error: 'count' };
-      labels[entry.id] = value;
+      var existingKey = aliases.find(function (alias) { return own(labels, alias); });
+      var version = Math.max(draft.version || 3, profileVersion(draft));
+      var writeKey = existingKey || keys.preferredKey(entry.id, version);
+      if (!own(labels, writeKey) && Object.keys(labels).length >= LABEL_COUNT) return { error: 'count' };
+      labels[writeKey] = value;
     }
     next.labels = labels;
     return { draft: tidy(next) };
@@ -192,7 +429,7 @@
   function duplicateName(draft, entries, id, raw) {
     var wanted = trimLabel(raw).toLowerCase();
     for (var i = 0; i < entries.length; i++) {
-      var name = displayName(draft, entries[i]);
+      var name = displayName(draft, entries[i], entries);
       if (entries[i].id !== id && name.toLowerCase() === wanted) return name;
     }
     return null;
@@ -295,11 +532,12 @@
     };
   }
 
-  function savedFor(profile, installed) {
+  function savedFor(profile, installed, entries) {
+    var keys = resolveKeys(profile, entries);
     function missing(list) {
-      return (list || []).filter(function (id) { return !installed.has(id); });
+      return (list || []).filter(function (id) { return !installed.has(keys.canonical(id)); });
     }
-    var labels = Object.keys(profile.labels || {}).filter(function (id) { return !installed.has(id); }).sort()
+    var labels = Object.keys(profile.labels || {}).filter(function (id) { return !installed.has(keys.canonical(id)); }).sort()
       .map(function (id) { return [id, profile.labels[id]]; });
     return JSON.stringify([missing(profile.order), missing(profile.hidden).sort(), missing(profile.shown).sort(), labels]);
   }
@@ -312,37 +550,125 @@
     return Object.keys(object).every(function (key) { return has(keys, key); });
   }
 
-  function isIdList(value) {
+  function isIdList(value, allowPkg, allowInput) {
     return Array.isArray(value) && new Set(value).size === value.length &&
-      value.every(function (id) { return typeof id === 'string'; });
+      value.every(function (id) { return isValidTargetKey(id, allowPkg, allowInput); });
   }
 
-  /**
-   * Whether a parsed file has the shape of a version 3 profile, so that the editor can show it as the
-   * TV would read it. The TV still checks everything that is sent.
-   */
-  function isProfile(file) {
-    if (!hasOnly(file, COPY_FIELDS) || !isIdList(file.order)) return false;
-    var lists = [file.hidden, file.shown].filter(function (list) { return list !== undefined; });
-    if (!lists.every(isIdList)) return false;
-    if ((file.hidden || []).some(function (id) { return has(file.shown, id); })) return false;
-    var labels = file.labels;
+  function isValidTargetKey(id, allowPkg, allowInput) {
+    if (typeof id !== 'string') return false;
+    if (id.indexOf('pkg:') === 0) return allowPkg && isPackageTarget(id);
+    if (id.indexOf('input:') === 0) return allowInput;
+    return true;
+  }
+
+  function hasUrlUserInfo(value) {
+    var schemeEnd = value.indexOf('://');
+    if (schemeEnd < 0) return false;
+    var afterScheme = value.slice(schemeEnd + 3);
+    var end = afterScheme.search(/[/?#]/);
+    var authority = end < 0 ? afterScheme : afterScheme.slice(0, end);
+    return authority.indexOf('@') >= 0;
+  }
+
+  function isValidMetaText(value) {
+    return typeof value === 'string' && value.trim().length > 0 && value.length <= MAX_META_LENGTH && !BANNED.test(value);
+  }
+
+  function isValidSchemaUrl(value) {
+    if (typeof value !== 'string' || value.length > MAX_SCHEMA_URL_LENGTH) return false;
+    if (value.slice(0, 6) !== 'https:' || value.slice(6, 8) !== '//') return false;
+    if (BANNED.test(value) || /\s/.test(value) || hasUrlUserInfo(value)) return false;
+    var rest = value.slice(8);
+    var end = rest.search(/[/?#]/);
+    var host = end < 0 ? rest : rest.slice(0, end);
+    return host.length > 0;
+  }
+
+  function hasCredentialKey(value) {
+    if (Array.isArray(value)) return value.some(hasCredentialKey);
+    if (!isObject(value)) return false;
+    return Object.keys(value).some(function (key) {
+      if (has(CREDENTIAL_KEYS, key.toLowerCase())) return true;
+      return key !== 'labels' && hasCredentialKey(value[key]);
+    });
+  }
+
+  function isValidNewApps(policy) {
+    return isObject(policy) && hasOnly(policy, NEW_APPS_FIELDS) &&
+      (policy.tv === undefined || has(NEW_APPS_VISIBILITY, policy.tv)) &&
+      (policy.standard === undefined || has(NEW_APPS_VISIBILITY, policy.standard)) &&
+      (policy.position === undefined || has(NEW_APPS_POSITION, policy.position));
+  }
+
+  function isValidBodyFields(obj, allowPkg) {
+    if (obj.order !== undefined && !isIdList(obj.order, allowPkg, true)) return false;
+    if (obj.hidden !== undefined && !isIdList(obj.hidden, allowPkg, true)) return false;
+    if (obj.shown !== undefined && !isIdList(obj.shown, allowPkg, false)) return false;
+    if ((obj.hidden || []).some(function (id) { return has(obj.shown, id); })) return false;
+    if (hasPackageConflict(obj.hidden, obj.shown)) return false;
+    var labels = obj.labels;
     if (labels !== undefined && (!isObject(labels) || Object.keys(labels).length > LABEL_COUNT ||
         !Object.keys(labels).every(function (id) {
-          return typeof labels[id] === 'string' && checkLabel(labels[id]).status === 'ok';
+          return isValidTargetKey(id, allowPkg, true) &&
+            typeof labels[id] === 'string' && checkLabel(labels[id]).status === 'ok';
         }))) return false;
     if (!Object.keys(NAMES).every(function (field) {
-      return file[field] === undefined || own(NAMES[field], file[field]);
+      return obj[field] === undefined || own(NAMES[field], obj[field]);
     })) return false;
-    if (file.panels !== undefined && (!Array.isArray(file.panels) || !file.panels.every(function (panel) {
+    if (obj.panels !== undefined && (!Array.isArray(obj.panels) || !obj.panels.every(function (panel) {
       return isObject(panel) && typeof panel.title === 'string';
     }))) return false;
-    var rest = file.ambient;
+    if (obj.newApps !== undefined && (!allowPkg || !isValidNewApps(obj.newApps))) return false;
+    var rest = obj.ambient;
     return rest === undefined || (isObject(rest) && hasOnly(rest, REST_FIELDS) &&
       (rest.idleMinutes === undefined || has(IDLE_MINUTES, rest.idleMinutes)) &&
       [rest.showClock, rest.showPanels].every(function (value) {
         return value === undefined || typeof value === 'boolean';
       }));
+  }
+
+  function isValidMeta(meta) {
+    return isObject(meta) && hasOnly(meta, META_FIELDS) &&
+      (meta.name === undefined || isValidMetaText(meta.name)) &&
+      (meta.revision === undefined || isValidMetaText(meta.revision)) &&
+      (meta.source === undefined || (isValidMetaText(meta.source) && !hasUrlUserInfo(meta.source)));
+  }
+
+  function isValidDevices(devices) {
+    if (!Array.isArray(devices) || devices.length > MAX_OVERLAYS) return false;
+    var seen = new Set();
+    return devices.every(function (overlay) {
+      if (!isObject(overlay) || !hasOnly(overlay, OVERLAY_FIELDS)) return false;
+      if (typeof overlay.id !== 'string' || !DEVICE_ID_RE.test(overlay.id) || seen.has(overlay.id)) return false;
+      seen.add(overlay.id);
+      var match = overlay.match;
+      if (!isObject(match) || !hasOnly(match, MATCH_FIELDS)) return false;
+      if (match.tvName === undefined && match.deviceCodename === undefined) return false;
+      if (match.tvName !== undefined && (typeof match.tvName !== 'string' || !DEVICE_ID_RE.test(match.tvName))) return false;
+      if (match.deviceCodename !== undefined && (!isValidMetaText(match.deviceCodename) || match.deviceCodename !== match.deviceCodename.trim())) {
+        return false;
+      }
+      return isObject(overlay.set) && hasOnly(overlay.set, PATCH_FIELDS) && isValidBodyFields(overlay.set, true);
+    });
+  }
+
+  /**
+   * Whether a parsed file has the shape of a version 3 or 4 profile, so that the editor can show it
+   * as the TV would read it. The TV still checks everything that is sent.
+   */
+  function isProfile(file) {
+    if (!hasOnly(file, COPY_FIELDS) || hasCredentialKey(file)) return false;
+    var allowV4 = file.version === 4;
+    if (!allowV4 && (file.$schema !== undefined || file.meta !== undefined || file.devices !== undefined || file.newApps !== undefined)) {
+      return false;
+    }
+    if (file.order === undefined) return false;
+    if (!isValidBodyFields(file, allowV4)) return false;
+    if (file.$schema !== undefined && !isValidSchemaUrl(file.$schema)) return false;
+    if (file.meta !== undefined && !isValidMeta(file.meta)) return false;
+    if (file.devices !== undefined && !isValidDevices(file.devices)) return false;
+    return true;
   }
 
   /**
@@ -361,11 +687,15 @@
     if (file.version === 1 || file.version === 2 || file.theme === 'spruce-night' || file.theme === 'warm-paper') {
       return { error: 'old' };
     }
-    if (file.version !== 3 || !isProfile(file)) return { error: 'format' };
+    if ((file.version !== 3 && file.version !== 4) || !isProfile(file)) return { error: 'format' };
     Object.keys(file.labels || {}).forEach(function (id) { file.labels[id] = trimLabel(file.labels[id]); });
-    var named = new Set(file.order);
-    var unnamed = ids(ordered(base, entries)).filter(function (id) { return !named.has(id); });
-    file.order = reorderVisible(base.order, file.order.concat(unnamed));
+    if (!hasFleetFields(file)) {
+      var keys = resolveKeys(file, entries);
+      var named = new Set(file.order.map(keys.canonical));
+      var unnamed = ids(ordered(base, entries)).filter(function (id) { return !named.has(id); });
+      var visible = newAppsOf(file).position === 'start' ? unnamed.concat(file.order) : file.order.concat(unnamed);
+      file.order = mergeOrderWithKeys(base.order, visible, new Set(visible.map(keys.canonical)), keys);
+    }
     return { draft: tidy(file) };
   }
 
@@ -376,6 +706,10 @@
     }));
   }
 
+  function fleetText(profile) {
+    return JSON.stringify([profile.$schema || null, profile.meta || null, profile.devices || []]);
+  }
+
   /** What Preview layout on the TV will differ by, as lines of { title, detail }. */
   function changes(base, draft, entries) {
     var lines = [];
@@ -384,8 +718,8 @@
     var byId = new Map(entries.map(function (entry) { return [entry.id, entry]; }));
 
     ordered(draft, entries).forEach(function (entry) {
-      var was = displayName(base, entry);
-      var now = displayName(draft, entry);
+      var was = displayName(base, entry, entries);
+      var now = displayName(draft, entry, entries);
       if (was !== now) lines.push({ title: 'Renamed: ' + was + ' → ' + now, detail: null });
     });
 
@@ -401,16 +735,16 @@
       var to = after.indexOf(id) + 1;
       var detail = 'Was ' + from + '.';
       if (onlyMove) detail += ' ' + shiftText(Math.abs(from - to), to < from ? 'down' : 'up');
-      lines.push({ title: 'Moved: ' + displayName(draft, byId.get(id)) + ' to position ' + to, detail: detail });
+      lines.push({ title: 'Moved: ' + displayName(draft, byId.get(id), entries) + ' to position ' + to, detail: detail });
     });
 
     before.forEach(function (id) {
       if (inAfter.has(id)) return;
-      lines.push({ title: 'Hidden: ' + displayName(draft, byId.get(id)), detail: 'Still installed and in All apps.' });
+      lines.push({ title: 'Hidden: ' + displayName(draft, byId.get(id), entries), detail: 'Still installed and in All apps.' });
     });
     after.forEach(function (id, index) {
       if (inBefore.has(id)) return;
-      lines.push({ title: 'Added to Home: ' + displayName(draft, byId.get(id)), detail: 'Position ' + (index + 1) + '.' });
+      lines.push({ title: 'Added to Home: ' + displayName(draft, byId.get(id), entries), detail: 'Position ' + (index + 1) + '.' });
     });
 
     Object.keys(LOOK_TITLES).forEach(function (field) {
@@ -440,8 +774,22 @@
         detail: 'Screen rest.'
       });
     }
+    var newBefore = newAppsOf(base);
+    var newAfter = newAppsOf(draft);
+    if (newBefore.tv !== newAfter.tv) {
+      lines.push({ title: 'New TV apps: ' + NEW_APPS_LABELS[newBefore.tv] + ' → ' + NEW_APPS_LABELS[newAfter.tv], detail: null });
+    }
+    if (newBefore.standard !== newAfter.standard) {
+      lines.push({ title: 'New standard apps: ' + NEW_APPS_LABELS[newBefore.standard] + ' → ' + NEW_APPS_LABELS[newAfter.standard], detail: null });
+    }
+    if (newBefore.position !== newAfter.position) {
+      lines.push({ title: 'New apps position: ' + NEW_APPS_POS_LABELS[newBefore.position] + ' → ' + NEW_APPS_POS_LABELS[newAfter.position], detail: null });
+    }
+    if (fleetText(base) !== fleetText(draft)) {
+      lines.push({ title: 'Fleet profile details changed', detail: null });
+    }
     var installed = new Set(ids(entries));
-    if (savedFor(base, installed) !== savedFor(draft, installed)) {
+    if (savedFor(base, installed, entries) !== savedFor(draft, installed, entries)) {
       lines.push({ title: 'Saved entries for apps that are not installed changed', detail: null });
     }
     return lines;
@@ -494,6 +842,13 @@
     checkLabel: checkLabel,
     toggleVisibility: toggleVisibility,
     reorderVisible: reorderVisible,
+    isPackageTarget: isPackageTarget,
+    newAppsOf: newAppsOf,
+    isDefaultNewApps: isDefaultNewApps,
+    defaultHidden: defaultHidden,
+    profileVersion: profileVersion,
+    isExplicitlyHidden: isExplicitlyHidden,
+    isNewByPolicy: isNewByPolicy,
     isVisible: isVisible,
     visibleEntries: visibleEntries,
     offHomeEntries: offHomeEntries,

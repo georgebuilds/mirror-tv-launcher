@@ -890,3 +890,53 @@ test('the code page refuses letters that codes never use before the TV counts a 
     tv.server.close();
   }
 });
+
+scenario('edits a v4 pkg: and newApps profile, shows New tags, and preserves pkg: keys on send', {}, async (page, tv) => {
+  await loaded(page);
+  tv.model.base = {
+    version: 4,
+    order: ['pkg:tv.example.movies', id('Series'), 'input:hdmi/1'],
+    hidden: [],
+    shown: ['pkg:tv.example.movies', id('Series')],
+    labels: { 'pkg:tv.example.movies': 'Cinema' },
+    newApps: { tv: 'hide', standard: 'hide', position: 'end' },
+    theme: 'lumen',
+    colorMode: 'dark',
+    layout: 'grid',
+    railPosition: 'left',
+    panels: [],
+  };
+  await reload(page, tv);
+  assert.deepEqual(await page.tiles(), ['Cinema', 'Series', 'HDMI 1', 'HDMI 2']);
+  const text = await page.text();
+  assert.match(text, /Hidden until you add it\s*New/);
+
+  // Promote policy-hidden TV app (Kids Videos) -> writes pkg:tv.example.kidsvideos into shown.
+  await page.tap('add:' + id('Kids Videos'));
+  await page.sees('Added at position 4 (First screen).');
+
+  // Rename Cinema -> preserves pkg:tv.example.movies in labels.
+  await page.tap(tile('Movies'));
+  await page.tap('rename');
+  await page.type('Films');
+  await page.tap('rename-save');
+
+  // Move Series ahead of Films -> preserves pkg:tv.example.movies in order.
+  await page.tap(tile('Series'));
+  await page.tap('move');
+  await page.tap(tile('Movies'));
+  await page.waitFor('document.querySelector("button.tile .name").textContent === "Series"');
+
+  await page.tap('review');
+  await page.tap('send');
+  await page.sees('Sent. Check your TV.');
+
+  assert.equal(tv.sent.length, 1);
+  const sent = JSON.parse(tv.sent[0]);
+  assert.equal(sent.version, 4);
+  assert.deepEqual(sent.labels, { 'pkg:tv.example.movies': 'Films' });
+  assert.equal(sent.order[0], id('Series'));
+  assert.equal(sent.order[1], 'pkg:tv.example.movies');
+  assert.ok(sent.shown.includes('pkg:tv.example.kidsvideos'));
+  assert.deepEqual(sent.newApps, { tv: 'hide', standard: 'hide', position: 'end' });
+});

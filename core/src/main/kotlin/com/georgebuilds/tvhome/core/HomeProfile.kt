@@ -98,16 +98,58 @@ data class HomeProfile(
     fun toggleHidden(id: String): Set<String> =
         if (id in hidden) hidden - id else hidden + id
 
-    /** Flips [id] on Home, dropping any key in [hidden] or [shown] that already stands for it. */
-    fun toggleVisibility(id: String, defaultHidden: Boolean, keys: ResolvedKeys = ResolvedKeys.NONE): HomeProfile {
+    /**
+     * Whether [id] is hidden solely by [newApps] policy (default-hidden, not explicitly in
+     * [hidden], and not promoted in [shown]).
+     */
+    fun isHiddenByNewAppsPolicy(
+        id: String,
+        defaultHidden: Boolean,
+        keys: ResolvedKeys = ResolvedKeys.NONE,
+    ): Boolean = defaultHidden && !keys.matches(hidden, id) && !keys.matches(shown, id)
+
+    /**
+     * Flips [id] on Home, dropping any key in [hidden] or [shown] that already stands for it
+     * and writing back the preferred key style for [version].
+     */
+    fun toggleVisibility(
+        id: String,
+        defaultHidden: Boolean,
+        keys: ResolvedKeys = ResolvedKeys.NONE,
+        version: Int = ProfileVersion.V3,
+    ): HomeProfile {
         val aliases = keys.aliases(id)
+        val writeKey = TargetResolver.preferredKey(id, keys, version)
         val visible = isVisible(id, defaultHidden, keys)
         return when {
             defaultHidden && visible -> copy(hidden = hidden - aliases, shown = shown - aliases)
-            defaultHidden -> copy(hidden = hidden - aliases, shown = shown + id)
-            visible -> copy(hidden = hidden + id, shown = shown - aliases)
+            defaultHidden -> copy(hidden = hidden - aliases, shown = shown + writeKey)
+            visible -> copy(hidden = hidden + writeKey, shown = shown - aliases)
             else -> copy(hidden = hidden - aliases, shown = shown - aliases)
         }
+    }
+
+    /**
+     * Places [visibleComponents] into their new visible slots in [order] while keeping hidden and
+     * unavailable slots untouched and preserving each item's existing key style (or `pkg:` for
+     * newly named items in v4 documents).
+     */
+    fun reorderVisible(
+        visibleComponents: List<String>,
+        keys: ResolvedKeys = ResolvedKeys.NONE,
+        version: Int = ProfileVersion.V3,
+    ): List<String> {
+        val moving = visibleComponents.toHashSet()
+        val movedKeys = visibleComponents.map { TargetResolver.preferredKey(it, keys, version) }.iterator()
+        val filled = hashSetOf<String>()
+        return order.mapNotNull { key ->
+            val component = keys.canonical(key)
+            when {
+                component !in moving -> key
+                filled.add(component) -> movedKeys.next()
+                else -> null
+            }
+        } + movedKeys.asSequence().toList()
     }
 
     /** The label for [id]: its exact key's label, else its `pkg:` key's label, else [defaultLabel]. */

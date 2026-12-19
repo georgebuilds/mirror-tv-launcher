@@ -30,6 +30,8 @@
     <string name="all_apps_app_info">App info</string>
     <string name="all_apps_standard_badge">Standard</string>
     <string name="all_apps_standard_badge_desc">Standard app</string>
+    <string name="all_apps_new_badge">New</string>
+    <string name="all_apps_new_badge_desc">New app</string>
     <string name="app_info_unavailable">App info is unavailable for this item.</string>
     <string name="all_apps_hidden_announcement">%1$s hidden from Home.</string>
     <string name="all_apps_shown_announcement">%1$s shown on Home.</string>

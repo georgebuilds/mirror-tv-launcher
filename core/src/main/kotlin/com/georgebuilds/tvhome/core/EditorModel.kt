@@ -19,7 +19,7 @@ data class EditorEntry(
 data class EditorCarried(val draftJson: String?, val tvChanged: Boolean)
 
 /**
- * Everything the phone editor renders. [baseJson] and the carried draft are complete version 3
+ * Everything the phone editor renders. [baseJson] and the carried draft are complete version 3 or 4
  * profiles that are already encoded as JSON.
  */
 data class EditorModel(

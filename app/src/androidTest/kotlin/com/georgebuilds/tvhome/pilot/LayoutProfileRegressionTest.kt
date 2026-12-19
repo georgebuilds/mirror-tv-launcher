@@ -1769,4 +1769,93 @@ class LayoutProfileRegressionTest {
         assertTrue(proposalText, proposalText.contains("Other TVs in this file: jamie"))
         assertTrue(proposalText, proposalText.contains("Saved to: office overlay"))
     }
+
+    @Test fun v4ReviewLinesFormatPackageMappingsShadowsNewAppsAndKeyPreservingReorder() = withStore { store, _, _ ->
+        val netflix = "com.netflix.ninja/com.netflix.ninja.MainActivity"
+        val stdKey = "com.tailscale.ipn/com.tailscale.ipn.MainActivity"
+        val first = target(a, "First App")
+        val second = target(b, "Second App")
+        val netflixApp = target(netflix, "Netflix")
+        val stdApp = target(stdKey, "Tailscale", kind = AppKind.STANDARD)
+        val installed = listOf(first, second, netflixApp, stdApp)
+
+        // Package mappings + shadowed pkg: entry + newApps show -> hide impact count.
+        val current = HomeProfile(order = listOf(a, b, netflix))
+        val proposed = HomeProfile(
+            order = listOf("pkg:com.netflix.ninja", "pkg:example.tv", a),
+            shown = setOf("pkg:com.netflix.ninja"),
+            newApps = NewAppsPolicy(
+                tv = NewAppVisibility.HIDE,
+                standard = NewAppVisibility.SHOW,
+                position = NewAppPosition.START,
+            ),
+        )
+        val keys = proposed.resolvedKeys(installed)
+        val reviewText = ProfileScreen.Proposal(
+            current = current,
+            proposed = proposed,
+            before = listOf(first, second, netflixApp),
+            after = listOf(stdApp, netflixApp),
+            unavailable = emptyList(),
+            installed = installed,
+            keys = keys,
+        ).description(0)
+        assertTrue(
+            reviewText,
+            reviewText.contains("• New apps: show -> hide (TV apps), removes 2 from Home; hide -> show (standard apps), adds 1 to Home; position end -> start"),
+        )
+        assertTrue(reviewText, reviewText.contains("Matched by package: 1 app"))
+        assertTrue(reviewText, reviewText.contains("  pkg:com.netflix.ninja -> $netflix"))
+        assertTrue(reviewText, reviewText.contains("Shadowed by exact key:"))
+        assertTrue(reviewText, reviewText.contains("  pkg:example.tv -> $a (exact key takes precedence)"))
+
+        // Reversing tv: hide -> show reports adds count and marks promoted TV apps as (new app).
+        val reverseText = ProfileScreen.Proposal(
+            current = proposed,
+            proposed = current,
+            before = listOf(stdApp, netflixApp),
+            after = listOf(first, second, netflixApp),
+            unavailable = emptyList(),
+            installed = installed,
+            keys = current.resolvedKeys(installed),
+        ).description(0)
+        assertTrue(reverseText, reverseText.contains("• New apps: hide -> show (TV apps), adds 2 to Home"))
+        assertTrue(reverseText, reverseText.contains("1. First App  (new app)"))
+
+        // Unchanged non-default newApps appears in Unchanged line when another field changes.
+        val themeOnlyOnV4 = ProfileScreen.Proposal(
+            current = proposed,
+            proposed = proposed.copy(appearance = HomeAppearance(HomeTheme.HEARTH)),
+            before = listOf(stdApp, netflixApp),
+            after = listOf(stdApp, netflixApp),
+            unavailable = emptyList(),
+            installed = installed,
+            keys = keys,
+        ).description(0)
+        assertTrue(themeOnlyOnV4, themeOnlyOnV4.contains("New apps (TV hide, standard show, start)"))
+
+        // TvNameChange unchanged summary message replaces generic file-match copy.
+        val tvNameUnchanged = ProfileScreen.Proposal(
+            current = current,
+            proposed = current,
+            before = listOf(first, second, netflixApp),
+            after = listOf(first, second, netflixApp),
+            unavailable = emptyList(),
+            installed = installed,
+            unchangedSummary = "This TV name change does not alter the current TV layout.",
+        ).description(0)
+        assertTrue(tvNameUnchanged, tvNameUnchanged.contains("This TV name change does not alter the current TV layout."))
+        assertFalse(tvNameUnchanged, tvNameUnchanged.contains("This file matches the current TV layout."))
+
+        // Key-style-preserving reorder saves pkg: keys back into LayoutStore without clobbering them.
+        val pkgOrderProfile = HomeProfile(order = listOf("pkg:com.netflix.ninja", b))
+        assertEquals(LayoutStore.Result.SAVED, store.apply(HomeProfile(), pkgOrderProfile))
+        val scope = store.panelScope()
+        assertEquals(4, scope.documentVersion)
+        val pkgKeys = scope.profile.resolvedKeys(installed)
+        val reordered = scope.profile.reorderVisible(listOf(b, netflix, a), pkgKeys, scope.documentVersion)
+        assertEquals(listOf(b, "pkg:com.netflix.ninja", "pkg:example.tv"), reordered)
+        assertEquals(LayoutStore.Result.SAVED, store.saveOrder(scope.profile, reordered))
+        assertEquals(listOf(b, "pkg:com.netflix.ninja", "pkg:example.tv"), store.active().order)
+    }
 }

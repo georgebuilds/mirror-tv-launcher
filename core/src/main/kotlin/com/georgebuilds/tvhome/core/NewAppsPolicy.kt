@@ -15,6 +15,8 @@ data class NewAppsPolicy(
 ) {
     val isDefault: Boolean get() = this == NewAppsPolicy()
 
+    val summaryLabel: String get() = "TV ${tv.value}, standard ${standard.value}, ${position.value}"
+
     fun hidesByDefault(kind: AppKind): Boolean = when (kind) {
         AppKind.LEANBACK -> tv == NewAppVisibility.HIDE
         AppKind.STANDARD -> standard == NewAppVisibility.HIDE

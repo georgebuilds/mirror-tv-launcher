@@ -1,0 +1,9 @@
+# tv, standard, position, isDefault (1/0), tvDefaultHidden (1/0), standardDefaultHidden (1/0). Fields are separated by tabs.
+show	hide	end	1	0	1
+show	hide	start	0	0	1
+show	show	end	0	0	0
+show	show	start	0	0	0
+hide	hide	end	0	1	1
+hide	hide	start	0	1	1
+hide	show	end	0	1	0
+hide	show	start	0	1	0

@@ -290,7 +290,65 @@ def run():
         "hidden-22-clean-restored",
         lambda s: s[1] == [tv.SETTINGS_ROW] and layout.order(s, layout.A, layout.B),
     )
-    print("Hidden apps, All apps launch/return, v3 hidden diff/preview, empty Home, and Undo verified.", flush=True)
+    # 7. v4 pkg: target + newApps.tv=hide: verify review lines, All apps New badge, one-press promote, and key-style preservation.
+    layout.profiles_menu()
+    v4_pkg = f"pkg:{tv.FIXTURE}"
+    v4_profile = {
+        "version": 4,
+        "order": [v4_pkg, layout.ID_B],
+        "hidden": [],
+        "shown": [v4_pkg],
+        "newApps": {"tv": "hide", "standard": "hide", "position": "end"},
+    }
+    layout.push_profile(json.dumps(v4_profile, indent=2))
+    layout.preview(
+        "hidden-23-v4-newapps-preview",
+        lambda s: any(
+            "• New apps: show -> hide (TV apps)" in t
+            and "Matched by package: 1 app" in t
+            and f"{v4_pkg} -> {layout.ID_A}" in t
+            for t in s["visible"]
+        ),
+    )
+    layout.applies()
+    tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "applied v4 newApps profile")
+    layout.observe(
+        "hidden-24-v4-home-policy-hidden",
+        lambda s: layout.A in s[0] and layout.B not in s[0],
+    )
+    open_all_apps_from_home()
+    new_state = seek_all_apps(f"{layout.B} · New app")
+    assert "New" in new_state["texts"], new_state
+    assert f"{layout.B}: ○ Hidden" in new_state["descs"], new_state
+    tv.press("KEYCODE_DPAD_RIGHT")
+    wait_all_apps("hidden-25-new-vis-col", lambda s: s["focused"] == f"{layout.B}: ○ Hidden")
+    tv.press("KEYCODE_DPAD_CENTER")
+    wait_all_apps(
+        "hidden-26-new-promoted",
+        lambda s: s["focused"] == f"{layout.B}: ✓ On Home"
+        and s["status"] == f"{layout.B} shown on Home."
+        and f"{layout.B} · New app" not in s["descs"],
+    )
+    tv.press("KEYCODE_BACK")
+    layout.observe(
+        "hidden-27-v4-promoted-on-home",
+        lambda s: layout.order(s, layout.A, layout.B),
+    )
+    layout.profiles_menu()
+    exported_v4 = layout.export()
+    assert exported_v4["version"] == 4, exported_v4
+    assert v4_pkg in exported_v4["order"], exported_v4
+    assert v4_pkg in exported_v4["shown"] and layout.ID_B in exported_v4["shown"], exported_v4
+    layout.choose("Reset to default layout")
+    layout.profile_case("hidden-28-reset-after-v4", lambda s: [t.lower() for t in s["focused"]] == ["cancel"])
+    layout.applies()
+    tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "clean reset after v4 newApps check")
+    layout.restart()
+    layout.observe(
+        "hidden-29-clean-restored",
+        lambda s: s[1] == [tv.SETTINGS_ROW] and layout.order(s, layout.A, layout.B),
+    )
+    print("Hidden apps, All apps launch/return, v3 hidden diff/preview, empty Home, v4 New badge/pkg:, and Undo verified.", flush=True)
 
 
 if __name__ == "__main__":
