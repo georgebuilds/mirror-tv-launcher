@@ -61,12 +61,15 @@ class SyncSealTest {
     @Test
     fun fragmentsCarryTheKey() {
         assertEquals("k=AAECAwQFBgcICQoLDA0ODw", SyncSeal.fragment(key))
+        assertEquals("tab=sync&k=AAECAwQFBgcICQoLDA0ODw", SyncSeal.fragment(key, "sync"))
         assertContentEquals(key, SyncSeal.keyFromFragment("#k=AAECAwQFBgcICQoLDA0ODw"))
         assertContentEquals(key, SyncSeal.keyFromFragment("k=AAECAwQFBgcICQoLDA0ODw"))
+        assertContentEquals(key, SyncSeal.keyFromFragment("#tab=sync&k=AAECAwQFBgcICQoLDA0ODw"))
+        assertContentEquals(key, SyncSeal.keyFromFragment("#k=AAECAwQFBgcICQoLDA0ODw&tab=sync"))
         assertNull(SyncSeal.keyFromFragment("#tab=sync"))
         assertNull(SyncSeal.keyFromFragment("#k=short"))
-        val url = "http://192.168.0.20:47123/t/" + "A".repeat(22) + "#" + SyncSeal.fragment(key)
-        assertTrue(url.length <= 106, "QR byte budget")
+        val url = "http://192.168.255.255:65535/t/" + "A".repeat(22) + "#" + SyncSeal.fragment(key, "sync")
+        assertTrue(url.length <= 106, "QR byte budget: ${url.length}")
     }
 
     @Test

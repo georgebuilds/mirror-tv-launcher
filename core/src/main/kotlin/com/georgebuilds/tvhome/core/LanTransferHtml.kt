@@ -165,6 +165,7 @@ $body
             ""
         } else {
             """<script>${assets.modelJs}</script>
+<script>${assets.sealJs}</script>
 <script>${assets.viewJs}</script>
 <script>MirrorEditorView.start({root:document.getElementById('editor'),chip:document.getElementById('chip'),base:'/t/$safeToken/',env:window.mirrorEditorEnv});</script>
 """

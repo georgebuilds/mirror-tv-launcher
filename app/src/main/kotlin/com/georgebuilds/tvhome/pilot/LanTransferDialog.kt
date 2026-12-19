@@ -20,6 +20,7 @@ import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.QrCode
 import com.georgebuilds.tvhome.core.SelectedLanAddress
 import com.georgebuilds.tvhome.core.TransferPhase
+import com.georgebuilds.tvhome.core.profilesync.SyncSeal
 import java.io.IOException
 import java.net.InetAddress
 import java.security.SecureRandom
@@ -37,6 +38,9 @@ internal class LanTransferDialog(
     /** [fromEditor] is true when the phone editor was loaded in the session that received it. */
     private val onProfileReceived: (imported: ProfileImport, fromEditor: Boolean) -> Unit,
     private val onClosed: (handoff: Boolean) -> Unit,
+    private val initialTab: String? = null,
+    private val profileSyncHandler: ProfileSyncLanHandler? = null,
+    private val onProfileSyncReceived: (PendingProfileSyncSave) -> Unit = { it.wipe() },
 ) {
     private enum class UiState {
         STARTING,
@@ -152,6 +156,20 @@ internal class LanTransferDialog(
         activeServer = null
         if (dialog.isShowing) dialog.dismiss()
         onProfileReceived(imported, editors > 0)
+    }
+
+    private fun dismissForSyncHandoff(pending: PendingProfileSyncSave) {
+        if (dismissed) {
+            pending.wipe()
+            return
+        }
+        handoff = true
+        dismissed = true
+        mainHandler.removeCallbacks(tickRunnable)
+        sessionGen++
+        activeServer = null
+        if (dialog.isShowing) dialog.dismiss()
+        onProfileSyncReceived(pending)
     }
 
     private fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density + 0.5f).toInt()
@@ -400,6 +418,16 @@ internal class LanTransferDialog(
                         }
                     }
 
+                    override fun onProfileSyncReceived(pending: PendingProfileSyncSave) {
+                        activity.runOnUiThread {
+                            if (dismissed || serverRef !== activeServer) {
+                                pending.wipe()
+                                return@runOnUiThread
+                            }
+                            dismissForSyncHandoff(pending)
+                        }
+                    }
+
                     override fun onLocked() {
                         activity.runOnUiThread {
                             if (dismissed || serverRef !== activeServer) return@runOnUiThread
@@ -420,6 +448,7 @@ internal class LanTransferDialog(
                         }
                     }
                 }
+                val sealKey = SyncSeal.newKey(random)
                 LanTransferServer(
                     bindAddress = bindAddr,
                     credentials = credentials,
@@ -429,7 +458,13 @@ internal class LanTransferDialog(
                     parseProfile = parseProfile,
                     editorModel = editorModel,
                     listener = listener,
-                ).also { serverRef = it }
+                    sealKey = sealKey,
+                    initialTab = initialTab,
+                    profileSyncHandler = profileSyncHandler,
+                ).also {
+                    sealKey.fill(0)
+                    serverRef = it
+                }
             } catch (_: IOException) {
                 null
             } catch (_: IllegalArgumentException) {

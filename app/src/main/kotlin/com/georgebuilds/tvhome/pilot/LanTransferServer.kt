@@ -13,11 +13,13 @@ import com.georgebuilds.tvhome.core.LanTransferSession
 import com.georgebuilds.tvhome.core.NetworkInterfaceCandidate
 import com.georgebuilds.tvhome.core.PrivateIpv4
 import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.ProfileSyncPostAction
 import com.georgebuilds.tvhome.core.RouteAction
 import com.georgebuilds.tvhome.core.SelectedLanAddress
 import com.georgebuilds.tvhome.core.TransferPhase
 import com.georgebuilds.tvhome.core.ValidationErrorResult
 import com.georgebuilds.tvhome.core.WebThemeTokens
+import com.georgebuilds.tvhome.core.profilesync.SyncSeal
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -95,6 +97,9 @@ internal class LanTransferServer(
     private val listener: Listener,
     ttlMs: Long = LanTransferSession.DEFAULT_TTL_MS,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    sealKey: ByteArray = SyncSeal.newKey(),
+    private val initialTab: String? = null,
+    private val profileSyncHandler: ProfileSyncLanHandler? = null,
 ) : Closeable {
 
     interface Listener {
@@ -103,9 +108,14 @@ internal class LanTransferServer(
         fun onEditorsChanged(count: Int)
         fun onValidationError(reason: String)
         fun onProfileReceived(imported: ProfileImport)
+        fun onProfileSyncReceived(pending: PendingProfileSyncSave) {
+            pending.wipe()
+        }
         fun onLocked()
         fun onStopped()
     }
+
+    private val sessionSealKey: ByteArray = sealKey.copyOf()
 
     private val primaryIsLoopback: Boolean
     private val primarySocket: ServerSocket
@@ -157,7 +167,7 @@ internal class LanTransferServer(
 
     val port: Int get() = session.port
     val localAddressUrl: String get() = "http://${session.bindIp}:${session.port}"
-    val qrUrl: String get() = "$localAddressUrl/t/${session.credentials.token}"
+    val qrUrl: String get() = "$localAddressUrl/t/${session.credentials.token}#${SyncSeal.fragment(sessionSealKey, initialTab)}"
 
     fun start() {
         startAcceptLoop(primarySocket, fromLoopback = primaryIsLoopback, name = "mirror-lan-accept")
@@ -248,6 +258,7 @@ internal class LanTransferServer(
                     }
                 }
                 RouteAction.SendEditorModel -> sendEditorModel(socket, output, peer.hostAddress.orEmpty())
+                RouteAction.SendProfileSyncState -> sendProfileSyncState(socket, output)
                 RouteAction.ExportProfile -> {
                     // Export reads storage and installed apps, so a failure there must not end the worker thread.
                     val bytes = runCatching(exportProfile).getOrElse {
@@ -293,6 +304,23 @@ internal class LanTransferServer(
                         is BodyReadResult.Ok -> handleProfileUpload(socket, output, body.bytes)
                     }
                 }
+                is RouteAction.ReadProfileSyncBody -> {
+                    if (action.expectContinue) {
+                        output.write(LanTransferHttp.CONTINUE_100_BYTES)
+                        output.flush()
+                    }
+                    when (
+                        val body = LanTransferHttp.readBody(
+                            input,
+                            action.framing,
+                            action.contentLength,
+                            LanTransferHttp.MAX_PROFILE_SYNC_BODY_BYTES,
+                        )
+                    ) {
+                        is BodyReadResult.Error -> writeResponse(socket, output, body.response)
+                        is BodyReadResult.Ok -> handleProfileSyncPost(socket, output, action.action, body.bytes)
+                    }
+                }
             }
         } catch (_: IOException) {
             // Peer closed early or timed out.
@@ -311,6 +339,128 @@ internal class LanTransferServer(
         val load = LanTransferHttp.editorModelResponse(model, peer, session, nowMs())
         if (load.devicesChanged) listener.onEditorsChanged(session.editorCount())
         writeResponse(socket, output, load.response)
+    }
+
+    private fun sendProfileSyncState(socket: Socket, output: java.io.OutputStream) {
+        val handler = profileSyncHandler ?: run {
+            writeResponse(socket, output, LanTransferHttp.jsonError(404, "Not Found", "Profile Sync unavailable."))
+            return
+        }
+        val json = runCatching(handler::buildStateJson).getOrElse {
+            writeResponse(socket, output, LanTransferHttp.jsonError(500, "Internal Server Error", "Could not read Profile Sync settings."))
+            return
+        }
+        writeResponse(socket, output, LanTransferHttp.jsonResponse(json))
+    }
+
+    private fun handleProfileSyncPost(
+        socket: Socket,
+        output: java.io.OutputStream,
+        action: ProfileSyncPostAction,
+        body: ByteArray,
+    ) {
+        val handler = profileSyncHandler ?: run {
+            writeResponse(socket, output, LanTransferHttp.jsonError(404, "Not Found", "Profile Sync unavailable."))
+            return
+        }
+        when (action) {
+            ProfileSyncPostAction.TEST -> {
+                val keyCopy = sessionSealKey.copyOf()
+                try {
+                    val json = handler.handleTest(body, keyCopy)
+                    writeResponse(socket, output, LanTransferHttp.jsonResponse(json))
+                } catch (error: IllegalArgumentException) {
+                    recordProfileSyncValidationError(socket, output, error.message)
+                } catch (_: Exception) {
+                    writeResponse(socket, output, LanTransferHttp.jsonError(500, "Internal Server Error", "Could not test sync source."))
+                } finally {
+                    keyCopy.fill(0)
+                }
+            }
+            ProfileSyncPostAction.NOW -> {
+                try {
+                    val json = handler.handleSyncNow(body)
+                    writeResponse(socket, output, LanTransferHttp.jsonResponse(json))
+                } catch (error: IllegalArgumentException) {
+                    recordProfileSyncValidationError(socket, output, error.message)
+                } catch (_: Exception) {
+                    writeResponse(socket, output, LanTransferHttp.jsonError(500, "Internal Server Error", "Could not check sync source."))
+                }
+            }
+            ProfileSyncPostAction.DISCONNECT -> {
+                try {
+                    val json = handler.handleDisconnect(body)
+                    writeResponse(socket, output, LanTransferHttp.jsonResponse(json))
+                } catch (error: IllegalArgumentException) {
+                    recordProfileSyncValidationError(socket, output, error.message)
+                } catch (_: Exception) {
+                    writeResponse(socket, output, LanTransferHttp.jsonError(500, "Internal Server Error", "Could not disconnect Profile Sync."))
+                }
+            }
+            ProfileSyncPostAction.SAVE -> {
+                val keyCopy = sessionSealKey.copyOf()
+                val pending = try {
+                    handler.parseSave(body, keyCopy)
+                } catch (error: IllegalArgumentException) {
+                    recordProfileSyncValidationError(socket, output, error.message)
+                    return
+                } catch (_: Exception) {
+                    writeResponse(socket, output, LanTransferHttp.jsonError(500, "Internal Server Error", "Could not read sync settings."))
+                    return
+                } finally {
+                    keyCopy.fill(0)
+                }
+
+                if (!session.tryClaimHandoff(nowMs())) {
+                    pending.wipe()
+                    writeResponse(socket, output, LanTransferHttp.unavailableResponse(session.phase()))
+                    return
+                }
+
+                closeServerSockets()
+                try {
+                    writeResponse(socket, output, LanTransferHttp.jsonOk("Sent to TV for approval."))
+                } finally {
+                    closed = true
+                    workers.shutdown()
+                    listener.onProfileSyncReceived(pending)
+                }
+            }
+        }
+    }
+
+    private fun recordProfileSyncValidationError(
+        socket: Socket,
+        output: java.io.OutputStream,
+        rawMessage: String?,
+    ) {
+        val reason = LanTransferHtml.sanitizeError(rawMessage)
+        when (session.recordValidationError(nowMs())) {
+            ValidationErrorResult.KEEP_OPEN -> {
+                listener.onValidationError(reason)
+                writeResponse(socket, output, LanTransferHttp.jsonError(400, "Bad Request", reason))
+            }
+            ValidationErrorResult.CLOSED_BY_LIMIT -> {
+                closeServerSockets()
+                listener.onValidationError(reason)
+                try {
+                    writeResponse(socket, output, LanTransferHttp.jsonError(400, "Bad Request", reason))
+                } finally {
+                    shutdownAfterTerminal(notifyLocked = false)
+                }
+            }
+            ValidationErrorResult.EXPIRED -> {
+                closeServerSockets()
+                try {
+                    writeResponse(socket, output, LanTransferHttp.unavailableResponse(TransferPhase.EXPIRED))
+                } finally {
+                    shutdownAfterTerminal(notifyLocked = false)
+                }
+            }
+            ValidationErrorResult.UNAVAILABLE -> {
+                writeResponse(socket, output, LanTransferHttp.unavailableResponse(session.phase()))
+            }
+        }
     }
 
     private fun handleProfileUpload(socket: Socket, output: java.io.OutputStream, body: ByteArray) {
@@ -405,6 +555,7 @@ internal class LanTransferServer(
         }
         clients.forEach(::closeQuietly)
         workers.shutdownNow()
+        sessionSealKey.fill(0)
         notifyStoppedOnce()
     }
 

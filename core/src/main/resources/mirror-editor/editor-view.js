@@ -5,10 +5,14 @@
 (function (root) {
   'use strict';
   var Model = root.MirrorEditorModel;
+  var Seal = root.MirrorSyncSeal || null;
   var STORAGE_KEY = 'mirror-editor';
   var ENDED_STATUSES = [403, 410, 429];
   var REJECTED_STATUSES = [400, 411, 413, 415];
-  var TABS = [['apps', 'Apps'], ['look', 'Look'], ['rest', 'Screen rest']];
+  var TABS = [['apps', 'Apps'], ['look', 'Look'], ['rest', 'Screen rest'], ['sync', 'Profile Sync']];
+  var SYNC_PROVIDERS = [['off', 'Off'], ['github', 'GitHub'], ['gitlab', 'GitLab'], ['http', 'HTTPS URL']];
+  var SYNC_MODES = [['auto', 'Automatic'], ['review', 'Always review']];
+  var HTTP_AUTH_MODES = [['none', 'None'], ['bearer', 'Bearer'], ['header', 'Header']];
   var PREVIEW_RAIL = ['Device settings', 'All apps', 'Layout profile'];
   var TEXT = {
     note: 'Changes stay on this phone until you send them. You approve them on the TV.',
@@ -62,10 +66,42 @@
     var now = env.now || function () { return Date.now(); };
     var request = env.request || function (url, init) { return win.fetch(url, init); };
     var storage = env.storage || sessionStore(win);
+    var sealStorageKey = 'mirror-sync-seal:' + base;
+
+    function readInitialFragment() {
+      var rawHash = env.hash !== undefined ? env.hash : (win.location && win.location.hash ? win.location.hash : '');
+      var parsed = Seal ? Seal.parseFragment(rawHash) : { key: null, tab: null };
+      if (win.location && win.location.hash && win.history && typeof win.history.replaceState === 'function') {
+        try {
+          win.history.replaceState(null, '', win.location.pathname + win.location.search);
+        } catch (error) {
+          // Ignore in restricted history contexts.
+        }
+      }
+      var key = parsed.key;
+      if (key && storage) {
+        try {
+          storage.setItem(sealStorageKey, key);
+        } catch (error) {
+          // Keep the seal key in memory when storage is unavailable.
+        }
+      } else if (!key && storage) {
+        try {
+          var storedKey = storage.getItem(sealStorageKey);
+          if (storedKey && Seal && Seal.decodeKey(storedKey)) key = storedKey;
+        } catch (error) {
+          key = null;
+        }
+      }
+      return { key: key, tab: parsed.tab || 'apps' };
+    }
+
+    var fragment = readInitialFragment();
+    var sealKey = fragment.key;
 
     var state = {
       phase: 'loading',
-      tab: 'apps',
+      tab: fragment.tab,
       model: null,
       draft: null,
       baseText: '',
@@ -80,7 +116,23 @@
       time: { idleWarning: false, capWarning: false },
       sending: false,
       sendError: null,
-      devices: 0
+      devices: 0,
+      sync: {
+        loading: false,
+        loaded: false,
+        error: null,
+        data: null,
+        form: null,
+        testing: false,
+        testResult: null,
+        saving: false,
+        saveError: null,
+        syncingNow: false,
+        nowNotice: null,
+        disconnecting: false,
+        pasteNote: null,
+        copyNotice: null
+      }
     };
     var lastSent = 0;
     var pendingKeepalive = null;
@@ -190,6 +242,15 @@
     function forget() {
       try {
         if (storage) storage.removeItem(STORAGE_KEY);
+      } catch (error) {
+        // Nothing was stored.
+      }
+    }
+
+    function forgetSealKey() {
+      sealKey = null;
+      try {
+        if (storage) storage.removeItem(sealStorageKey);
       } catch (error) {
         // Nothing was stored.
       }
@@ -726,12 +787,838 @@
         })));
     }
 
+    // Profile Sync
+
+    function canSealSync() {
+      return !!(Seal && sealKey && state.sync.data && state.sync.data.sealing);
+    }
+
+    function formFromSyncData(data) {
+      var src = data && data.source ? data.source : null;
+      var provider = src ? src.kind : 'off';
+      var credState = data && data.credential ? data.credential.state : 'none';
+      return {
+        provider: provider,
+        tvName: (data && data.thisTv && data.thisTv.tvName) || '',
+        mode: (data && data.mode) || 'auto',
+        intervalMinutes: data && typeof data.intervalMinutes === 'number' ? data.intervalMinutes : 15,
+        ghOwner: src && src.kind === 'github' ? (src.owner || '') : '',
+        ghRepo: src && src.kind === 'github' ? (src.repo || '') : '',
+        ghRef: src && src.kind === 'github' ? (src.ref || 'main') : 'main',
+        ghPath: src && src.kind === 'github' ? (src.path || '') : '',
+        glBaseUrl: src && src.kind === 'gitlab' ? (src.baseUrl || 'https://gitlab.com') : 'https://gitlab.com',
+        glProject: src && src.kind === 'gitlab' ? (src.project || '') : '',
+        glRef: src && src.kind === 'gitlab' ? (src.ref || 'main') : 'main',
+        glPath: src && src.kind === 'gitlab' ? (src.path || '') : '',
+        httpUrl: src && src.kind === 'http' ? (src.url || '') : '',
+        httpAuthType: src && src.kind === 'http' && src.auth ? (src.auth.type || 'none') : 'none',
+        httpHeaderName: src && src.kind === 'http' && src.auth && src.auth.type === 'header' ? (src.auth.name || '') : '',
+        pasteUrl: '',
+        tokenMode: credState === 'stored' ? 'keep' : 'enter',
+        tokenValue: ''
+      };
+    }
+
+    function loadProfileSync(resetForm) {
+      if (state.phase !== 'editing' && state.phase !== 'loading') return;
+      state.sync.loading = true;
+      state.sync.error = null;
+      if (state.phase === 'editing' && state.tab === 'sync') render();
+      request(base + 'profile-sync.json').then(function (response) {
+        state.sync.loading = false;
+        if (state.phase !== 'editing') return null;
+        if (response.status === 409) return finish('conflict');
+        if (ENDED_STATUSES.indexOf(response.status) >= 0) return finish('ended');
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json().then(function (data) {
+          if (state.phase !== 'editing') return;
+          state.sync.data = data;
+          state.sync.loaded = true;
+          state.sync.error = null;
+          if (!state.sync.form || resetForm) state.sync.form = formFromSyncData(data);
+          if (state.tab === 'sync') render();
+        });
+      }).catch(function () {
+        state.sync.loading = false;
+        if (state.phase !== 'editing') return;
+        state.sync.error = 'Couldn\u2019t load Profile Sync settings from the TV.';
+        if (state.tab === 'sync') render();
+      });
+    }
+
+    function syncSourcePayload(form) {
+      if (form.provider === 'github') {
+        var owner = form.ghOwner.trim();
+        var repo = form.ghRepo.trim();
+        var ghRef = form.ghRef.trim() || 'main';
+        var ghPath = form.ghPath.trim();
+        if (!Model.isSyncOwner(owner)) return { error: 'Check the GitHub owner.' };
+        if (!Model.isSyncRepo(repo)) return { error: 'Check the repository name.' };
+        if (!Model.isSyncRef(ghRef)) return { error: 'Check the branch, tag or commit.' };
+        if (!Model.isSyncPath(ghPath)) return { error: 'Use a relative path to a .json file.' };
+        return { source: { kind: 'github', owner: owner, repo: repo, ref: ghRef, path: ghPath } };
+      }
+      if (form.provider === 'gitlab') {
+        var baseUrl = (form.glBaseUrl.trim() || 'https://gitlab.com').replace(/\/+$/, '');
+        var project = form.glProject.trim();
+        var glRef = form.glRef.trim() || 'main';
+        var glPath = form.glPath.trim();
+        if (!Model.isSyncGitLabProject(project)) return { error: 'Check the GitLab project.' };
+        if (!Model.isSyncRef(glRef)) return { error: 'Check the branch, tag or commit.' };
+        if (!Model.isSyncPath(glPath)) return { error: 'Use a relative path to a .json file.' };
+        return { source: { kind: 'gitlab', baseUrl: baseUrl, project: project, ref: glRef, path: glPath } };
+      }
+      if (form.provider === 'http') {
+        var url = form.httpUrl.trim();
+        if (!url) return { error: 'Enter a profile URL.' };
+        var auth = { type: form.httpAuthType || 'none' };
+        if (auth.type === 'header') {
+          var headerName = form.httpHeaderName.trim();
+          if (!Model.isAllowedSyncHeaderName(headerName)) return { error: 'Use a valid custom header name.' };
+          auth.name = headerName;
+        }
+        return { source: { kind: 'http', url: url, auth: auth } };
+      }
+      return { error: 'Choose a sync provider first.' };
+    }
+
+    function formSourceSnapshot(form) {
+      if (!form) return null;
+      if (form.provider === 'github') {
+        return { kind: 'github', owner: form.ghOwner, repo: form.ghRepo };
+      }
+      if (form.provider === 'gitlab') {
+        return { kind: 'gitlab', baseUrl: form.glBaseUrl, project: form.glProject };
+      }
+      if (form.provider === 'http') {
+        return { kind: 'http', url: form.httpUrl, auth: { type: form.httpAuthType, name: form.httpHeaderName } };
+      }
+      return null;
+    }
+
+    function syncScopeMatchesSaved(form, data) {
+      if (!data || !data.source || !data.credential || data.credential.state !== 'stored') return false;
+      var currentScope = Model.syncCredentialScope(formSourceSnapshot(form));
+      var savedScope = Model.syncCredentialScope(data.source);
+      return !!currentScope && currentScope === savedScope;
+    }
+
+    function reconcileTokenModeForScope(form, data) {
+      if (!form) return false;
+      if (!syncScopeMatchesSaved(form, data) && (form.tokenMode === 'keep' || form.tokenMode === 'clear')) {
+        form.tokenMode = 'enter';
+        form.tokenValue = '';
+        return true;
+      }
+      return false;
+    }
+
+    function clearPasteBannerInDom() {
+      state.sync.pasteNote = null;
+      if (state.sync.form) state.sync.form.pasteUrl = '';
+      var pasteInput = doc.getElementById('sync-paste-input');
+      if (pasteInput && pasteInput.value) pasteInput.value = '';
+      var pasteNoteNode = doc.getElementById('sync-paste-note');
+      if (pasteNoteNode) pasteNoteNode.textContent = '';
+    }
+
+    function onSyncProviderFieldInput(focusKeyName, scopeSensitive) {
+      clearPasteBannerInDom();
+      if (scopeSensitive && reconcileTokenModeForScope(state.sync.form, state.sync.data)) {
+        render(focusKeyName);
+        var active = find(focusKeyName);
+        if (active && typeof active.setSelectionRange === 'function') {
+          var end = active.value.length;
+          active.setSelectionRange(end, end);
+        }
+      }
+    }
+
+    function syncCredentialPayload(form, forSave) {
+      if (form.provider === 'http' && form.httpAuthType === 'none') {
+        return { credential: { action: forSave ? 'clear' : 'none' } };
+      }
+      if (form.tokenMode === 'keep' && syncScopeMatchesSaved(form, state.sync.data)) {
+        return { credential: { action: 'keep' } };
+      }
+      if (form.tokenMode === 'clear') {
+        return { credential: { action: forSave ? 'clear' : 'none' } };
+      }
+      var token = form.tokenValue;
+      if (token && token.length > 0) {
+        if (!canSealSync()) {
+          return { error: 'Scan the QR code on the TV to send a token.' };
+        }
+        if (token.length > 1024 || !/^[\x21-\x7e]{1,1024}$/.test(token)) {
+          return { error: 'Token contains unsupported characters or is too long.' };
+        }
+        try {
+          return { credential: { action: 'replace', sealed: Seal.sealString(sealKey, token) } };
+        } catch (error) {
+          return { error: 'Token contains unsupported characters or is too long.' };
+        }
+      }
+      if (form.provider === 'http' && form.httpAuthType !== 'none') {
+        return { error: 'Enter a read-only access token for this authentication mode.' };
+      }
+      return { credential: { action: forSave ? 'clear' : 'none' } };
+    }
+
+    function syncTvNamePayload(form) {
+      var trimmed = form.tvName.trim();
+      if (!trimmed) return { tvName: null };
+      if (!Model.isValidDeviceId(trimmed)) {
+        return { error: 'This TV name must be 1 to 32 lowercase letters, numbers, or hyphens starting with a letter.' };
+      }
+      return { tvName: trimmed };
+    }
+
+    function testProfileSync() {
+      var form = state.sync.form;
+      if (!form || state.sync.testing) return;
+      state.sync.saveError = null;
+      state.sync.testResult = null;
+      var tvCheck = syncTvNamePayload(form);
+      if (tvCheck.error) {
+        state.sync.testResult = { ok: false, error: tvCheck.error };
+        render('sync-test');
+        return;
+      }
+      var srcCheck = syncSourcePayload(form);
+      if (srcCheck.error) {
+        state.sync.testResult = { ok: false, error: srcCheck.error };
+        render('sync-test');
+        return;
+      }
+      var credCheck = syncCredentialPayload(form, false);
+      if (credCheck.error) {
+        state.sync.testResult = { ok: false, error: credCheck.error };
+        render('sync-test');
+        return;
+      }
+      state.sync.testing = true;
+      render('sync-test');
+      request(base + 'profile-sync/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: srcCheck.source,
+          credential: credCheck.credential,
+          tvName: tvCheck.tvName
+        })
+      }).then(function (response) {
+        state.sync.testing = false;
+        if (state.phase !== 'editing') return null;
+        if (response.status === 409) return finish('conflict');
+        if (ENDED_STATUSES.indexOf(response.status) >= 0) return finish('ended');
+        return response.json().catch(function () { return {}; }).then(function (data) {
+          if (state.phase !== 'editing') return;
+          if (!response.ok) {
+            state.sync.testResult = { ok: false, error: data.error || ('Test failed (HTTP ' + response.status + ').') };
+          } else {
+            state.sync.testResult = data;
+          }
+          render('sync-test');
+        });
+      }).catch(function () {
+        state.sync.testing = false;
+        if (state.phase !== 'editing') return;
+        state.sync.testResult = { ok: false, error: 'Could not reach the TV. Check if the session is still open.' };
+        render('sync-test');
+      });
+    }
+
+    function saveProfileSync() {
+      var form = state.sync.form;
+      if (!form || state.sync.saving) return;
+      state.sync.saveError = null;
+      var tvCheck = syncTvNamePayload(form);
+      if (tvCheck.error) {
+        state.sync.saveError = tvCheck.error;
+        render('sync-save');
+        return;
+      }
+      var srcCheck = syncSourcePayload(form);
+      if (srcCheck.error) {
+        state.sync.saveError = srcCheck.error;
+        render('sync-save');
+        return;
+      }
+      var credCheck = syncCredentialPayload(form, true);
+      if (credCheck.error) {
+        state.sync.saveError = credCheck.error;
+        render('sync-save');
+        return;
+      }
+      state.sync.saving = true;
+      render('sync-save');
+      request(base + 'profile-sync/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: true,
+          mode: form.mode,
+          intervalMinutes: form.intervalMinutes,
+          source: srcCheck.source,
+          credential: credCheck.credential,
+          tvName: tvCheck.tvName
+        })
+      }).then(function (response) {
+        state.sync.saving = false;
+        if (state.phase !== 'editing') return null;
+        if (response.ok) {
+          form.tokenValue = '';
+          forgetSealKey();
+          return finish('sync-sent');
+        }
+        if (response.status === 409) return finish('conflict');
+        if (ENDED_STATUSES.indexOf(response.status) >= 0) return finish('ended');
+        return response.json().catch(function () { return {}; }).then(function (data) {
+          if (state.phase !== 'editing') return;
+          state.sync.saveError = data.error || ('Could not save (HTTP ' + response.status + ').');
+          render('sync-save');
+        });
+      }).catch(function () {
+        state.sync.saving = false;
+        if (state.phase !== 'editing') return;
+        state.sync.saveError = 'Could not reach the TV. Check if the session is still open.';
+        render('sync-save');
+      });
+    }
+
+    function runSyncNow() {
+      if (state.sync.syncingNow) return;
+      state.sync.syncingNow = true;
+      state.sync.nowNotice = null;
+      render('sync-now');
+      request(base + 'profile-sync/now', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      }).then(function (response) {
+        state.sync.syncingNow = false;
+        if (state.phase !== 'editing') return null;
+        if (response.status === 409) return finish('conflict');
+        if (ENDED_STATUSES.indexOf(response.status) >= 0) return finish('ended');
+        return response.json().catch(function () { return {}; }).then(function (data) {
+          if (state.phase !== 'editing') return;
+          if (!response.ok) {
+            state.sync.nowNotice = { ok: false, text: data.error || 'Sync check failed.' };
+          } else {
+            var label = syncStateLabel(data.state);
+            if (data.fingerprintShort) label += ' \u00b7 blob ' + data.fingerprintShort;
+            if (data.error) label += ' (' + data.error + ')';
+            state.sync.nowNotice = { ok: !data.error, text: label };
+          }
+          loadProfileSync(false);
+          render('sync-now');
+        });
+      }).catch(function () {
+        state.sync.syncingNow = false;
+        if (state.phase !== 'editing') return;
+        state.sync.nowNotice = { ok: false, text: 'Could not reach the TV.' };
+        render('sync-now');
+      });
+    }
+
+    function openDisconnectSheet() {
+      var data = state.sync.data;
+      if (!data || !data.configured) return;
+      sheetOpener = 'sync-disconnect';
+      var unsynced = data.unsyncedKeys || [];
+      var buttons = unsynced.length
+        ? el('div', { 'class': 'stack' },
+            button('Keep changes & disconnect', 'sync-disconnect-keep', function () {
+              closeSheet();
+              disconnectProfileSync(true);
+            }, 'btn wide'),
+            button('Discard changes & disconnect', 'sync-disconnect-discard', function () {
+              closeSheet();
+              disconnectProfileSync(false);
+            }, 'btn quiet wide'),
+            button('Cancel', 'sync-disconnect-cancel', closeSheet, 'btn quiet wide'))
+        : el('div', { 'class': 'stack' },
+            button('Disconnect', 'sync-disconnect-confirm', function () {
+              closeSheet();
+              disconnectProfileSync(true);
+            }, 'btn wide'),
+            button('Cancel', 'sync-disconnect-cancel', closeSheet, 'btn quiet wide'));
+      var bodyText = unsynced.length
+        ? 'Your current Home layout stays on this TV and any saved token will be cleared. Unsynced changes: ' + unsynced.join(', ') + '.'
+        : 'Your current Home layout stays on this TV and any saved token will be cleared.';
+      openSheet('sync-disconnect', 'Disconnect Profile Sync?', el('div', {},
+        el('p', { 'class': 'big', text: 'Disconnect Profile Sync?' }),
+        el('p', { 'class': 'p', text: bodyText }),
+        buttons), 'alertdialog');
+      focusKey('sync-disconnect-cancel');
+    }
+
+    function disconnectProfileSync(keepChanges) {
+      if (state.sync.disconnecting) return;
+      state.sync.disconnecting = true;
+      state.sync.saveError = null;
+      render();
+      request(base + 'profile-sync/disconnect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keepChanges: !!keepChanges })
+      }).then(function (response) {
+        state.sync.disconnecting = false;
+        if (state.phase !== 'editing') return null;
+        if (response.status === 409) return finish('conflict');
+        if (ENDED_STATUSES.indexOf(response.status) >= 0) return finish('ended');
+        if (!response.ok) {
+          state.sync.saveError = 'Could not disconnect Profile Sync.';
+          render();
+          return null;
+        }
+        state.sync.testResult = null;
+        state.sync.nowNotice = { ok: true, text: 'Profile Sync disconnected. Home layout unchanged.' };
+        loadProfileSync(true);
+        return null;
+      }).catch(function () {
+        state.sync.disconnecting = false;
+        if (state.phase !== 'editing') return;
+        state.sync.saveError = 'Could not reach the TV.';
+        render();
+      });
+    }
+
+    function copyOverlaySnippet(snippet) {
+      function done() {
+        state.sync.copyNotice = 'Overlay snippet copied.';
+        announce('Overlay snippet copied.');
+        render('sync-copy-overlay');
+      }
+      function fallbackCopy() {
+        var area = el('textarea', { readonly: true, text: snippet });
+        area.value = snippet;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        doc.body.append(area);
+        area.select();
+        try {
+          doc.execCommand('copy');
+        } catch (error) {
+          // Selection copy best-effort in insecure HTTP contexts.
+        }
+        area.remove();
+        done();
+      }
+      if (win.navigator && win.navigator.clipboard && typeof win.navigator.clipboard.writeText === 'function') {
+        win.navigator.clipboard.writeText(snippet).then(done, fallbackCopy);
+      } else {
+        fallbackCopy();
+      }
+    }
+
+    function syncStateLabel(code) {
+      var labels = {
+        disabled: 'Off',
+        checking: 'Checking',
+        up_to_date: 'Up to date',
+        staged: 'Update waiting on TV',
+        diverged: 'Update skipped on TV',
+        offline: 'Offline',
+        invalid: 'Remote file rejected',
+        needs_action: 'Needs attention'
+      };
+      return labels[code] || code || 'Off';
+    }
+
+    function syncSourceSummary(source) {
+      if (!source) return 'Not set';
+      if (source.kind === 'github') return 'GitHub \u00b7 ' + source.owner + '/' + source.repo + '@' + source.ref + ' \u00b7 ' + source.path;
+      if (source.kind === 'gitlab') return 'GitLab \u00b7 ' + source.project + '@' + source.ref + ' \u00b7 ' + source.path;
+      return 'HTTPS URL \u00b7 ' + source.url;
+    }
+
+    function syncTextField(id, label, value, focusKeyName, onChange, options) {
+      var opts = options || {};
+      var input = el('input', {
+        id: id,
+        'class': 'field',
+        type: opts.type || 'text',
+        value: value,
+        placeholder: opts.placeholder || '',
+        maxlength: opts.maxlength || null,
+        autocomplete: 'off',
+        spellcheck: 'false',
+        disabled: !!opts.disabled,
+        'data-focus': focusKeyName
+      });
+      input.value = value;
+      input.addEventListener('input', function () { onChange(input.value, input); });
+      return el('div', { 'class': 'sync-field' },
+        el('label', { 'for': id, text: label }),
+        input,
+        opts.hint && el('p', { 'class': 'hint', text: opts.hint }));
+    }
+
+    function renderSync() {
+      var sync = state.sync;
+      if (sync.loading && !sync.loaded) {
+        main.append(el('p', { 'class': 'note', text: 'Reading Profile Sync settings from your TV\u2026' }));
+        return;
+      }
+      if (sync.error && !sync.loaded) {
+        main.append(
+          el('div', { 'class': 'toast err', role: 'alert', text: sync.error }),
+          button('Try again', 'sync-reload', function () { loadProfileSync(true); }, 'btn wide'));
+        return;
+      }
+      var data = sync.data;
+      var form = sync.form;
+      if (!data || !form) {
+        loadProfileSync(true);
+        main.append(el('p', { 'class': 'note', text: 'Reading Profile Sync settings from your TV\u2026' }));
+        return;
+      }
+
+      if (data.configured) {
+        var statusBits = [syncStateLabel(data.status && data.status.state)];
+        if (data.status && data.status.fingerprintShort) statusBits.push('blob ' + data.status.fingerprintShort);
+        if (data.status && data.status.error) statusBits.push(data.status.error);
+        main.append(el('section', { 'class': 'sync-card' },
+          el('h2', { text: 'Current sync status' }),
+          el('p', { 'class': 'sync-meta', text: syncSourceSummary(data.source) }),
+          el('p', { 'class': 'sync-meta', text: statusBits.join(' \u00b7 ') }),
+          sync.nowNotice && el('div', {
+            'class': 'toast ' + (sync.nowNotice.ok ? 'ok' : 'err'),
+            role: 'status',
+            text: sync.nowNotice.text
+          }),
+          el('div', { 'class': 'sync-actions' },
+            button(sync.syncingNow ? 'Checking\u2026' : 'Sync now', 'sync-now', runSyncNow, 'btn', {
+              disabled: sync.syncingNow || state.unreachable
+            }),
+            button('Disconnect', 'sync-disconnect', openDisconnectSheet, 'btn quiet', {
+              disabled: sync.disconnecting || state.unreachable
+            }))));
+      }
+
+      if (data.overlaySnippet) {
+        var keysText = data.unsyncedKeys && data.unsyncedKeys.length
+          ? 'Changed on this TV: ' + data.unsyncedKeys.join(', ') + '.'
+          : 'This TV has local changes not yet in the synced profile.';
+        main.append(el('section', { 'class': 'sync-card' },
+          el('h2', { text: 'Unsynced changes on this TV' }),
+          el('p', { 'class': 'sync-meta', text: keysText }),
+          el('pre', { 'class': 'sync-snippet', 'data-focus': 'sync-overlay-snippet', text: data.overlaySnippet }),
+          button('Copy as overlay', 'sync-copy-overlay', function () { copyOverlaySnippet(data.overlaySnippet); }, 'btn wide'),
+          sync.copyNotice && el('p', { 'class': 'hint', role: 'status', text: sync.copyNotice })));
+      }
+
+      var tvMeta = 'Device codename: ' + ((data.thisTv && data.thisTv.deviceCodename) || 'unknown');
+      if (data.thisTv && data.thisTv.matchedOverlay) {
+        tvMeta += ' \u00b7 Matched overlay: ' + data.thisTv.matchedOverlay;
+      }
+      var tvErrorNode = el('p', { 'class': 'message', id: 'sync-tv-name-err', role: 'alert' });
+      var tvField = syncTextField('sync-tv-name-input', 'This TV name', form.tvName, 'sync-tv-name', function (val, input) {
+        form.tvName = val;
+        var trimmed = val.trim();
+        var invalid = trimmed.length > 0 && !Model.isValidDeviceId(trimmed);
+        input.setAttribute('aria-invalid', invalid ? 'true' : 'false');
+        tvErrorNode.className = invalid ? 'message err' : 'message';
+        tvErrorNode.textContent = invalid
+          ? 'Use 1 to 32 lowercase letters, numbers, or hyphens starting with a letter.'
+          : '';
+      }, { placeholder: 'office' });
+      main.append(el('section', { 'class': 'sync-card' },
+        el('h2', { text: 'This TV' }),
+        tvField,
+        tvErrorNode,
+        el('p', { 'class': 'sync-meta', text: tvMeta })));
+
+      var sourceCard = el('section', { 'class': 'sync-card' },
+        el('h2', { text: 'Sync source' }),
+        segments('sync-provider', 'Provider', 'HTTPS URL also supports a private LAN address (http://192.168.x.x).', SYNC_PROVIDERS.map(function (item) {
+          return {
+            value: item[0],
+            text: item[1],
+            pressed: form.provider === item[0],
+            choose: function () {
+              form.provider = item[0];
+              form.pasteUrl = '';
+              sync.pasteNote = null;
+              sync.testResult = null;
+              sync.saveError = null;
+              reconcileTokenModeForScope(form, data);
+              render('sync-provider:' + item[0]);
+            }
+          };
+        })));
+
+      if (form.provider === 'off' || form.provider === 'github' || form.provider === 'gitlab') {
+        var pasteNote = el('p', { 'class': 'hint', id: 'sync-paste-note', role: 'status', text: sync.pasteNote || '' });
+        sourceCard.append(syncTextField(
+          'sync-paste-input',
+          'Paste a GitHub or GitLab file URL',
+          form.pasteUrl,
+          'sync-paste-url',
+          function (val) {
+            form.pasteUrl = val;
+            var parsed = Model.parseSyncBlobUrl(val);
+            if (!parsed) {
+              sync.pasteNote = null;
+              pasteNote.textContent = '';
+              return;
+            }
+            if (parsed.kind === 'github') {
+              form.provider = 'github';
+              form.ghOwner = parsed.owner;
+              form.ghRepo = parsed.repo;
+              form.ghRef = parsed.ref;
+              form.ghPath = parsed.path;
+              sync.pasteNote = 'Filled from GitHub URL.';
+            } else {
+              form.provider = 'gitlab';
+              form.glBaseUrl = parsed.baseUrl;
+              form.glProject = parsed.project;
+              form.glRef = parsed.ref;
+              form.glPath = parsed.path;
+              sync.pasteNote = 'Filled from GitLab URL.';
+            }
+            reconcileTokenModeForScope(form, data);
+            render('sync-paste-url');
+          },
+          { placeholder: 'https://github.com/owner/repo/blob/main/home.json' }
+        ));
+        if (sync.pasteNote) sourceCard.append(pasteNote);
+      }
+
+      if (form.provider === 'off') {
+        sourceCard.append(el('p', {
+          'class': 'note',
+          text: 'Profile Sync is off. Choose GitHub, GitLab, or HTTPS URL to connect.'
+        }));
+        if (data.configured) {
+          sourceCard.append(button('Disconnect', 'sync-off-disconnect', openDisconnectSheet, 'btn quiet wide', {
+            disabled: sync.disconnecting || state.unreachable
+          }));
+        }
+        main.append(sourceCard);
+        return;
+      }
+
+      if (form.provider === 'github') {
+        sourceCard.append(
+          syncTextField('sync-gh-owner', 'Owner', form.ghOwner, 'sync-gh-owner', function (v) {
+            form.ghOwner = v;
+            onSyncProviderFieldInput('sync-gh-owner', true);
+          }, { placeholder: 'georgebuilds' }),
+          syncTextField('sync-gh-repo', 'Repository', form.ghRepo, 'sync-gh-repo', function (v) {
+            form.ghRepo = v;
+            onSyncProviderFieldInput('sync-gh-repo', true);
+          }, { placeholder: 'home-config' }),
+          syncTextField('sync-gh-ref', 'Branch, tag, or commit', form.ghRef, 'sync-gh-ref', function (v) {
+            form.ghRef = v;
+            onSyncProviderFieldInput('sync-gh-ref', false);
+          }, { placeholder: 'main' }),
+          syncTextField('sync-gh-path', 'File path', form.ghPath, 'sync-gh-path', function (v) {
+            form.ghPath = v;
+            onSyncProviderFieldInput('sync-gh-path', false);
+          }, { placeholder: 'tvs/office.json' }));
+      } else if (form.provider === 'gitlab') {
+        sourceCard.append(
+          syncTextField('sync-gl-base', 'GitLab address', form.glBaseUrl, 'sync-gl-base', function (v) {
+            form.glBaseUrl = v;
+            onSyncProviderFieldInput('sync-gl-base', true);
+          }, { placeholder: 'https://gitlab.com' }),
+          syncTextField('sync-gl-project', 'Project', form.glProject, 'sync-gl-project', function (v) {
+            form.glProject = v;
+            onSyncProviderFieldInput('sync-gl-project', true);
+          }, { placeholder: 'group/project' }),
+          syncTextField('sync-gl-ref', 'Branch, tag, or commit', form.glRef, 'sync-gl-ref', function (v) {
+            form.glRef = v;
+            onSyncProviderFieldInput('sync-gl-ref', false);
+          }, { placeholder: 'main' }),
+          syncTextField('sync-gl-path', 'File path', form.glPath, 'sync-gl-path', function (v) {
+            form.glPath = v;
+            onSyncProviderFieldInput('sync-gl-path', false);
+          }, { placeholder: 'tvs/office.json' }));
+      } else if (form.provider === 'http') {
+        sourceCard.append(
+          syncTextField('sync-http-url', 'HTTPS URL', form.httpUrl, 'sync-http-url', function (v) {
+            form.httpUrl = v;
+            onSyncProviderFieldInput('sync-http-url', true);
+          }, {
+            placeholder: 'https://example.com/home.json',
+            hint: 'or a private LAN address (http://192.168.x.x)'
+          }),
+          segments('sync-http-auth', 'Authentication', null, HTTP_AUTH_MODES.map(function (item) {
+            return {
+              value: item[0],
+              text: item[1],
+              pressed: form.httpAuthType === item[0],
+              choose: function () {
+                form.httpAuthType = item[0];
+                reconcileTokenModeForScope(form, data);
+                render('sync-http-auth:' + item[0]);
+              }
+            };
+          })));
+        if (form.httpAuthType === 'header') {
+          sourceCard.append(syncTextField('sync-http-header', 'Header name', form.httpHeaderName, 'sync-http-header', function (v) {
+            form.httpHeaderName = v;
+            onSyncProviderFieldInput('sync-http-header', true);
+          }, { placeholder: 'X-Profile-Token' }));
+        }
+      }
+
+      var showTokenSection = form.provider !== 'http' || form.httpAuthType !== 'none';
+      if (showTokenSection) {
+        var cred = data.credential || { state: 'none' };
+        var scopeMatches = syncScopeMatchesSaved(form, data);
+        var canSeal = canSealSync();
+        if (form.tokenMode === 'keep' && scopeMatches && cred.state === 'stored') {
+          var savedParts = ['Saved on TV'];
+          var dateStr = Model.formatSyncDate(cred.savedAt);
+          if (dateStr) savedParts.push(dateStr);
+          savedParts.push(Model.formatSyncProtection(cred.protection));
+          sourceCard.append(el('div', { 'class': 'sync-field' },
+            el('p', { 'class': 'label', text: 'Read-only access token (saved on this TV only)' }),
+            el('p', { 'class': 'sync-meta', text: savedParts.join(' \u00b7 ') }),
+            el('div', { 'class': 'sync-actions' },
+              button('Replace', 'sync-token-replace', function () {
+                form.tokenMode = 'enter';
+                form.tokenValue = '';
+                render('sync-token');
+              }, 'btn quiet', { disabled: !canSeal }),
+              button('Remove', 'sync-token-remove', function () {
+                form.tokenMode = 'clear';
+                form.tokenValue = '';
+                render('sync-token-keep');
+              }, 'btn quiet')),
+            !canSeal && el('p', { 'class': 'hint', text: 'Scan the QR code on the TV to send a token' })));
+        } else if (form.tokenMode === 'clear' && scopeMatches && cred.state === 'stored') {
+          sourceCard.append(el('div', { 'class': 'sync-field' },
+            el('p', { 'class': 'label', text: 'Read-only access token (saved on this TV only)' }),
+            el('p', { 'class': 'sync-meta', text: 'Saved token will be removed when you save to TV.' }),
+            button('Keep saved token', 'sync-token-keep', function () {
+              form.tokenMode = 'keep';
+              render('sync-token-replace');
+            }, 'btn quiet wide')));
+        } else {
+          if (cred.state === 'needs_reentry') {
+            sourceCard.append(el('div', {
+              'class': 'toast warn',
+              role: 'alert',
+              text: 'The saved token could not be read on this TV. Re-enter it here.'
+            }));
+          }
+          var tokenHint = !canSeal
+            ? 'Scan the QR code on the TV to send a token'
+            : (cred.state === 'stored' && !scopeMatches)
+              ? 'Source changed. Enter a read-only access token for this source, or leave empty for a public source.'
+              : 'Sealed with the QR key on this phone before sending.';
+          sourceCard.append(syncTextField(
+            'sync-token-input',
+            'Read-only access token (saved on this TV only)',
+            form.tokenValue,
+            'sync-token',
+            function (v) { form.tokenValue = v; },
+            {
+              type: 'password',
+              maxlength: 1024,
+              disabled: !canSeal,
+              placeholder: canSeal ? 'Optional for public repositories' : 'Scan the QR code on the TV to send a token',
+              hint: tokenHint
+            }
+          ));
+          if (cred.state === 'stored' && scopeMatches) {
+            sourceCard.append(button('Keep saved token', 'sync-token-keep', function () {
+              form.tokenMode = 'keep';
+              form.tokenValue = '';
+              render('sync-token-replace');
+            }, 'btn quiet wide'));
+          }
+        }
+      }
+
+      sourceCard.append(
+        segments('sync-mode', 'Mode', null, SYNC_MODES.map(function (item) {
+          return {
+            value: item[0],
+            text: item[1],
+            pressed: form.mode === item[0],
+            choose: function () {
+              form.mode = item[0];
+              render('sync-mode:' + item[0]);
+            }
+          };
+        })),
+        segments('sync-interval', 'Check every', null, Model.SYNC_INTERVALS.map(function (minutes) {
+          return {
+            value: minutes,
+            text: minutes === 0 ? 'Wake only' : String(minutes) + 'm',
+            label: Model.syncIntervalLabel(minutes),
+            pressed: form.intervalMinutes === minutes,
+            choose: function () {
+              form.intervalMinutes = minutes;
+              render('sync-interval:' + minutes);
+            }
+          };
+        })));
+
+      if (sync.testResult) {
+        if (sync.testResult.ok) {
+          var okBanner = el('div', { 'class': 'toast ok', role: 'status' },
+            el('span', {
+              text: 'Connection OK' +
+                (sync.testResult.fingerprintShort ? ' \u00b7 blob ' + sync.testResult.fingerprintShort : '') +
+                (sync.testResult.bytes ? ' \u00b7 ' + sync.testResult.bytes + ' B' : '')
+            }));
+          sourceCard.append(okBanner);
+          var diffLines = sync.testResult.changes || [];
+          if (diffLines.length) {
+            var ul = el('ul', { 'class': 'sync-diff' });
+            diffLines.forEach(function (line) { ul.append(el('li', { text: line })); });
+            sourceCard.append(ul);
+          } else {
+            sourceCard.append(el('p', { 'class': 'hint', text: 'Matches the current TV layout.' }));
+          }
+          if (sync.testResult.unavailable > 0) {
+            sourceCard.append(el('p', {
+              'class': 'hint',
+              text: sync.testResult.unavailable + ' unavailable entries on this TV will be preserved.'
+            }));
+          }
+        } else {
+          sourceCard.append(el('div', {
+            'class': 'toast err',
+            role: 'alert',
+            text: sync.testResult.error || 'Connection test failed.'
+          }));
+        }
+      }
+
+      if (sync.saveError) {
+        sourceCard.append(el('div', { 'class': 'toast err', role: 'alert', text: sync.saveError }));
+      }
+
+      sourceCard.append(
+        el('div', { 'class': 'sync-actions' },
+          button(sync.testing ? 'Testing\u2026' : 'Test connection', 'sync-test', testProfileSync, 'btn quiet', {
+            disabled: sync.testing || sync.saving || state.unreachable
+          }),
+          button(sync.saving ? 'Sending\u2026' : 'Save to TV', 'sync-save', saveProfileSync, 'btn', {
+            disabled: sync.saving || sync.testing || state.unreachable
+          })),
+        el('p', { 'class': 'hint', text: 'You approve the connection on your TV remote before anything is saved.' }));
+
+      main.append(sourceCard);
+    }
+
     // Tabs
 
     function showTab(name) {
       state.tab = name;
       deselect();
       setToast(null);
+      if (name === 'sync' && !state.sync.loaded && !state.sync.loading) {
+        loadProfileSync(true);
+      }
       render('tab:' + name);
     }
 
@@ -779,7 +1666,17 @@
       } else if (state.phase === 'editing') {
         if (state.tab === 'look') renderLook();
         else if (state.tab === 'rest') renderRest();
+        else if (state.tab === 'sync') renderSync();
         else renderBoards();
+      } else if (state.phase === 'sync-sent') {
+        var syncSteps = el('ol', { 'class': 'steps' },
+          el('li', { text: 'Pick up the TV remote. Cancel is selected, so nothing changes by accident.' }),
+          el('li', { text: 'Review the sync source and layout preview on the TV.' }),
+          el('li', { text: 'Choose ' }, el('b', { text: 'Apply' }), ' to connect Profile Sync.'));
+        main.append(
+          el('p', { 'class': 'big', tabindex: '-1', 'data-focus': 'result', text: 'Sent. Check your TV.' }),
+          syncSteps,
+          el('p', { 'class': 'hint', text: 'This page is finished. To edit again, choose Edit on your phone on the TV.' }));
       } else if (state.phase === 'sent') {
         var steps = el('ol', { 'class': 'steps' },
           el('li', { text: 'Pick up the TV remote. Cancel is selected, so nothing changes by accident.' }),
@@ -810,7 +1707,7 @@
 
     function renderDock() {
       dock.textContent = '';
-      dock.hidden = state.phase !== 'editing';
+      dock.hidden = state.phase !== 'editing' || state.tab === 'sync';
       if (dock.hidden) return;
       var entry = state.selected && entryById(state.selected);
       if (state.moving) {
@@ -889,7 +1786,7 @@
           warn = false;
         }
       }
-      chip.hidden = state.phase === 'sent';
+      chip.hidden = state.phase === 'sent' || state.phase === 'sync-sent';
       chip.className = 'chip' + (warn ? ' warn' : '');
       chip.querySelector('span').textContent = text;
     }
@@ -912,6 +1809,7 @@
     function finish(phase) {
       if (state.phase === phase) return;
       state.phase = phase;
+      forgetSealKey();
       win.clearTimeout(pendingKeepalive);
       deselect();
       setToast(null);
@@ -1034,6 +1932,9 @@
       state.devices = model.session.devices;
       render();
       tick();
+      if (state.tab === 'sync' && !state.sync.loaded && !state.sync.loading) {
+        loadProfileSync(true);
+      }
       if (state.devices > 1) announce(TEXT.secondPhone);
       if (!resumed && model.carried && model.carried.draft) {
         var count = Model.changes(model.base, model.carried.draft, model.entries).length;

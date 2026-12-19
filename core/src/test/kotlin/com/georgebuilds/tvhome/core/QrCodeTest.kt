@@ -46,8 +46,10 @@ class QrCodeTest {
             4 to "http://192.168.255.255:65535/t/k9Xm2vQp8Lz4wR7nJ3cB1A", // 53 bytes
             4 to "c".repeat(62), // 62 bytes (V4 max)
             5 to "d".repeat(63), // 63 bytes (V5 min)
+            5 to "http://192.168.255.255:65535/t/k9Xm2vQp8Lz4wR7nJ3cB1A#k=AAECAwQFBgcICQoLDA0ODw", // 78 bytes (max LAN + seal key)
             5 to "d".repeat(84), // 84 bytes (V5 max)
             6 to "e".repeat(85), // 85 bytes (V6 min)
+            6 to "http://192.168.255.255:65535/t/k9Xm2vQp8Lz4wR7nJ3cB1A#tab=sync&k=AAECAwQFBgcICQoLDA0ODw", // 87 bytes (max LAN + tab + seal key)
             6 to "f".repeat(106), // 106 bytes (V6 max)
         )
         for ((expectedVersion, text) in samples) {

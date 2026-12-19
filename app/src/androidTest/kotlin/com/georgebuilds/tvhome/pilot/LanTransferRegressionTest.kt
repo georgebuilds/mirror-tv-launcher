@@ -9,9 +9,13 @@ import android.view.KeyEvent
 import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
 import com.georgebuilds.tvhome.core.AmbientConfig
+import com.georgebuilds.tvhome.core.DeviceIdentity
+import com.georgebuilds.tvhome.core.DeviceMatch
+import com.georgebuilds.tvhome.core.DeviceOverlay
 import com.georgebuilds.tvhome.core.EditorEntry
 import com.georgebuilds.tvhome.core.EditorEntryKind
 import com.georgebuilds.tvhome.core.EditorModel
+import com.georgebuilds.tvhome.core.FleetDocument
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
@@ -22,8 +26,19 @@ import com.georgebuilds.tvhome.core.LanTransferHttp
 import com.georgebuilds.tvhome.core.LanTransferSession
 import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.ProfileMeta
+import com.georgebuilds.tvhome.core.ProfilePatch
 import com.georgebuilds.tvhome.core.QrCode
 import com.georgebuilds.tvhome.core.RailPosition
+import com.georgebuilds.tvhome.core.profilesync.GitBlob
+import com.georgebuilds.tvhome.core.profilesync.GitHubSource
+import com.georgebuilds.tvhome.core.profilesync.ProfileSyncReconciler
+import com.georgebuilds.tvhome.core.profilesync.ProviderStep
+import com.georgebuilds.tvhome.core.profilesync.ReconcileDecision
+import com.georgebuilds.tvhome.core.profilesync.SyncHolds
+import com.georgebuilds.tvhome.core.profilesync.SyncLedger
+import com.georgebuilds.tvhome.core.profilesync.SyncSeal
+import com.georgebuilds.tvhome.core.profilesync.Validators
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -76,6 +91,8 @@ class LanTransferRegressionTest {
         val validationError = AtomicReference<String?>(null)
         val received = AtomicReference<ProfileImport?>(null)
         val receivedLatch = CountDownLatch(1)
+        val syncReceived = AtomicReference<PendingProfileSyncSave?>(null)
+        val syncReceivedLatch = CountDownLatch(1)
         val lockedLatch = CountDownLatch(1)
         val stoppedLatch = CountDownLatch(1)
         val editors = AtomicInteger(0)
@@ -96,6 +113,11 @@ class LanTransferRegressionTest {
         override fun onProfileReceived(imported: ProfileImport) {
             received.set(imported)
             receivedLatch.countDown()
+        }
+
+        override fun onProfileSyncReceived(pending: PendingProfileSyncSave) {
+            syncReceived.set(pending)
+            syncReceivedLatch.countDown()
         }
 
         override fun onLocked() {
@@ -789,6 +811,168 @@ class LanTransferRegressionTest {
             }
         } finally {
             instrumentation.runOnMainSync { screen.finish() }
+        }
+    }
+
+    @Test
+    fun servesProfileSyncRoutesSealsTokensAndRoundTripsOverlaySnippet() {
+        val listener = RecordingListener()
+        val sealKey = ByteArray(16) { (it + 3).toByte() }
+        val secretSentinel = "github_pat_11ANDROID_TEST_SENTINEL_777"
+        val source = GitHubSource("georgebuilds", "home-config", "main", "fleet.json")
+        val officeIdentity = DeviceIdentity("office", "lushan")
+        val officeOverlay = DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch(theme = HomeTheme.GLADE))
+        val fleetDoc = FleetDocument(
+            meta = ProfileMeta(name = "household", revision = "2026-12-18.1"),
+            base = HomeProfile(order = listOf("pkg:example.tv")),
+            devices = listOf(officeOverlay),
+        )
+        val overridePatch = ProfilePatch(theme = HomeTheme.HEARTH)
+        val remoteBytes = LayoutProfile.encode(
+            fleetDoc.copy(devices = listOf(officeOverlay.copy(set = ProfilePatch(theme = HomeTheme.HEARTH)))),
+        )
+        var unsealedOnTest: String? = null
+        val handler = ProfileSyncLanHandler(
+            readSnapshot = {
+                SyncUiSnapshot(
+                    config = ProfileSyncConfig(enabled = true, source = source),
+                    status = ProfileSyncStatus(state = SyncStatusState.UP_TO_DATE, fingerprintShort = "3fa2c1d"),
+                    staged = null,
+                    hasStagedFile = false,
+                    invalidReason = null,
+                    applied = null,
+                )
+            },
+            readProtection = { SecretBox.ProtectionLevel.HARDWARE },
+            readSecret = { SecretBox.ReadResult.Absent },
+            readLayoutState = {
+                val slot = LayoutStore.StoredSlot(fleetDoc, overridePatch)
+                LayoutStore.State(slot.effective(officeIdentity), null, slot, null, officeIdentity)
+            },
+            fetchRemote = { _, secret ->
+                unsealedOnTest = secret?.reveal()
+                ProviderStep.Fetched(remoteBytes, Validators(blobId = GitBlob.sha1(remoteBytes)))
+            },
+            evaluateDiff = { _, _ -> SyncTestDiff(listOf("Theme: Glade -> Hearth"), 0) },
+            triggerSyncNow = {
+                SyncUiSnapshot(
+                    config = ProfileSyncConfig(enabled = true, source = source),
+                    status = ProfileSyncStatus(state = SyncStatusState.UP_TO_DATE, fingerprintShort = "3fa2c1d"),
+                    staged = null,
+                    hasStagedFile = false,
+                    invalidReason = null,
+                    applied = null,
+                )
+            },
+            performDisconnect = { true },
+            hasLocalNetworkPermission = { true },
+            allowDebugLoopback = true,
+        )
+
+        val server = LanTransferServer(
+            bindAddress = LanTransferServer.IPV4_LOOPBACK,
+            credentials = creds,
+            webTokens = webTokens,
+            enableDebugLoopbackBridge = true,
+            exportProfile = { LayoutProfile.encode(storedProfile) },
+            parseProfile = { LayoutProfile.read(ByteArrayInputStream(it)) },
+            editorModel = { sampleModel },
+            listener = listener,
+            sealKey = sealKey,
+            initialTab = "sync",
+            profileSyncHandler = handler,
+        ).apply { start() }
+        try {
+            assertTrue(server.qrUrl.endsWith("#tab=sync&k=${SyncSeal.encodeKey(sealKey)}"))
+            assertTrue(QrCode.encodeByteModeM(server.qrUrl).size >= 37)
+
+            val base = "http://127.0.0.1:${server.port}"
+            val (stateCode, statePair) = httpGet("$base/t/${creds.token}/profile-sync.json")
+            assertEquals(200, stateCode)
+            assertFalse(statePair.second.contains(secretSentinel))
+            val stateObj = JSONObject(statePair.second)
+            assertTrue(stateObj.getBoolean("sealing"))
+            val snippet = stateObj.getString("overlaySnippet")
+
+            // Round-trip the generated overlay snippet through LayoutProfile.read and ProfileSyncReconciler.
+            val updatedFleetJson = JSONObject(LayoutProfile.encode(fleetDoc).toString(Charsets.UTF_8))
+                .put("devices", org.json.JSONArray().put(JSONObject(snippet)))
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+            val parsedFleet = LayoutProfile.read(ByteArrayInputStream(updatedFleetJson)).toFleetDocument()
+            val decision = ProfileSyncReconciler.decide(
+                mode = ProfileSyncMode.AUTO,
+                ledger = SyncLedger(GitBlob.sha1("old".toByteArray()), null, source.identity()),
+                currentDoc = fleetDoc,
+                currentOverride = overridePatch,
+                remoteDoc = parsedFleet,
+                remoteFingerprint = GitBlob.sha1(updatedFleetJson),
+                identity = officeIdentity,
+                emptyHome = false,
+                panelSourcesChanged = false,
+                holds = SyncHolds(),
+                sourceIdentity = source.identity(),
+            )
+            assertTrue(decision is ReconcileDecision.AutoApply)
+            assertTrue((decision as ReconcileDecision.AutoApply).prunedOverride.isEmpty)
+
+            val sealed = SyncSeal.sealText(sealKey, SyncSeal.newNonce(), secretSentinel.toByteArray(Charsets.UTF_8))
+            val testPayload = JSONObject()
+                .put(
+                    "source",
+                    JSONObject()
+                        .put("kind", "github")
+                        .put("owner", "georgebuilds")
+                        .put("repo", "home-config")
+                        .put("ref", "main")
+                        .put("path", "fleet.json"),
+                )
+                .put("credential", JSONObject().put("action", "replace").put("sealed", sealed))
+                .put("tvName", "office")
+                .toString()
+            val (testCode, testPair) = httpPost(
+                "$base/t/${creds.token}/profile-sync/test",
+                testPayload,
+                "application/json",
+                mapOf("Origin" to base, "Sec-Fetch-Site" to "same-origin"),
+            )
+            assertEquals(200, testCode)
+            assertEquals(secretSentinel, unsealedOnTest)
+            assertFalse(testPair.second.contains(secretSentinel))
+            assertTrue(JSONObject(testPair.second).getBoolean("ok"))
+
+            val savePayload = JSONObject()
+                .put("enabled", true)
+                .put("mode", "auto")
+                .put("intervalMinutes", 15)
+                .put(
+                    "source",
+                    JSONObject()
+                        .put("kind", "github")
+                        .put("owner", "georgebuilds")
+                        .put("repo", "home-config")
+                        .put("ref", "main")
+                        .put("path", "fleet.json"),
+                )
+                .put("credential", JSONObject().put("action", "replace").put("sealed", sealed))
+                .put("tvName", "office")
+                .toString()
+            val (saveCode, savePair) = httpPost(
+                "$base/t/${creds.token}/profile-sync/save",
+                savePayload,
+                "application/json",
+                mapOf("Origin" to base, "Sec-Fetch-Site" to "same-origin"),
+            )
+            assertEquals(200, saveCode)
+            assertFalse(savePair.second.contains(secretSentinel))
+            assertTrue(listener.syncReceivedLatch.await(5, TimeUnit.SECONDS))
+            val pending = listener.syncReceived.get()
+            assertNotNull(pending)
+            assertEquals(secretSentinel, pending!!.secret?.reveal())
+            pending.wipe()
+            assertSocketClosed(server.port, "Server should close immediately after profile-sync/save handoff")
+        } finally {
+            server.close()
         }
     }
 }

@@ -376,12 +376,18 @@ internal class LayoutStore(
         ledger: AppliedRemote,
         status: ProfileSyncStatus? = null,
         clearStaged: Boolean = true,
+        restoreTvName: Boolean = false,
+        previousTvName: String? = null,
     ): Result = transaction {
         val current = read()
         val identity = identityPrefs.identity()
         if (current.active != expectedActiveSlot) return@transaction Result.CHANGED
         val nextSlot = StoredSlot(remoteDoc, nextOverride)
-        val nextUndo = UndoEntry(current.active)
+        val nextUndo = UndoEntry(
+            slot = current.active,
+            restoreTvName = restoreTvName,
+            previousTvName = previousTvName,
+        )
         val ok = write(
             next = Snapshot(nextSlot, nextUndo),
             identity = identity,

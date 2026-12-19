@@ -50,14 +50,20 @@ object SyncSeal {
         return if (encoder.encodeToString(key) == text) key else null
     }
 
-    /** The URL fragment body, `k=<key>`, appended to the QR URL after `#`. */
-    fun fragment(key: ByteArray) = FRAGMENT_PREFIX + encodeKey(key)
+    /** The URL fragment body, `k=<key>` or `tab=<initialTab>&k=<key>`, appended to the QR URL after `#`. */
+    fun fragment(key: ByteArray, initialTab: String? = null): String =
+        if (initialTab == null) FRAGMENT_PREFIX + encodeKey(key)
+        else "tab=$initialTab&${FRAGMENT_PREFIX}${encodeKey(key)}"
 
-    /** Reads a key from `#k=<key>` or `k=<key>`, or returns null. */
+    /** Reads a key from `#k=<key>`, `k=<key>`, or `#tab=sync&k=<key>`, or returns null. */
     fun keyFromFragment(fragment: String): ByteArray? {
         val body = fragment.removePrefix("#")
-        if (!body.startsWith(FRAGMENT_PREFIX)) return null
-        return decodeKey(body.substring(FRAGMENT_PREFIX.length))
+        for (part in body.split('&')) {
+            if (part.startsWith(FRAGMENT_PREFIX)) {
+                return decodeKey(part.substring(FRAGMENT_PREFIX.length))
+            }
+        }
+        return null
     }
 
     fun seal(key: ByteArray, nonce: ByteArray, plaintext: ByteArray): ByteArray {

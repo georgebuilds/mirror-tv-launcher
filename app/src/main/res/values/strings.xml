@@ -202,4 +202,11 @@
     <string name="profile_sync_floor_wait">Just checked. Try Sync now again in a moment.</string>
     <string name="profile_sync_staged_missing">Staged update is no longer available. Choose Sync now to check again.</string>
     <string name="profile_sync_dismissed">Update skipped. Mirror will ask again when a newer commit arrives.</string>
+    <string name="profile_sync_connect_title">Connect Profile Sync</string>
+    <string name="profile_sync_connect_prompt">Connect this TV to %1$s?</string>
+    <string name="profile_sync_connect_cancelled">Profile Sync connection cancelled. Nothing changed.</string>
+    <string name="profile_sync_connect_applied">Profile Sync connected. Undo last change is in Layout profile.</string>
+    <string name="profile_sync_connect_saved_offline">Profile Sync saved for %1$s. Current Home layout kept until a valid profile is fetched.</string>
+    <string name="profile_sync_connect_fetch_failed">Could not fetch profile yet: %1$s Current Home layout will remain unchanged until a valid profile is fetched.</string>
+    <string name="profile_sync_token_keystore_failed">This TV could not protect a token. Use a public repo or an unauthenticated LAN source.</string>
 </resources>
