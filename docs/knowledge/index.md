@@ -8,4 +8,5 @@ description: "Mirror TV Launcher architecture, provenance, and offline layout pr
 
 - [Pilot design and provenance](pilot.md)
 - [Offline TV layout profiles](layout-profile.md)
+- [Profile Sync core domain and protocols](profile-sync.md)
 - [Activity log](log.md)

@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- Added the pure JVM **Profile Sync** core domain (`com.georgebuilds.tvhome.core.profilesync`) and shared `RemoteUrlPolicy` (also adopted by `PanelJson.source`) at 100% `:core` JaCoCo line and branch coverage: credential-free `SyncSource` models (`GitHub`, `GitLab`, `Http`), wipeable `SyncSecret` and `SyncRedaction`, `SyncSourceRules` with blob-URL parsing, pluggable `GitHubProvider`, two-step `GitLabProvider`, `HttpProvider`, and `SyncEngine`, `GitBlob` SHA-1 fingerprinting, `SyncSchedule` and `SyncBackoff` timing math, and QR-fragment `SyncSeal` Encrypt-then-MAC primitives with shared cross-runtime vectors in [Profile Sync core domain and protocols](profile-sync.md).
 - Added the root MIT `LICENSE`, scrubbed internal host, workflow, and private-only references across documentation, workflows, scripts, and landing copy, and prepared `georgebuilds/mirror-tv-launcher` for public release as an MIT-licensed Beta in [pilot architecture](pilot.md) and [offline layout profiles](layout-profile.md).
 
 ## 2026-12-16
