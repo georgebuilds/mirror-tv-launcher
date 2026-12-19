@@ -1,0 +1,9 @@
+{
+  "version": 2,
+  "order": [
+    "com.example.tv/com.example.tv.MainActivity"
+  ],
+  "theme": "spruce-night",
+  "colorMode": "dark",
+  "layout": "list"
+}

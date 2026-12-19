@@ -55,4 +55,16 @@ Across all profile versions, Mirror rejects any JSON object key outside `labels`
 - **TV UI (`THIS TV` in Layout profile)**: The **This TV name** row displays the active `tvName` or `Not set`. Pressing OK opens a picker populated with distinct `match.tvName` values from the active or staged fleet document plus `Not set`. Changing `tvName` re-resolves the active document locally through diff-aware **Preview layout**; applying arms Undo to restore both the prior profile slot and the previous `tvName`.
 - **Review header**: When previewing a fleet document, **Preview layout** displays fleet provenance lines at the top of the review (`Profile: <name>, revision <before> -> <after>`, `This TV: <id> (matched by ...)`, `Other TVs in this file: ...`, and `Saved to: <id> overlay` or `Saved to: profile`).
 
+## Published v4 JSON Schema and CI corpus parity
+
+Mirror publishes a canonical Draft 2020-12 JSON Schema covering profile versions 1 through 4:
+
+- **Published `$schema` URL**: `https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json`
+- **Canonical source and Pages copy**: [mirror-profile.v4.json](schema/mirror-profile.v4.json) is kept byte-for-byte identical to `landing/schema/mirror-profile.v4.json`, which GitHub Pages serves directly at the immutable versioned URL.
+- **Shared valid and invalid fixture corpus**: `docs/knowledge/schema/fixtures/valid/` and `docs/knowledge/schema/fixtures/invalid/` exercise version gating (v1 through v4), `pkg:` targets, `newApps`, `$schema`, `meta`, `devices` overlays, LAN panels, `ambient`, and the case-insensitive credential-key guard.
+- **Dual CI verification**:
+  - `scripts/validate-profile-schema.py` (run in `.github/workflows/pages.yml` with `python3-jsonschema` `Draft202012Validator` and in `.github/workflows/pilot.yml`) asserts byte-for-byte equality between the canonical and published schema files, validates the schema structure, and verifies that every `valid/` fixture (plus [mirror-v3.json](fixtures/mirror-v3.json)) passes while every `invalid/` fixture fails.
+  - `SchemaCorpusParityTest` in `app/src/androidTest` loads the exact same `docs/knowledge/schema/fixtures/` corpus from instrumentation assets and verifies that `LayoutProfile.read()` produces identical accept/reject verdicts (plus canonical round-trip equality for valid fixtures).
+- **Parser-only invariants**: Constraints that JSON Schema 2020-12 cannot express directly (512 KiB file cap, duplicate JSON key rejection, `checkStrings` raw escape validation, exact integer token syntax, Kotlin UTF-16 code-unit lengths and Unicode `Cf`/`Cs` filtering, cross-list `hidden`/`shown` and `pkg:` conflicts, unique `devices[].id` and `panels[].id`, and `PanelJson.source` `.`/`..` path segment rejection) are documented in the schema's `$comment` notes and enforced in `SchemaCorpusParityTest` and `LayoutProfileRegressionTest`.
+
 See [offline TV layout profiles](layout-profile.md) and [pilot design and provenance](pilot.md) for the surrounding launcher architecture.

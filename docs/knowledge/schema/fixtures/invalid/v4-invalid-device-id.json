@@ -1,0 +1,13 @@
+{
+  "version": 4,
+  "order": [],
+  "devices": [
+    {
+      "id": "Office_TV",
+      "match": {
+        "tvName": "office"
+      },
+      "set": {}
+    }
+  ]
+}

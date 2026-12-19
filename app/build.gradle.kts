@@ -29,6 +29,7 @@ android {
     }
     sourceSets {
         getByName("androidTest").assets.directories.add(rootProject.file("docs/knowledge/fixtures").path)
+        getByName("androidTest").assets.directories.add(rootProject.file("docs/knowledge/schema").path)
     }
 }
 dependencies {

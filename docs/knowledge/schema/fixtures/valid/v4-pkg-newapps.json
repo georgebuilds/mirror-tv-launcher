@@ -1,0 +1,24 @@
+{
+  "version": 4,
+  "order": [
+    "pkg:com.example.stream",
+    "pkg:com.example.music",
+    "input:com.example.tv/.Hdmi1/HW1"
+  ],
+  "hidden": [
+    "pkg:com.example.promo"
+  ],
+  "shown": [
+    "pkg:com.example.stream",
+    "com.example.utility/com.example.utility.LauncherActivity"
+  ],
+  "labels": {
+    "pkg:com.example.stream": "Stream",
+    "input:com.example.tv/.Hdmi1/HW1": "Console"
+  },
+  "newApps": {
+    "tv": "hide",
+    "standard": "show",
+    "position": "start"
+  }
+}

@@ -35,6 +35,8 @@ jobs:
           fail_ci_if_error: false
       - name: Inspect debug and release APKs
         run: python3 scripts/check-variant-apks.py
+      - name: Validate profile JSON Schema and fixture corpus
+        run: python3 scripts/validate-profile-schema.py
       - name: Verify knowledge
         run: |
           curl --fail --silent --show-error --location https://github.com/georgebuilds/knopher/releases/download/v0.2.1/knopher_0.2.1_linux_amd64.tar.gz -o "$RUNNER_TEMP/knopher.tar.gz"
