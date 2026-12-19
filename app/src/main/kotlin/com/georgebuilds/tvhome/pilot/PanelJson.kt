@@ -2,6 +2,7 @@ package com.georgebuilds.tvhome.pilot
 
 import android.util.JsonReader
 import android.util.JsonToken
+import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelTemplate
 import com.georgebuilds.tvhome.core.RemoteUrlPolicy
@@ -29,6 +30,7 @@ internal object PanelJson {
         reader.beginObject()
         while (reader.hasNext()) {
             val name = reader.nextName()
+            require(!FleetProfile.isCredentialKey(name)) { "Credential fields are not allowed in profile files." }
             require(name in names && name !in result) { "Unknown or duplicate panel field." }
             require(reader.peek() == if (name == numeric) JsonToken.NUMBER else JsonToken.STRING)
             result[name] = reader.nextString()

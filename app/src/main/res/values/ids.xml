@@ -25,4 +25,5 @@
     <item name="profile_rest_now" type="id" />
     <item name="profile_ambient_timer" type="id" />
     <item name="profile_ambient_display" type="id" />
+    <item name="profile_this_tv_name" type="id" />
 </resources>
