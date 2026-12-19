@@ -73,3 +73,31 @@ Because the **Edit on your phone** LAN page is served over plain HTTP, browsers 
 - Authentication tag: `HMAC-SHA256(key, "mac" || nonce || ciphertext)`, verified in constant time with `MessageDigest.isEqual()`.
 - `SyncSeal.unsealSecret()` decodes strict UTF-8 directly into a `SyncSecret` and wipes intermediate buffers.
 - Deterministic cross-runtime test vectors live in `core/src/test/resources/profilesync/seal-vectors.tsv` so the browser JavaScript implementation can verify byte-identical sealing and unsealing.
+
+## Device-local credential storage (`SecretBox`)
+
+`:app` stores read-only sync tokens strictly device-local in `SecretBox` with zero added runtime dependencies:
+
+- Lazily generates an AndroidKeyStore AES-256 GCM key (`alias = "mirror.sync.credential.v1"`, `PURPOSE_ENCRYPT | PURPOSE_DECRYPT`, `BLOCK_MODE_GCM`, `ENCRYPTION_PADDING_NONE`, randomized encryption enabled, with no user-authentication or lock-screen requirement so lockscreen-free TVs work reliably).
+- Encrypts with `AES/GCM/NoPadding`, provider-generated 12-byte IV, 128-bit authentication tag, and GCM AAD bound to `"mirror-sync-v1|" + sourceIdentity` (`SyncSource.credentialScope()`) so ciphertext cannot be replayed against a different source.
+- Writes `0x01 || iv (12 bytes) || ciphertext+tag` atomically via `android.util.AtomicFile` to `noBackupFilesDir/sync/credential.bin` with private `0600` file mode inside a `0700` directory.
+- Decrypts into a strict UTF-8 `CharArray` wrapped in `SyncSecret` and wipes intermediate plaintext, IV, and ciphertext byte buffers.
+- Reports `ProtectionLevel` (`HARDWARE`, `SOFTWARE`, or `UNKNOWN`) using `KeyInfo.securityLevel` on API 31+ (`TRUSTED_ENVIRONMENT`, `STRONGBOX`, `SOFTWARE`) and `KeyInfo.isInsideSecureHardware` on API 26 to 30.
+- Enforces zero plaintext fallback: key-generation failures return `SaveResult.KeyUnavailable` without writing anything, and decryption failures (missing alias, invalidated key, AAD mismatch, or corrupt blob) delete both `credential.bin` and the Keystore alias and return `ReadResult.NeedsReentry`. `clear()` deletes both the blob file and Keystore alias.
+
+## Device-local config store and hardened backup rules
+
+`ProfileSyncConfigStore` isolates non-secret sync configuration from `HomeProfile` and `LayoutStore`:
+
+- Persists JSON schema version `1` (`v`, `enabled`, `mode`, `intervalMinutes`, `source`, `credential`) in dedicated SharedPreferences `"sync"`. Credential metadata records only `state` (`none`, `stored`, `needs_reentry`), prefix-detected `kind`, and `savedAt`, never any characters of the token. Corrupt payloads or unsupported schema versions degrade safely to an unconfigured default.
+- Manages the staged remote profile body at `noBackupFilesDir/sync/staged.json` with atomic temp-file fsync+rename writes, 512 KiB (`SyncHttp.MAX_BYTES`) enforcement on both write and read, and clean removal.
+- Both `app/src/main/res/xml/pilot_data_extraction.xml` (`<cloud-backup>` and `<device-transfer>`) and `app/src/main/res/xml/pilot_backup_rules.xml` (`android:fullBackupContent`) exclude `sharedpref`, `file`, `database`, `root`, and `external` alongside `android:allowBackup="false"`. `scripts/check-variant-apks.py` asserts these packaged backup exclusion rules and the exact `{INTERNET, ACCESS_LOCAL_NETWORK}` permission set across all four debug and release APKs.
+
+## OkHttp sync transport (`OkHttpSyncTransport`)
+
+`OkHttpSyncTransport` bridges `:core`'s `SyncEngine` to OkHttp 5.3.2 without adding dependencies or `android.util.Log` calls:
+
+- Uses a dedicated `OkHttpClient` with `followRedirects(false)`, `followSslRedirects(false)`, `retryOnConnectionFailure(false)`, 5 s connect / 10 s read / 15 s call timeouts, `ConnectionPool(0, 1, SECONDS)`, no disk cache, and no logging interceptors.
+- Routes RFC 1918 LAN targets and loopback directly via `Proxy.NO_PROXY`, while delegating public HTTPS hosts to the system `ProxySelector`.
+- Enforces the 512 KiB body cap on `200` responses via `Content-Length` and streaming `source.request(MAX_BYTES + 1L)` after OkHttp's transparent gzip decompression. Non-200 and `HEAD` responses never read or retain server response bodies.
+- Maps transport failures cleanly to `SyncError.Timeout`, `SyncError.Offline`, and `SyncError.TooLarge` via `SyncTransportFailure` without capturing raw exception text or server bodies, and supports immediate per-call cancellation (`CancellationHandle`) as well as `cancelAll()` for screen-off and disconnect flows.

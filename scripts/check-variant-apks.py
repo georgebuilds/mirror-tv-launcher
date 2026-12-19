@@ -16,22 +16,65 @@ VARIANTS = (
 )
 
 
-def extract_queries_block(manifest_tree: str) -> str:
-    lines = manifest_tree.splitlines()
+def extract_element_block(xml_tree: str, element_name: str) -> str:
+    lines = xml_tree.splitlines()
     start = None
     indent = 0
+    marker = f"E: {element_name}"
     for idx, line in enumerate(lines):
-        if "E: queries" in line:
+        stripped = line.lstrip(" ")
+        if stripped == marker or stripped.startswith(f"{marker} "):
             start = idx
-            indent = len(line) - len(line.lstrip(" "))
+            indent = len(line) - len(stripped)
             break
-    assert start is not None, "Merged manifest is missing <queries>"
+    assert start is not None, f"XML tree is missing <{element_name}>"
     block = [lines[start]]
     for line in lines[start + 1 :]:
         if line.strip() and (len(line) - len(line.lstrip(" "))) <= indent:
             break
         block.append(line)
     return "\n".join(block)
+
+
+def extract_exclude_rules(block: str) -> set[tuple[str, str]]:
+    lines = block.splitlines()
+    rules: set[tuple[str, str]] = set()
+    idx = 0
+    while idx < len(lines):
+        stripped = lines[idx].lstrip(" ")
+        assert not (stripped == "E: include" or stripped.startswith("E: include ")), (
+            f"Unexpected <include> in backup rule block:\n{block}"
+        )
+        if stripped == "E: exclude" or stripped.startswith("E: exclude "):
+            exclude_indent = len(lines[idx]) - len(stripped)
+            domain = None
+            path = None
+            idx += 1
+            while idx < len(lines):
+                line = lines[idx]
+                if line.strip() and (len(line) - len(line.lstrip(" "))) <= exclude_indent:
+                    break
+                domain_match = re.search(r'A:\s+(?:android:)?domain(?:\([^)]*\))?="([^"]+)"', line)
+                if domain_match:
+                    domain = domain_match.group(1)
+                path_match = re.search(r'A:\s+(?:android:)?path(?:\([^)]*\))?="([^"]+)"', line)
+                if path_match:
+                    path = path_match.group(1)
+                idx += 1
+            assert domain is not None and path is not None, f"Incomplete <exclude> rule in:\n{block}"
+            rules.add((domain, path))
+            continue
+        idx += 1
+    return rules
+
+
+REQUIRED_BACKUP_EXCLUDES = {
+    ("sharedpref", "."),
+    ("file", "."),
+    ("database", "."),
+    ("root", "."),
+    ("external", "."),
+}
 
 
 for flavor, build_type, apk in VARIANTS:
@@ -45,7 +88,7 @@ for flavor, build_type, apk in VARIANTS:
     for category in ("DEFAULT", "HOME", "LEANBACK_LAUNCHER"):
         assert f'"android.intent.category.{category}"' in manifest, f"{apk}: missing category {category}"
 
-    queries = extract_queries_block(manifest)
+    queries = extract_element_block(manifest, "queries")
     for required_query in (
         '"android.intent.action.MAIN"',
         '"android.intent.category.HOME"',
@@ -76,6 +119,30 @@ for flavor, build_type, apk in VARIANTS:
 
     resources = dump("--values", "resources", apk)
     dex_text = dex.decode("latin1")
+
+    assert re.search(r"android:allowBackup\(.*?\)=\(type 0x12\)0x0$", manifest, re.MULTILINE), (
+        f"{apk}: expected android:allowBackup=false in merged manifest"
+    )
+    for attr_name, res_name, sections in (
+        ("dataExtractionRules", "pilot_data_extraction", ("cloud-backup", "device-transfer")),
+        ("fullBackupContent", "pilot_backup_rules", ("full-backup-content",)),
+    ):
+        attr_match = re.search(rf"android:{attr_name}\(.*?\)=@(0x[0-9a-fA-F]+)$", manifest, re.MULTILINE)
+        assert attr_match is not None, f"{apk}: merged manifest is missing android:{attr_name}"
+        res_id = attr_match.group(1).lower()
+        res_match = re.search(
+            rf"resource\s+{re.escape(res_id)}\s+com\.georgebuilds\.tvhome\.pilot:xml/{res_name}:.*\n\s+\(string8\) \"([^\"]+)\"",
+            resources,
+            re.IGNORECASE,
+        )
+        assert res_match is not None, f"{apk}: missing packaged xml/{res_name} matching {res_id}"
+        xml_tree = dump("xmltree", apk, res_match.group(1))
+        for section in sections:
+            block = extract_element_block(xml_tree, section)
+            excludes = extract_exclude_rules(block)
+            assert REQUIRED_BACKUP_EXCLUDES.issubset(excludes), (
+                f"{apk}: xml/{res_name} <{section}> missing required excludes; found {excludes}"
+            )
 
     service_xml_match = re.search(
         r"com\.georgebuilds\.tvhome\.pilot:xml/home_button_service:.*\n\s+\(string8\) \"([^\"]+)\"",
