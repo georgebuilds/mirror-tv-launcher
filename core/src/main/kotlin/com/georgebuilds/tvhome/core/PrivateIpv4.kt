@@ -6,18 +6,21 @@ object PrivateIpv4 {
         if (parts.size != 4) return null
         val octets = ByteArray(4)
         for (i in 0 until 4) {
-            val part = parts[i]
-            if (part.isEmpty() || part.length > 3) return null
-            if (part.length > 1 && part[0] == '0') return null
-            var value = 0
-            for (ch in part) {
-                if (ch !in '0'..'9') return null
-                value = value * 10 + (ch - '0')
-            }
-            if (value > 255) return null
-            octets[i] = value.toByte()
+            octets[i] = (octet(parts[i]) ?: return null).toByte()
         }
         return octets
+    }
+
+    /** One canonical decimal octet: 0-255 without a sign, leading zeros or other characters. */
+    fun octet(part: String): Int? {
+        if (part.isEmpty() || part.length > 3) return null
+        if (part.length > 1 && part[0] == '0') return null
+        var value = 0
+        for (ch in part) {
+            if (ch !in '0'..'9') return null
+            value = value * 10 + (ch - '0')
+        }
+        return if (value > 255) null else value
     }
 
     fun isRfc1918(octets: ByteArray): Boolean {

@@ -4,8 +4,8 @@ import android.util.JsonReader
 import android.util.JsonToken
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelTemplate
+import com.georgebuilds.tvhome.core.RemoteUrlPolicy
 import org.json.JSONObject
-import java.net.URI
 import java.nio.ByteBuffer
 
 internal sealed interface PanelItem {
@@ -16,32 +16,13 @@ internal sealed interface PanelItem {
 internal object PanelJson {
     const val MAX_BYTES = 16 * 1024
     private val idPattern = Regex("[a-z][a-z0-9-]{0,31}")
-    private val pathPattern = Regex("(/[a-zA-Z0-9._~-]+)*/?")
 
     fun document(panel: HookPanel) = JSONObject()
         .put("id", panel.id).put("title", panel.title).put("template", panel.template.value)
         .put("source", panel.source).put("refreshSeconds", panel.refreshSeconds)
 
-    // A numeric canonical host never needs DNS. Restrict the URL grammar before handing it to HTTP.
-    fun source(value: String): String {
-        require(value.length <= 180)
-        val uri = URI(value)
-        val host = requireNotNull(uri.host)
-        val octets = host.split('.').map {
-            val n = it.toIntOrNull()
-            require(n != null && n in 0..255 && n.toString() == it)
-            n
-        }
-        require(octets.size == 4 && (octets[0] == 10 || octets.take(2) == listOf(192, 168) ||
-            (octets[0] == 172 && octets[1] in 16..31))) { "Use a private IPv4 address." }
-        require(uri.scheme in setOf("http", "https") && (uri.port == -1 || uri.port in 1..65535))
-        val authority = if (uri.port == -1) host else "$host:${uri.port}"
-        require(uri.rawAuthority == authority && uri.rawQuery == null && uri.rawFragment == null &&
-            uri.rawPath.matches(pathPattern) && uri.rawPath.split('/').none { it == "." || it == ".." }) {
-            "Use a plain LAN endpoint without credentials, query or fragment."
-        }
-        return value
-    }
+    // A numeric canonical host never needs DNS. The shared policy restricts the URL grammar before HTTP.
+    fun source(value: String): String = RemoteUrlPolicy.panelSource(value)
 
     private fun fields(reader: JsonReader, names: Set<String>, numeric: String? = null): Map<String, String> {
         val result = mutableMapOf<String, String>()
