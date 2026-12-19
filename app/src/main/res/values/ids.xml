@@ -26,4 +26,14 @@
     <item name="profile_ambient_timer" type="id" />
     <item name="profile_ambient_display" type="id" />
     <item name="profile_this_tv_name" type="id" />
+    <item name="home_profile_sync_hint" type="id" />
+    <item name="profile_sync_source" type="id" />
+    <item name="profile_sync_status" type="id" />
+    <item name="profile_sync_now" type="id" />
+    <item name="profile_sync_review" type="id" />
+    <item name="profile_sync_unsynced" type="id" />
+    <item name="profile_sync_mode" type="id" />
+    <item name="profile_sync_interval" type="id" />
+    <item name="profile_sync_pause" type="id" />
+    <item name="profile_sync_disconnect" type="id" />
 </resources>

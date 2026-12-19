@@ -1,0 +1,55 @@
+package com.georgebuilds.tvhome.pilot
+
+import com.georgebuilds.tvhome.core.profilesync.GitHubSource
+import com.georgebuilds.tvhome.core.profilesync.GitLabSource
+import com.georgebuilds.tvhome.core.profilesync.HttpAuth
+import com.georgebuilds.tvhome.core.profilesync.HttpSource
+import com.georgebuilds.tvhome.core.profilesync.SyncError
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ProfileSyncCoordinatorHelperTest {
+    @Test fun requiresLocalNetworkPermissionOnlyForPrivateHttpSources() {
+        assertFalse(ProfileSyncCoordinator.requiresLocalNetworkPermission(GitHubSource("o", "r", "main", "p.json")))
+        assertFalse(ProfileSyncCoordinator.requiresLocalNetworkPermission(GitLabSource(project = "g/p", ref = "main", path = "p.json")))
+        assertFalse(ProfileSyncCoordinator.requiresLocalNetworkPermission(HttpSource("https://example.test/p.json")))
+        assertFalse(ProfileSyncCoordinator.requiresLocalNetworkPermission(HttpSource("https://192.168.0.201:8789/p.json")))
+        assertFalse(ProfileSyncCoordinator.requiresLocalNetworkPermission(HttpSource("http://127.0.0.1:8789/p.json")))
+        assertTrue(ProfileSyncCoordinator.requiresLocalNetworkPermission(HttpSource("http://192.168.0.201:8789/p.json", HttpAuth.None)))
+        assertTrue(ProfileSyncCoordinator.requiresLocalNetworkPermission(HttpSource("http://10.0.2.2:8080/p.json", HttpAuth.None)))
+        assertTrue(ProfileSyncCoordinator.requiresLocalNetworkPermission(HttpSource("http://172.16.1.5/p.json", HttpAuth.None)))
+    }
+
+    @Test fun mapsAllSyncErrorsAndProviderShortNames() {
+        assertEquals("GitHub", ProfileSyncCoordinator.providerShortName(GitHubSource("o", "r", "main", "p.json")))
+        assertEquals("GitLab", ProfileSyncCoordinator.providerShortName(GitLabSource(project = "g/p", ref = "main", path = "p.json")))
+        assertEquals("URL", ProfileSyncCoordinator.providerShortName(HttpSource("https://example.test/p.json")))
+
+        assertEquals(SyncStatusState.OFFLINE to SyncErrorCode.OFFLINE, ProfileSyncCoordinator.mapError(SyncError.Offline))
+        assertEquals(SyncStatusState.OFFLINE to SyncErrorCode.TIMEOUT, ProfileSyncCoordinator.mapError(SyncError.Timeout))
+        assertEquals(SyncStatusState.OFFLINE to SyncErrorCode.SERVER, ProfileSyncCoordinator.mapError(SyncError.Server(503)))
+        assertEquals(SyncStatusState.OFFLINE to SyncErrorCode.RATE_LIMITED, ProfileSyncCoordinator.mapError(SyncError.RateLimited(1_000L)))
+        assertEquals(SyncStatusState.NEEDS_ACTION to SyncErrorCode.AUTH_401, ProfileSyncCoordinator.mapError(SyncError.Auth(401)))
+        assertEquals(SyncStatusState.NEEDS_ACTION to SyncErrorCode.AUTH_403, ProfileSyncCoordinator.mapError(SyncError.Auth(403)))
+        assertEquals(SyncStatusState.NEEDS_ACTION to SyncErrorCode.NOT_FOUND, ProfileSyncCoordinator.mapError(SyncError.NotFound))
+        assertEquals(SyncStatusState.NEEDS_ACTION to SyncErrorCode.REDIRECTED, ProfileSyncCoordinator.mapError(SyncError.Redirected(301)))
+        assertEquals(SyncStatusState.NEEDS_ACTION to SyncErrorCode.NEEDS_CREDENTIAL, ProfileSyncCoordinator.mapError(SyncError.NeedsCredential))
+        assertEquals(SyncStatusState.INVALID to SyncErrorCode.TOO_LARGE, ProfileSyncCoordinator.mapError(SyncError.TooLarge))
+        assertEquals(SyncStatusState.INVALID to SyncErrorCode.INVALID, ProfileSyncCoordinator.mapError(SyncError.Invalid("Unknown theme.")))
+
+        for (state in SyncStatusState.entries) {
+            assertEquals(state, SyncStatusState.of(state.value))
+        }
+        assertNull(SyncStatusState.of("bogus"))
+        assertNull(SyncStatusState.of(null))
+
+        for (code in SyncErrorCode.entries) {
+            assertEquals(code, SyncErrorCode.of(code.value))
+        }
+        assertNull(SyncErrorCode.of("bogus"))
+        assertNull(SyncErrorCode.of(null))
+    }
+}

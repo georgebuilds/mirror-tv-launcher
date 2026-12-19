@@ -48,18 +48,27 @@ import com.georgebuilds.tvhome.core.LabelsDiff
 import com.georgebuilds.tvhome.core.NativeSetupTarget
 import com.georgebuilds.tvhome.core.NewAppVisibility
 import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.ProfilePatch
 import com.georgebuilds.tvhome.core.ResolvedKeys
 import com.georgebuilds.tvhome.core.SessionUndo
 import com.georgebuilds.tvhome.core.ShownAppsDiff
 import com.georgebuilds.tvhome.core.TargetId
 import com.georgebuilds.tvhome.core.WebThemeTokens
+import com.georgebuilds.tvhome.core.profilesync.ConflictChoice
+import com.georgebuilds.tvhome.core.profilesync.GitBlob
+import com.georgebuilds.tvhome.core.profilesync.ProfileSyncReconciler
+import com.georgebuilds.tvhome.core.profilesync.StageReason
+import com.georgebuilds.tvhome.core.profilesync.SyncSchedule
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.util.Date
 import java.util.concurrent.Executors
 
 class ProfileScreen : Activity() {
     private val store by lazy { LayoutStore(this) }
+    private val syncConfigStore by lazy { ProfileSyncConfigStore(this) }
+    private val syncCoordinator by lazy { ProfileSyncCoordinator.get(this) }
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var root: LinearLayout
     private lateinit var titleView: TextView
@@ -72,14 +81,19 @@ class ProfileScreen : Activity() {
     private var currentProfile = HomeProfile()
     private var currentUndo: HomeProfile? = null
     private var currentDocument = FleetDocument()
+    private var currentOverride = ProfilePatch.EMPTY
     private var currentIdentity = DeviceIdentity(null, Build.DEVICE.orEmpty())
     private var currentHomeSnapshot = HomeSnapshot(HomeResolution.Unknown, HomeRoleState.UNAVAILABLE, false)
+    private var currentSync = SyncUiSnapshot(ProfileSyncConfig(), ProfileSyncStatus(), null, false, null, null)
+    private var currentStagedDocument: FleetDocument? = null
     private var sessionStart: HomeProfile? = null
     private var sessionStartSlot: LayoutStore.StoredSlot? = null
     private var sessionUndo: HomeProfile? = null
     private var sessionUndoEntry: LayoutStore.UndoEntry? = null
     private var reviewDialog: AlertDialog? = null
+    private var inlineSeeOnHomeButton: Button? = null
     private var tvNameDialog: AlertDialog? = null
+    private var syncActionDialog: AlertDialog? = null
     private var homeDialog: Dialog? = null
     private var lanTransferDialog: LanTransferDialog? = null
     private var pendingStatusMessage: String? = null
@@ -89,17 +103,37 @@ class ProfileScreen : Activity() {
     /** Phone edits that were previewed and not applied. Kept in memory until this screen closes. */
     private var phoneDraft: PhoneDraft? = null
     private var unregisterAlternateObserver: (() -> Unit)? = null
+    private var unregisterSyncListener: (() -> Unit)? = null
+    private var syncStatusView: TextView? = null
     internal var tvInputDataSource: TvInputDataSource = defaultTvInputDataSource(this)
     internal val statusText: String get() = status.text.toString()
+    internal val syncStatusText: String get() = syncStatusView?.text?.toString().orEmpty()
     internal val isBusy: Boolean get() = busy
     internal val isReviewShowing: Boolean get() = reviewDialog?.isShowing == true
     internal val currentTvName: String? get() = currentIdentity.tvName
     private val debugTransfer get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
+    private val syncListener = object : ProfileSyncCoordinator.Listener {
+        override fun onSyncStateChanged() {
+            if (!isFinishing && !isDestroyed && !busy &&
+                lanTransferDialog == null && reviewDialog == null &&
+                syncActionDialog == null && tvNameDialog == null
+            ) {
+                refreshStateQuietly()
+            }
+        }
+    }
+
     private sealed interface ReviewTarget {
         data class Import(val imported: ProfileImport) : ReviewTarget
         data object Reset : ReviewTarget
         data class TvNameChange(val newTvName: String?) : ReviewTarget
+        data class SyncStaged(
+            val staged: StagedRemote,
+            val imported: ProfileImport,
+            val sourceLabel: String,
+            val providerName: String,
+        ) : ReviewTarget
     }
 
     private data class RowBinding(
@@ -555,9 +589,17 @@ class ProfileScreen : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (!busy && lanTransferDialog == null) runIo("Reading profiles…", { store.state() to probeHomeSnapshot() }) { (state, snapshot) ->
+        syncCoordinator.setProfileScreenResumed(true)
+        unregisterSyncListener?.invoke()
+        unregisterSyncListener = syncCoordinator.addListener(syncListener)
+        syncCoordinator.scheduleDebugSeedCheck()
+        if (!busy && lanTransferDialog == null) runIo("Reading profiles…", {
+            Triple(store.state(), probeHomeSnapshot(), loadSyncBundle())
+        }) { (state, snapshot, syncBundle) ->
             syncSession(state)
             currentHomeSnapshot = snapshot
+            currentSync = syncBundle.first
+            currentStagedDocument = syncBundle.second
             renderMenu()
             val pending = pendingStatusMessage
             pendingStatusMessage = null
@@ -569,11 +611,52 @@ class ProfileScreen : Activity() {
         }
     }
 
+    override fun onPause() {
+        unregisterSyncListener?.invoke()
+        unregisterSyncListener = null
+        syncCoordinator.setProfileScreenResumed(false)
+        super.onPause()
+    }
+
     override fun onStop() {
         stopLanTransfer()
         unregisterAlternateObserver?.invoke()
         unregisterAlternateObserver = null
         super.onStop()
+    }
+
+    private fun loadSyncBundle(): Pair<SyncUiSnapshot, FleetDocument?> {
+        val syncSnapshot = syncCoordinator.readSnapshot()
+        val stagedDoc = if (syncSnapshot.staged != null && syncSnapshot.hasStagedFile) {
+            syncCoordinator.readStagedImport()?.toFleetDocument()
+        } else {
+            null
+        }
+        return syncSnapshot to stagedDoc
+    }
+
+    private fun refreshStateQuietly() {
+        if (busy || isFinishing || isDestroyed) return
+        io.execute {
+            val result = runCatching {
+                Triple(store.state(), probeHomeSnapshot(), loadSyncBundle())
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || busy) return@runOnUiThread
+                result.onSuccess { (state, snapshot, syncBundle) ->
+                    syncSession(state)
+                    currentHomeSnapshot = snapshot
+                    currentSync = syncBundle.first
+                    currentStagedDocument = syncBundle.second
+                    renderMenu()
+                    if (status.text == getString(R.string.profile_sync_status_checking) &&
+                        currentSync.status.state != SyncStatusState.CHECKING
+                    ) {
+                        status.setText(R.string.profile_idle_hint)
+                    }
+                }
+            }
+        }
     }
 
     private fun syncSession(state: LayoutStore.State) {
@@ -590,6 +673,7 @@ class ProfileScreen : Activity() {
         currentProfile = state.active
         currentUndo = state.undo
         currentDocument = state.activeSlot.document
+        currentOverride = state.activeSlot.override
         currentIdentity = state.identity
     }
 
@@ -632,6 +716,7 @@ class ProfileScreen : Activity() {
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
+                maxWidth = (resources.displayMetrics.widthPixels * 0.52f).toInt()
                 gravity = Gravity.CENTER
                 setPadding(dp(12), dp(4), dp(12), dp(4))
             }
@@ -809,6 +894,96 @@ class ProfileScreen : Activity() {
             })
         }
 
+        addSectionHeader(getString(R.string.profile_sync_section), palette, topSpacing = 6)
+        addMenuRow(
+            id = ROW_SYNC_SOURCE,
+            label = getString(R.string.profile_sync_source),
+            valueText = currentSync.config.source?.label() ?: getString(R.string.profile_sync_not_set),
+            onActivate = ::openLanTransfer,
+            viewId = R.id.profile_sync_source,
+        )
+        val syncLine = TextView(this).apply {
+            id = R.id.profile_sync_status
+            text = formatSyncStatus(currentSync, currentDocument, currentIdentity)
+            textSize = 14f
+            setTextColor(palette.secondaryText)
+            isFocusable = false
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        syncStatusView = syncLine
+        menuContainer.addView(syncLine, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            topMargin = dp(2)
+            bottomMargin = dp(6)
+        })
+        if (currentSync.config.isConfigured) {
+            addMenuRow(
+                id = ROW_SYNC_NOW,
+                label = getString(R.string.profile_sync_now),
+                onActivate = ::triggerSyncNow,
+                viewId = R.id.profile_sync_now,
+            )
+            if (currentSync.staged != null && currentSync.hasStagedFile) {
+                addMenuRow(
+                    id = ROW_SYNC_REVIEW,
+                    label = getString(R.string.profile_sync_review),
+                    onActivate = ::openStagedReview,
+                    viewId = R.id.profile_sync_review,
+                )
+            }
+        }
+        if (!currentOverride.isEmpty) {
+            addMenuRow(
+                id = ROW_SYNC_UNSYNCED,
+                label = getString(R.string.profile_sync_unsynced),
+                valueText = "${currentOverride.keys.size} (${ProfileSyncReconciler.summarizeKeys(currentOverride.keys)})",
+                onActivate = ::openUnsyncedChangesDialog,
+                viewId = R.id.profile_sync_unsynced,
+            )
+        }
+        if (currentSync.config.isConfigured) {
+            addMenuRow(
+                id = ROW_SYNC_MODE,
+                label = getString(R.string.profile_sync_mode),
+                valueText = if (currentSync.config.mode == ProfileSyncMode.AUTO) {
+                    getString(R.string.profile_sync_mode_auto)
+                } else {
+                    getString(R.string.profile_sync_mode_review)
+                },
+                onActivate = ::toggleSyncMode,
+                onStep = { toggleSyncMode() },
+                viewId = R.id.profile_sync_mode,
+            )
+            addMenuRow(
+                id = ROW_SYNC_INTERVAL,
+                label = getString(R.string.profile_sync_interval),
+                valueText = formatSyncInterval(currentSync.config.intervalMinutes),
+                onActivate = { stepSyncInterval(1) },
+                onStep = ::stepSyncInterval,
+                viewId = R.id.profile_sync_interval,
+            )
+            addMenuRow(
+                id = ROW_SYNC_PAUSE,
+                label = getString(R.string.profile_sync_pause),
+                valueText = if (currentSync.config.enabled) {
+                    getString(R.string.profile_sync_pause_off)
+                } else {
+                    getString(R.string.profile_sync_pause_on)
+                },
+                onActivate = ::togglePauseSync,
+                onStep = { togglePauseSync() },
+                viewId = R.id.profile_sync_pause,
+            )
+            addMenuRow(
+                id = ROW_SYNC_DISCONNECT,
+                label = getString(R.string.profile_sync_disconnect),
+                onActivate = ::confirmDisconnectSync,
+                viewId = R.id.profile_sync_disconnect,
+            )
+        }
+
         addSectionHeader(getString(R.string.profile_home_section), palette, topSpacing = 6)
         val defaultHomeValue = when {
             currentHomeSnapshot.resolution is HomeResolution.Mirror -> getString(R.string.profile_default_home_mirror)
@@ -882,7 +1057,7 @@ class ProfileScreen : Activity() {
     private fun openTvNamePicker() {
         if (busy || isFinishing || isDestroyed) return
         tvNameDialog?.dismiss()
-        val stagedDoc = pendingLanImport?.toFleetDocument()
+        val stagedDoc = pendingLanImport?.toFleetDocument() ?: currentStagedDocument
         val names = buildList {
             addAll(FleetProfile.tvNameChoices(currentDocument, stagedDoc))
             val activeName = currentIdentity.tvName
@@ -914,9 +1089,316 @@ class ProfileScreen : Activity() {
     }
 
     private fun statusWithSaveTarget(baseMessage: String, state: LayoutStore.State): String {
+        if (currentSync.config.enabled && !state.activeSlot.override.isEmpty) {
+            return "$baseMessage ${getString(R.string.profile_sync_saved_unsynced)}"
+        }
         val doc = state.activeSlot.document
         return if (doc.hasFleetFields) "$baseMessage ${FleetProfile.saveTargetLabel(doc, state.identity)}."
         else baseMessage
+    }
+
+    private fun formatSyncInterval(minutes: Int): String =
+        if (minutes == 0) getString(R.string.profile_sync_interval_wake)
+        else getString(R.string.profile_sync_interval_minutes, minutes)
+
+    private fun formatRelativeAge(timestampMs: Long, now: Long): String {
+        val elapsedMs = (now - timestampMs).coerceAtLeast(0L)
+        val minutes = elapsedMs / SyncSchedule.MINUTE_MS
+        return when {
+            minutes < 1L -> getString(R.string.profile_sync_just_now)
+            minutes < 60L -> getString(R.string.profile_sync_min_ago, minutes.toInt())
+            minutes < 24L * 60L -> getString(R.string.profile_sync_hours_ago, (minutes / 60L).toInt())
+            else -> getString(R.string.profile_sync_days_ago, (minutes / (24L * 60L)).toInt())
+        }
+    }
+
+    private fun formatSyncStatus(
+        sync: SyncUiSnapshot,
+        doc: FleetDocument,
+        identity: DeviceIdentity,
+    ): String {
+        if (!sync.config.isConfigured) {
+            return getString(R.string.profile_sync_status_off)
+        }
+        val now = System.currentTimeMillis()
+        val parts = mutableListOf<String>()
+        val name = doc.meta?.name
+        val rev = doc.meta?.revision
+        val shortBlob = sync.status.fingerprintShort ?: sync.applied?.fingerprint?.let(GitBlob::short)
+        when {
+            name != null && rev != null -> parts += "Profile: $name · revision $rev"
+            name != null -> parts += "Profile: $name"
+            rev != null -> parts += "revision $rev"
+        }
+        if (shortBlob != null) {
+            parts += "blob $shortBlob"
+        }
+        if (identity.tvName != null) {
+            parts += "This TV: ${identity.tvName}"
+        }
+
+        val stateLine = if (!sync.config.enabled) {
+            getString(R.string.profile_sync_status_paused)
+        } else {
+            when (sync.status.state) {
+                SyncStatusState.DISABLED -> getString(R.string.profile_sync_status_off)
+                SyncStatusState.CHECKING -> getString(R.string.profile_sync_status_checking)
+                SyncStatusState.UP_TO_DATE -> buildString {
+                    append(getString(R.string.profile_sync_status_up_to_date))
+                    if (sync.status.at > 0L) {
+                        append(" · ")
+                        append(getString(R.string.profile_sync_checked_ago, formatRelativeAge(sync.status.at, now)))
+                    }
+                }
+                SyncStatusState.STAGED -> getString(R.string.profile_sync_status_staged)
+                SyncStatusState.DIVERGED -> getString(R.string.profile_sync_status_diverged)
+                SyncStatusState.OFFLINE -> when {
+                    sync.status.errorCode == SyncErrorCode.RATE_LIMITED && sync.status.nextAttemptAt != null -> {
+                        val time = android.text.format.DateFormat.getTimeFormat(this)
+                            .format(Date(sync.status.nextAttemptAt))
+                        getString(R.string.profile_sync_status_rate_limited, time)
+                    }
+                    sync.status.lastSuccessAt != null -> {
+                        getString(
+                            R.string.profile_sync_status_offline_last,
+                            formatRelativeAge(sync.status.lastSuccessAt, now),
+                        )
+                    }
+                    else -> getString(R.string.profile_sync_status_offline)
+                }
+                SyncStatusState.INVALID -> when {
+                    sync.status.errorCode == SyncErrorCode.TOO_LARGE -> getString(R.string.profile_sync_status_too_large)
+                    !sync.invalidReason.isNullOrBlank() -> getString(
+                        R.string.profile_sync_status_invalid_reason,
+                        sync.invalidReason,
+                    )
+                    else -> getString(R.string.profile_sync_status_invalid)
+                }
+                SyncStatusState.NEEDS_ACTION -> when (sync.status.errorCode) {
+                    SyncErrorCode.AUTH_401, SyncErrorCode.AUTH_403 -> getString(R.string.profile_sync_status_auth)
+                    SyncErrorCode.NOT_FOUND -> getString(R.string.profile_sync_status_not_found)
+                    SyncErrorCode.REDIRECTED -> getString(R.string.profile_sync_status_redirected)
+                    SyncErrorCode.NEEDS_CREDENTIAL -> getString(R.string.profile_sync_status_needs_credential)
+                    SyncErrorCode.PERMISSION_DENIED -> getString(R.string.profile_sync_status_permission)
+                    else -> getString(R.string.profile_sync_status_attention)
+                }
+            }
+        }
+        return if (parts.isEmpty()) stateLine else "${parts.joinToString(" · ")} · $stateLine"
+    }
+
+    private fun triggerSyncNow() {
+        val source = currentSync.config.source ?: return
+        if (ProfileSyncCoordinator.requiresLocalNetworkPermission(source) &&
+            Build.VERSION.SDK_INT >= 37 &&
+            checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), REQ_LOCAL_NETWORK_SYNC)
+            return
+        }
+        val started = syncCoordinator.syncNow()
+        if (started) {
+            status.setText(R.string.profile_sync_status_checking)
+        } else {
+            status.setText(R.string.profile_sync_floor_wait)
+        }
+    }
+
+    private fun openStagedReview() {
+        val staged = currentSync.staged ?: return
+        val source = currentSync.config.source ?: return
+        runIo("Preparing preview…", {
+            val imported = syncCoordinator.readStagedImport()
+                ?: throw IOException(getString(R.string.profile_sync_staged_missing))
+            val target = ReviewTarget.SyncStaged(
+                staged = staged,
+                imported = imported,
+                sourceLabel = source.label(),
+                providerName = ProfileSyncCoordinator.providerShortName(source),
+            )
+            target to proposal(target)
+        }) { (target, candidate) ->
+            showReview(target, candidate)
+        }
+    }
+
+    private fun openUnsyncedChangesDialog() {
+        if (busy || isFinishing || isDestroyed || currentOverride.isEmpty) return
+        syncActionDialog?.dismiss()
+        val summary = ProfileSyncReconciler.summarizeKeys(currentOverride.keys)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.profile_sync_unsynced_title)
+            .setMessage(getString(R.string.profile_sync_unsynced_body, summary))
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton(R.string.profile_sync_copy_overlay) { _, _ ->
+                openLanTransfer()
+            }
+            .setPositiveButton(R.string.profile_sync_discard_changes) { _, _ ->
+                discardLocalOverrides()
+            }
+            .create()
+        syncActionDialog = dialog
+        dialog.setOnDismissListener {
+            syncActionDialog = null
+            if (!isFinishing && !isDestroyed && !busy && reviewDialog == null && lanTransferDialog == null) {
+                rows[focusedRowId]?.card?.requestFocus()
+            }
+        }
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
+    }
+
+    private fun discardLocalOverrides() = runIo("Discarding unsynced changes…", {
+        val result = store.discardOverrides()
+        Triple(result, store.state(), loadSyncBundle())
+    }) { (result, state, syncBundle) ->
+        syncSession(state)
+        currentSync = syncBundle.first
+        currentStagedDocument = syncBundle.second
+        renderMenu()
+        status.text = if (result == LayoutStore.Result.SAVED) {
+            getString(R.string.profile_sync_discarded)
+        } else {
+            "Profile error: Could not discard local changes."
+        }
+    }
+
+    private fun toggleSyncMode() {
+        val config = currentSync.config
+        if (!config.isConfigured) return
+        val nextMode = if (config.mode == ProfileSyncMode.AUTO) ProfileSyncMode.REVIEW else ProfileSyncMode.AUTO
+        val nextConfig = config.copy(mode = nextMode)
+        runIo("Saving sync mode…", {
+            syncConfigStore.save(nextConfig)
+            loadSyncBundle()
+        }) { syncBundle ->
+            currentSync = syncBundle.first
+            currentStagedDocument = syncBundle.second
+            syncCoordinator.onConfigChanged()
+            renderMenu()
+            val modeLabel = if (nextMode == ProfileSyncMode.AUTO) {
+                getString(R.string.profile_sync_mode_auto)
+            } else {
+                getString(R.string.profile_sync_mode_review)
+            }
+            status.text = "Sync mode set to $modeLabel."
+        }
+    }
+
+    private fun stepSyncInterval(delta: Int) {
+        val config = currentSync.config
+        if (!config.isConfigured) return
+        val intervals = SyncSchedule.INTERVAL_MINUTES
+        val currentIdx = intervals.indexOf(config.intervalMinutes).takeIf { it >= 0 } ?: intervals.indexOf(SyncSchedule.DEFAULT_INTERVAL_MINUTES)
+        val nextInterval = intervals[Math.floorMod(currentIdx + delta, intervals.size)]
+        val nextConfig = config.copy(intervalMinutes = nextInterval)
+        runIo("Saving sync interval…", {
+            syncConfigStore.save(nextConfig)
+            loadSyncBundle()
+        }) { syncBundle ->
+            currentSync = syncBundle.first
+            currentStagedDocument = syncBundle.second
+            syncCoordinator.onConfigChanged()
+            renderMenu()
+            status.text = "Check every set to ${formatSyncInterval(nextInterval)}."
+        }
+    }
+
+    private fun togglePauseSync() {
+        val config = currentSync.config
+        if (!config.isConfigured) return
+        if (config.enabled && !currentOverride.isEmpty) {
+            syncActionDialog?.dismiss()
+            val summary = ProfileSyncReconciler.summarizeKeys(currentOverride.keys)
+            val dialog = AlertDialog.Builder(this)
+                .setTitle(R.string.profile_sync_pause_dirty_title)
+                .setMessage(getString(R.string.profile_sync_pause_dirty_body, summary))
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton(R.string.profile_sync_discard_them) { _, _ ->
+                    applyPauseToggle(enabled = false, keepOverrides = false)
+                }
+                .setPositiveButton(R.string.profile_sync_keep_changes) { _, _ ->
+                    applyPauseToggle(enabled = false, keepOverrides = true)
+                }
+                .create()
+            syncActionDialog = dialog
+            dialog.setOnDismissListener {
+                syncActionDialog = null
+                if (!isFinishing && !isDestroyed && !busy) {
+                    rows[focusedRowId]?.card?.requestFocus()
+                }
+            }
+            dialog.show()
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
+            return
+        }
+        applyPauseToggle(enabled = !config.enabled, keepOverrides = true)
+    }
+
+    private fun applyPauseToggle(enabled: Boolean, keepOverrides: Boolean) {
+        val config = currentSync.config
+        if (!config.isConfigured) return
+        runIo(if (enabled) "Resuming Profile Sync…" else "Pausing Profile Sync…", {
+            if (!enabled) {
+                store.resolveSyncDisable(keepChanges = keepOverrides, clearLedger = false)
+            }
+            syncConfigStore.save(config.copy(enabled = enabled))
+            store.state() to loadSyncBundle()
+        }) { (state, syncBundle) ->
+            syncSession(state)
+            currentSync = syncBundle.first
+            currentStagedDocument = syncBundle.second
+            syncCoordinator.onConfigChanged()
+            renderMenu()
+            status.text = if (enabled) "Profile Sync resumed." else "Profile Sync paused."
+        }
+    }
+
+    private fun confirmDisconnectSync() {
+        if (busy || isFinishing || isDestroyed || !currentSync.config.isConfigured) return
+        syncActionDialog?.dismiss()
+        val builder = AlertDialog.Builder(this)
+            .setTitle(R.string.profile_sync_disconnect_title)
+            .setNegativeButton("Cancel", null)
+        if (!currentOverride.isEmpty) {
+            val summary = ProfileSyncReconciler.summarizeKeys(currentOverride.keys)
+            builder
+                .setMessage(getString(R.string.profile_sync_disconnect_dirty_body, summary))
+                .setNeutralButton(R.string.profile_sync_disconnect_discard) { _, _ ->
+                    performDisconnectSync(keepOverrides = false)
+                }
+                .setPositiveButton(R.string.profile_sync_disconnect_keep) { _, _ ->
+                    performDisconnectSync(keepOverrides = true)
+                }
+        } else {
+            builder
+                .setMessage(R.string.profile_sync_disconnect_body)
+                .setPositiveButton(R.string.profile_sync_disconnect) { _, _ ->
+                    performDisconnectSync(keepOverrides = true)
+                }
+        }
+        val dialog = builder.create()
+        syncActionDialog = dialog
+        dialog.setOnDismissListener {
+            syncActionDialog = null
+            if (!isFinishing && !isDestroyed && !busy) {
+                rows[focusedRowId]?.card?.requestFocus()
+            }
+        }
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
+    }
+
+    private fun performDisconnectSync(keepOverrides: Boolean) = runIo("Disconnecting Profile Sync…", {
+        syncCoordinator.disconnect(keepOverrides = keepOverrides)
+        store.state() to loadSyncBundle()
+    }) { (state, syncBundle) ->
+        syncSession(state)
+        currentSync = syncBundle.first
+        currentStagedDocument = syncBundle.second
+        focusedRowId = ROW_SYNC_SOURCE
+        renderMenu()
+        status.setText(R.string.profile_sync_disconnected)
     }
 
     private fun commitAmbient(nextAmbient: AmbientConfig, announcement: String) {
@@ -926,7 +1408,6 @@ class ProfileScreen : Activity() {
         val startSlot = sessionStartSlot
         val nextProfile = expected.copy(ambient = nextAmbient)
         val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
-        val returningToStart = nextProfile == start && startSlot != null
         val undoEntry = when {
             nextProfile == start -> sessionUndoEntry
             startSlot != null -> LayoutStore.UndoEntry(startSlot)
@@ -935,7 +1416,7 @@ class ProfileScreen : Activity() {
         busy = true
         io.execute {
             val result = runCatching {
-                val saveResult = if (returningToStart && startSlot != null) {
+                val saveResult = if (nextProfile == start && startSlot != null) {
                     store.saveSlot(expected, startSlot, sessionUndoEntry)
                 } else {
                     store.saveAmbientWithUndo(expected, nextAmbient, undoEntry)
@@ -951,6 +1432,7 @@ class ProfileScreen : Activity() {
                             currentProfile = latest.active
                             currentUndo = latest.undo
                             currentDocument = latest.activeSlot.document
+                            currentOverride = latest.activeSlot.override
                             currentIdentity = latest.identity
                             renderMenu()
                             status.text = statusWithSaveTarget(announcement, latest)
@@ -963,6 +1445,7 @@ class ProfileScreen : Activity() {
                             currentProfile = latest.active
                             currentUndo = latest.undo
                             currentDocument = latest.activeSlot.document
+                            currentOverride = latest.activeSlot.override
                             currentIdentity = latest.identity
                             renderMenu()
                             status.text = "Profile changed elsewhere. Updated view."
@@ -986,7 +1469,6 @@ class ProfileScreen : Activity() {
         val startSlot = sessionStartSlot
         val nextProfile = expected.copy(appearance = nextAppearance)
         val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
-        val returningToStart = nextProfile == start && startSlot != null
         val undoEntry = when {
             nextProfile == start -> sessionUndoEntry
             startSlot != null -> LayoutStore.UndoEntry(startSlot)
@@ -995,7 +1477,7 @@ class ProfileScreen : Activity() {
         busy = true
         io.execute {
             val result = runCatching {
-                val saveResult = if (returningToStart && startSlot != null) {
+                val saveResult = if (nextProfile == start && startSlot != null) {
                     store.saveSlot(expected, startSlot, sessionUndoEntry)
                 } else {
                     store.saveAppearanceWithUndo(expected, nextAppearance, undoEntry)
@@ -1011,6 +1493,7 @@ class ProfileScreen : Activity() {
                             currentProfile = latest.active
                             currentUndo = latest.undo
                             currentDocument = latest.activeSlot.document
+                            currentOverride = latest.activeSlot.override
                             currentIdentity = latest.identity
                             renderMenu()
                             status.text = statusWithSaveTarget(announcement, latest)
@@ -1023,6 +1506,7 @@ class ProfileScreen : Activity() {
                             currentProfile = latest.active
                             currentUndo = latest.undo
                             currentDocument = latest.activeSlot.document
+                            currentOverride = latest.activeSlot.override
                             currentIdentity = latest.identity
                             renderMenu()
                             status.text = "Profile changed elsewhere. Updated view."
@@ -1118,22 +1602,26 @@ class ProfileScreen : Activity() {
             editorModel = { editorModel(carried) },
             onProfileReceived = { imported, fromEditor ->
                 lanTransferDialog = null
+                syncCoordinator.setPhoneEditorListening(false)
                 if (!isFinishing && !isDestroyed) handleLanProfileReceived(imported, fromEditor)
             },
             onClosed = { handoff ->
                 lanTransferDialog = null
+                syncCoordinator.setPhoneEditorListening(false)
                 if (!handoff && !isFinishing && !isDestroyed && !busy) {
                     rows[focusedRowId]?.card?.requestFocus()
                 }
             },
         )
         lanTransferDialog = dialog
+        syncCoordinator.setPhoneEditorListening(true)
         dialog.show()
     }
 
     private fun stopLanTransfer() {
         lanTransferDialog?.stopAndDismiss()
         lanTransferDialog = null
+        syncCoordinator.setPhoneEditorListening(false)
     }
 
     internal fun handleLanProfileReceived(imported: ProfileImport, fromEditor: Boolean = false) {
@@ -1326,6 +1814,47 @@ class ProfileScreen : Activity() {
                 hiddenOrder = proposed.hidden.toList()
                 shownOrder = proposed.shown.toList()
             }
+            is ReviewTarget.SyncStaged -> {
+                val currentResolved = FleetProfile.resolve(currentDoc, currentId)
+                val currentResolvedKeys = currentResolved.resolvedKeys(catalog)
+                proposedDocument = target.imported.proposeDocument(currentResolved, installedIds, currentResolvedKeys)
+                val remoteResolved = FleetProfile.resolve(proposedDocument, currentId)
+                val nonConflicting = ProfileSyncReconciler.dropKeys(
+                    state.activeSlot.override,
+                    target.staged.conflicts,
+                    target.staged.conflictingLabelKeys,
+                )
+                val pruned = FleetProfile.prune(nonConflicting, remoteResolved)
+                proposed = FleetProfile.apply(remoteResolved, pruned)
+                fleetHeader = buildList {
+                    addAll(
+                        ProfileSyncReconciler.reviewHeader(
+                            providerLabel = target.providerName,
+                            fingerprint = target.staged.fingerprint,
+                            currentDoc = currentDoc,
+                            proposedDoc = proposedDocument,
+                            identity = currentId,
+                        ),
+                    )
+                    if (target.staged.conflicts.isNotEmpty()) {
+                        add(
+                            getString(
+                                R.string.profile_sync_conflicts_note,
+                                ProfileSyncReconciler.summarizeKeys(target.staged.conflicts),
+                            ),
+                        )
+                    }
+                    when (target.staged.reason) {
+                        StageReason.FIRST_SYNC -> add(getString(R.string.profile_sync_stage_first_sync, target.sourceLabel))
+                        StageReason.EMPTY_HOME -> add(getString(R.string.profile_sync_stage_empty_home))
+                        StageReason.PANEL_SOURCES_CHANGED -> add(getString(R.string.profile_sync_stage_panels))
+                        StageReason.CONFLICTING_OVERRIDES, StageReason.REVIEW_MODE -> Unit
+                    }
+                }
+                orderForUnavailable = proposed.order
+                hiddenOrder = proposed.hidden.toList()
+                shownOrder = proposed.shown.toList()
+            }
         }
         val proposedKeys = proposed.resolvedKeys(catalog)
         val catalogAfter = catalog.relabelFor(proposed, proposedKeys)
@@ -1380,28 +1909,58 @@ class ProfileScreen : Activity() {
     ) {
         status.setText(R.string.profile_idle_hint)
         val fromPhone = isFromPhone(target)
-        val dialog = AlertDialog.Builder(this)
+        val stagedTarget = target as? ReviewTarget.SyncStaged
+        val hasConflicts = stagedTarget != null && stagedTarget.staged.conflicts.isNotEmpty()
+        val builder = AlertDialog.Builder(this)
             .setTitle(when {
                 saveFailed -> "Could not save. Review and retry."
                 changed -> "Apps or profile changed. Review again."
                 else -> "Preview layout"
             })
-            .setView(reviewBody(candidate, fromPhone))
-            .setNegativeButton("Cancel") { _, _ -> if (fromPhone) keepPhoneDraft(candidate) }
-            .setOnCancelListener { if (fromPhone) keepPhoneDraft(candidate) }
-            .setNeutralButton("See on Home", null)
-            .setPositiveButton("Apply") { _, _ -> apply(target, candidate) }
-            .create()
+            .setView(reviewBody(candidate, fromPhone, includeInlineHomePreview = hasConflicts))
+        if (stagedTarget != null && hasConflicts) {
+            builder
+                .setNegativeButton(R.string.profile_sync_choice_not_now) { _, _ ->
+                    applyStagedChoice(stagedTarget, candidate, ConflictChoice.NOT_NOW)
+                }
+                .setNeutralButton(R.string.profile_sync_choice_keep_mine) { _, _ ->
+                    applyStagedChoice(stagedTarget, candidate, ConflictChoice.KEEP_MY_CHANGES)
+                }
+                .setPositiveButton(R.string.profile_sync_choice_use_repo) { _, _ ->
+                    applyStagedChoice(stagedTarget, candidate, ConflictChoice.USE_REPO_VERSION)
+                }
+        } else if (stagedTarget != null) {
+            builder
+                .setNegativeButton(R.string.profile_sync_choice_not_now) { _, _ ->
+                    applyStagedChoice(stagedTarget, candidate, ConflictChoice.NOT_NOW)
+                }
+                .setNeutralButton("See on Home", null)
+                .setPositiveButton("Apply") { _, _ ->
+                    applyStagedChoice(stagedTarget, candidate, ConflictChoice.USE_REPO_VERSION)
+                }
+        } else {
+            builder
+                .setNegativeButton("Cancel") { _, _ -> if (fromPhone) keepPhoneDraft(candidate) }
+                .setOnCancelListener { if (fromPhone) keepPhoneDraft(candidate) }
+                .setNeutralButton("See on Home", null)
+                .setPositiveButton("Apply") { _, _ -> apply(target, candidate) }
+        }
+        val dialog = builder.create()
         reviewDialog = dialog
+        syncCoordinator.setPreviewOpen(true)
         dialog.setOnDismissListener {
             reviewDialog = null
+            inlineSeeOnHomeButton = null
+            syncCoordinator.setPreviewOpen(false)
             if (!isFinishing && !isDestroyed && !busy) {
                 rows[focusedRowId]?.card?.requestFocus()
             }
         }
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { showHome(candidate) }
+        if (!hasConflicts) {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { showHome(candidate) }
+        }
     }
 
     private fun isFromPhone(target: ReviewTarget): Boolean =
@@ -1414,7 +1973,11 @@ class ProfileScreen : Activity() {
         decorateRows()
     }
 
-    private fun reviewBody(candidate: Proposal, fromPhone: Boolean): LinearLayout {
+    private fun reviewBody(
+        candidate: Proposal,
+        fromPhone: Boolean,
+        includeInlineHomePreview: Boolean = false,
+    ): LinearLayout {
         val message = TextView(this).apply {
             textSize = 16f
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -1432,6 +1995,21 @@ class ProfileScreen : Activity() {
                 setTypeface(null, Typeface.BOLD)
                 setPadding(0, 0, 0, dp(8))
             })
+        }
+        inlineSeeOnHomeButton = null
+        if (includeInlineHomePreview) {
+            val previewButton = Button(this).apply {
+                text = "See on Home"
+                setOnClickListener { showHome(candidate) }
+            }
+            inlineSeeOnHomeButton = previewButton
+            body.addView(
+                previewButton,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(6) },
+            )
         }
         if (candidate.pageCount == 1) {
             message.text = candidate.description(0)
@@ -1471,6 +2049,12 @@ class ProfileScreen : Activity() {
                 is ReviewTarget.Import -> store.applyDocument(latest.current, latest.proposedDocument)
                 ReviewTarget.Reset -> store.applyDocument(latest.current, FleetDocument())
                 is ReviewTarget.TvNameChange -> store.applyTvName(latest.current, latest.currentTvName, target.newTvName)
+                is ReviewTarget.SyncStaged -> syncCoordinator.applyStagedChoice(
+                    expectedActiveSlot = store.state().activeSlot,
+                    staged = target.staged,
+                    remoteDoc = latest.proposedDocument,
+                    choice = ConflictChoice.USE_REPO_VERSION,
+                )
             }
         }
         Triple(result, latest, store.state())
@@ -1496,6 +2080,68 @@ class ProfileScreen : Activity() {
             }
             LayoutStore.Result.FAILED -> {
                 syncSession(state)
+                renderMenu()
+                showReview(target, latest, saveFailed = true)
+            }
+        }
+    }
+
+    private fun applyStagedChoice(
+        target: ReviewTarget.SyncStaged,
+        candidate: Proposal,
+        choice: ConflictChoice,
+    ) = runIo(
+        if (choice == ConflictChoice.NOT_NOW) "Skipping update…" else "Applying synced profile…",
+        {
+            val state = store.state()
+            if (choice == ConflictChoice.NOT_NOW) {
+                val res = syncCoordinator.applyStagedChoice(
+                    expectedActiveSlot = state.activeSlot,
+                    staged = target.staged,
+                    remoteDoc = candidate.proposedDocument,
+                    choice = ConflictChoice.NOT_NOW,
+                )
+                Triple(res, candidate, store.state() to loadSyncBundle())
+            } else {
+                val latest = proposal(target)
+                val res = if (!candidate.matches(latest)) {
+                    LayoutStore.Result.CHANGED
+                } else {
+                    syncCoordinator.applyStagedChoice(
+                        expectedActiveSlot = state.activeSlot,
+                        staged = target.staged,
+                        remoteDoc = latest.proposedDocument,
+                        choice = choice,
+                    )
+                }
+                Triple(res, latest, store.state() to loadSyncBundle())
+            }
+        },
+    ) { (result, latest, stateAndSync) ->
+        val (state, syncBundle) = stateAndSync
+        syncSession(state)
+        currentSync = syncBundle.first
+        currentStagedDocument = syncBundle.second
+        when (result) {
+            LayoutStore.Result.SAVED -> {
+                if (choice == ConflictChoice.NOT_NOW) {
+                    focusedRowId = ROW_SYNC_NOW
+                    renderMenu()
+                    status.setText(R.string.profile_sync_dismissed)
+                } else if (state.active.panels.isNotEmpty() && Build.VERSION.SDK_INT >= 37 &&
+                    checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    renderMenu()
+                    requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), 37)
+                } else {
+                    finish()
+                }
+            }
+            LayoutStore.Result.CHANGED -> {
+                renderMenu()
+                reviewAfterChange(target, latest)
+            }
+            LayoutStore.Result.FAILED -> {
                 renderMenu()
                 showReview(target, latest, saveFailed = true)
             }
@@ -1562,7 +2208,8 @@ class ProfileScreen : Activity() {
         }
         dialog.setOnDismissListener {
             homeDialog = null
-            reviewDialog?.getButton(AlertDialog.BUTTON_NEUTRAL)?.requestFocus()
+            val returnTarget = inlineSeeOnHomeButton ?: reviewDialog?.getButton(AlertDialog.BUTTON_NEUTRAL)
+            returnTarget?.requestFocus()
         }
         homeDialog = dialog
         dialog.show()
@@ -1585,16 +2232,34 @@ class ProfileScreen : Activity() {
                     rows[ROW_LAN_TRANSFER]?.card?.requestFocus()
                 }
             }
+            REQ_LOCAL_NETWORK_SYNC -> {
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                    triggerSyncNow()
+                } else {
+                    val deniedMessage = getString(R.string.profile_sync_permission_denied)
+                    pendingStatusMessage = deniedMessage
+                    focusedRowId = ROW_SYNC_NOW
+                    status.text = deniedMessage
+                    decorateRows()
+                    rows[ROW_SYNC_NOW]?.card?.requestFocus()
+                }
+            }
         }
     }
 
     override fun onDestroy() {
         stopLanTransfer()
+        unregisterSyncListener?.invoke()
+        unregisterSyncListener = null
+        syncCoordinator.setProfileScreenResumed(false)
+        syncCoordinator.setPreviewOpen(false)
         unregisterAlternateObserver?.invoke()
         unregisterAlternateObserver = null
         homeDialog?.dismiss()
         tvNameDialog?.dismiss()
+        syncActionDialog?.dismiss()
         reviewDialog?.dismiss()
+        inlineSeeOnHomeButton = null
         io.shutdown()
         super.onDestroy()
     }
@@ -1607,6 +2272,7 @@ class ProfileScreen : Activity() {
         const val EXTRA_AMBIENT_SHOW_CLOCK = "ambient_show_clock"
         const val EXTRA_AMBIENT_SHOW_PANELS = "ambient_show_panels"
         private const val REQ_LOCAL_NETWORK_TRANSFER = 38
+        private const val REQ_LOCAL_NETWORK_SYNC = 39
         private const val REQ_ROLE_HOME = 101
         private const val REQ_HOME_SETTINGS = 102
         private const val ROW_THEME = "theme"
@@ -1622,6 +2288,14 @@ class ProfileScreen : Activity() {
         private const val ROW_UNDO = "undo"
         private const val ROW_RESET = "reset"
         private const val ROW_THIS_TV_NAME = "this_tv_name"
+        private const val ROW_SYNC_SOURCE = "sync_source"
+        private const val ROW_SYNC_NOW = "sync_now"
+        private const val ROW_SYNC_REVIEW = "sync_review"
+        private const val ROW_SYNC_UNSYNCED = "sync_unsynced"
+        private const val ROW_SYNC_MODE = "sync_mode"
+        private const val ROW_SYNC_INTERVAL = "sync_interval"
+        private const val ROW_SYNC_PAUSE = "sync_pause"
+        private const val ROW_SYNC_DISCONNECT = "sync_disconnect"
         private const val ROW_DEFAULT_HOME = "default_home"
     }
 }

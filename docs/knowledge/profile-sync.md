@@ -101,3 +101,33 @@ Because the **Edit on your phone** LAN page is served over plain HTTP, browsers 
 - Routes RFC 1918 LAN targets and loopback directly via `Proxy.NO_PROXY`, while delegating public HTTPS hosts to the system `ProxySelector`.
 - Enforces the 512 KiB body cap on `200` responses via `Content-Length` and streaming `source.request(MAX_BYTES + 1L)` after OkHttp's transparent gzip decompression. Non-200 and `HEAD` responses never read or retain server response bodies.
 - Maps transport failures cleanly to `SyncError.Timeout`, `SyncError.Offline`, and `SyncError.TooLarge` via `SyncTransportFailure` without capturing raw exception text or server bodies, and supports immediate per-call cancellation (`CancellationHandle`) as well as `cancelAll()` for screen-off and disconnect flows.
+
+## Override-layer reconciliation (`ProfileSyncReconciler`)
+
+`ProfileSyncReconciler` in `:core` implements the pure state machine over the [device-local override layer](fleet-profile.md) at 100% JaCoCo line and branch coverage:
+
+- **Noop guards**: returns `Noop` when `remoteFingerprint` matches `appliedFingerprint` (so **Undo last change** sticks and validator churn is ignored) or `dismissedFingerprint` (so skipped updates do not nag until a newer commit arrives). Changing the source identity resets ledger scoping so the new source goes through first-sync review.
+- **UI holds**: returns `Defer` whenever `ProfileScreen` is resumed, Preview is open, the phone-editor LAN server is listening, or Home Hold-OK reorder is active, replaying the fetched update automatically once holds clear.
+- **Key-aware conflict detection and convergence**: prunes `currentOverride` against `FleetProfile.resolve(remoteDoc, identity)` first so commits that adopt a TV's local overrides converge cleanly without false conflicts, then intersects `FleetProfile.changedKeys(currentResolved, remoteResolved)` with the remaining overridden keys (evaluating `LABELS` per individual label key).
+- **Mandatory staging guards**: stages instead of auto-applying for `FIRST_SYNC` (`appliedFingerprint == null`), `CONFLICTING_OVERRIDES`, `EMPTY_HOME`, `PANEL_SOURCES_CHANGED` (any added panel or modified panel `source` URL), and `REVIEW_MODE`. Clean, non-conflicting updates in `Automatic` mode return `AutoApply(prunedOverride)`.
+- **Three conflict choices and overlay snippets**: `resolveConflictChoice()` implements `Use the repo version` (drop conflicting keys, keep non-conflicting overrides, prune), `Keep my changes on top` (apply remote document and keep pruned override), and `Not now` (record `dismissedFingerprint`). `overlaySnippetJson()` emits a ready-to-paste matched `DeviceOverlay` JSON object (or base patch JSON when no overlay matches) for promoting local drift back into Git.
+
+## Atomic sync ledger and coordinator (`LayoutStore` & `ProfileSyncCoordinator`)
+
+`LayoutStore` stores the Profile Sync ledger inside the existing `"layout"` SharedPreferences file under its process-wide `transaction {}` lock so profile updates and ledger commits happen atomically in one `commit()` (with full rollback on disk write failure):
+
+- Ledger keys: `sync/applied` (`{fingerprint, at, sourceIdentity}`), `sync/validators` (`{etag, lastModified, blobId, sourceIdentity}`), `sync/dismissed` (fingerprint string), `sync/status` (enums, timestamps, and short blob refs only; never server error bodies or tokens), and `sync/staged` (`{fingerprint, fetchedAt, reason, conflicts, conflictingLabelKeys, sourceIdentity}`; the staged body lives in `noBackupFilesDir/sync/staged.json`).
+- `applyRemote()` performs compare-and-set over `StoredSlot`, arms single-level Undo with the previous `{document, override}`, bumps the panel cache revision, records `sync/applied`, and clears `sync/dismissed` and `sync/staged` atomically.
+- Couch edits (`saveOrder`, `saveAppearance`, `saveVisibility`, `saveAmbient`) persist into `active.override` without rewriting `active.document` when Profile Sync is enabled (keeping `active.document` aligned with the remote Git blob and pruning overrides that return to remote values), while continuing to fold eagerly when Profile Sync is off. `discardOverrides()`, `resolveSyncDisable()`, and `clearSyncLedger()` handle override cleanup and disconnect atomically.
+
+`ProfileSyncCoordinator` is a lazy `applicationContext` singleton running on a dedicated `HandlerThread` with zero new permissions, no WorkManager, and no foreground service:
+
+- **Triggers**: `HomeScreen.onResume` (2-minute debounce with coalescing), dynamic `ACTION_SCREEN_ON` / `ACTION_SCREEN_OFF` receiver (10 s wake delay for Wi-Fi re-association after Android 14 Energy Mode standby with 30 s and 90 s offline retries before `SyncBackoff`; `SCREEN_OFF` cancels in-flight calls and timers), interactive-only `Handler.postDelayed` periodic ticks (`0` wake-only, `5`, `15`, `30`, `60` min), and manual **Sync now** (10 s floor, unconditional fetch without `If-None-Match`).
+- **Permissions and validation**: enforces `ACCESS_LOCAL_NETWORK` on API 37+ only for plain `http://` RFC 1918 sources (never requesting it for HTTPS-only sources), validates every fetched payload strictly via `LayoutProfile.read()` before reconciling (leaving Home unchanged on invalid files), and exposes a strictly `FLAG_DEBUGGABLE`-gated `files/debug-sync-seed.json` hook for emulator and instrumentation verification.
+
+## TV UI surfaces (`HomeScreen`, `HomeView`, `ProfileScreen`)
+
+Profile Sync defaults strictly to **Off** across both `foss` and `play` flavors:
+
+- **Home**: silent on the happy path; displays an application-context Toast (`Home updated from <Provider>. Undo in Layout profile.`) when a remote update auto-applies while Home is resumed, and adds a quiet secondary line on the **Layout profile** rail control when an update is staged (`Update waiting`) or requires user action (`Sync needs attention`) without altering D-pad focus contracts.
+- **Layout profile (`PROFILE SYNC` section)**: pure D-pad controls with zero on-TV token typing and `ACCESSIBILITY_LIVE_REGION_POLITE` on the status line: **Sync source** (opens **Edit on your phone**), **Status** (fleet name, `meta.revision`, short blob SHA, and calm actionable error guidance), **Sync now**, **Review update** (staged Preview with fleet header, conflict list, `Use the repo version`, `Keep my changes on top`, `Not now`, and `See on Home`), **Unsynced changes on this TV** (`Discard my changes` and `Copy as overlay on phone`), **Mode** (`Automatic` / `Always review`), **Check every** (`Wake only` / `5 min` / `15 min` / `30 min` / `60 min`), **Pause sync** (asks once to keep or discard overrides when dirty), and **Disconnect** (clears `SecretBox`, config, and `sync/` ledger while keeping the active Home layout).
