@@ -1,0 +1,1010 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json",
+  "title": "Mirror TV Launcher Profile",
+  "description": "Unified declarative profile and household fleet manifest for Mirror TV Launcher (version 1).",
+  "$comment": "Runtime parser invariants in LayoutProfile.read() beyond pure JSON Schema 2020-12: (1) maximum file size is 512 KiB UTF-8; (2) duplicate JSON object keys and malformed escapes or unescaped control characters are rejected; (3) integer fields (version, screenRest.idleMinutes, panels[].refreshSeconds) require exact integer tokens without fractional notation such as 1.0; (4) Kotlin bounds count UTF-16 code units, reject Unicode Cf/Cs characters, and trim labels/titles/subtitles; (5) TargetId accepts Java Unicode identifiers while regex patterns model ASCII identifiers; (6) no target may appear in both hidden and shown (or conflict via pkg:<package> vs component) at top level or inside devices[].set; (7) ids must be unique within home.sections, panels, schedule, and devices, and schedule windows must not overlap on the 7-day weekly minute ring or have identical from/to times; (8) startFocus section:<id> must reference an existing section in the resolved profile; (9) items may contain at most 64 custom thumbnails across a profile; (10) LAN URLs also reject '.' and '..' path segments via URI parsing, and $schema checks URI(value).host != null.",
+  "type": "object",
+  "propertyNames": {
+    "$ref": "#/$defs/nonCredentialKey"
+  },
+  "additionalProperties": false,
+  "required": [
+    "version"
+  ],
+  "properties": {
+    "$schema": {
+      "$ref": "#/$defs/schemaUrl"
+    },
+    "version": {
+      "type": "integer",
+      "description": "Canonical Mirror profile format version (must be 1).",
+      "const": 1
+    },
+    "meta": {
+      "$ref": "#/$defs/meta"
+    },
+    "home": {
+      "$ref": "#/$defs/homeConfig"
+    },
+    "items": {
+      "$ref": "#/$defs/itemsMap"
+    },
+    "appearance": {
+      "$ref": "#/$defs/appearanceConfig"
+    },
+    "panels": {
+      "$ref": "#/$defs/panels"
+    },
+    "screenRest": {
+      "$ref": "#/$defs/screenRestConfig"
+    },
+    "schedule": {
+      "$ref": "#/$defs/scheduleList"
+    },
+    "devices": {
+      "$ref": "#/$defs/devicesList"
+    }
+  },
+  "$defs": {
+    "nonCredentialKey": {
+      "type": "string",
+      "description": "Disallows credential-like object keys (case-insensitive) anywhere in profile files.",
+      "not": {
+        "pattern": "^([Tt][Oo][Kk][Ee][Nn]|[Pp][Aa][Tt]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Aa][Pp][Ii][Kk][Ee][Yy]|[Aa][Pp][Ii]_[Kk][Ee][Yy]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Bb][Ee][Aa][Rr][Ee][Rr])$"
+      }
+    },
+    "slugId": {
+      "type": "string",
+      "description": "Lowercase slug identifier (1 to 32 ASCII letters, digits, or hyphens, starting with a letter).",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "componentId": {
+      "type": "string",
+      "description": "Explicit Android component target in package/ClassName form.",
+      "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*/[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*$"
+    },
+    "inputId": {
+      "type": "string",
+      "description": "Hardware TV input target prefixed with input:.",
+      "minLength": 7,
+      "maxLength": 256,
+      "pattern": "^input:[A-Za-z0-9._/$:@+-]{1,250}$"
+    },
+    "packageTarget": {
+      "type": "string",
+      "description": "Resilient Android package target prefixed with pkg: (at most 255 characters).",
+      "minLength": 5,
+      "maxLength": 255,
+      "pattern": "^pkg:[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*$"
+    },
+    "targetId": {
+      "description": "Launchable target ID: pkg:<package>, package/ClassName, or input:<tvInputId>.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/componentId"
+        },
+        {
+          "$ref": "#/$defs/inputId"
+        },
+        {
+          "$ref": "#/$defs/packageTarget"
+        }
+      ]
+    },
+    "appTargetId": {
+      "description": "App target ID for home.shown (pkg:<package> or package/ClassName; hardware inputs are not allowed in shown).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/componentId"
+        },
+        {
+          "$ref": "#/$defs/packageTarget"
+        }
+      ]
+    },
+    "sectionRef": {
+      "type": "string",
+      "description": "Reference to a named home section in section:<id> form.",
+      "minLength": 9,
+      "maxLength": 40,
+      "pattern": "^section:[a-z][a-z0-9-]{0,31}$"
+    },
+    "startFocusTarget": {
+      "description": "Initial tile or section focus target on cold start and Home button press.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/componentId"
+        },
+        {
+          "$ref": "#/$defs/inputId"
+        },
+        {
+          "$ref": "#/$defs/packageTarget"
+        },
+        {
+          "$ref": "#/$defs/sectionRef"
+        }
+      ]
+    },
+    "schemaUrl": {
+      "type": "string",
+      "description": "Optional https:// JSON Schema URL for editor autocomplete (preserved without network fetch).",
+      "minLength": 9,
+      "maxLength": 256,
+      "pattern": "^https://[^@ \t\r\n/?#\u0000-\u001F\u007F-\u009F\u2028\u2029]+(?:[/?#][^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029]*)?$"
+    },
+    "metaText": {
+      "type": "string",
+      "description": "Non-blank plain Unicode metadata string (1 to 64 characters).",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029][^\u0000-\u001F\u007F-\u009F\u2028\u2029]*$"
+    },
+    "metaSource": {
+      "description": "Optional non-blank plain Unicode source label or URL without embedded userinfo.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/metaText"
+        },
+        {
+          "not": {
+            "pattern": "://[^/?#]*@"
+          }
+        }
+      ]
+    },
+    "meta": {
+      "type": "object",
+      "description": "Optional profile metadata shown in Profile review and sync status.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/metaText"
+        },
+        "revision": {
+          "$ref": "#/$defs/metaText"
+        },
+        "source": {
+          "$ref": "#/$defs/metaSource"
+        }
+      }
+    },
+    "sectionTitle": {
+      "type": "string",
+      "description": "Non-blank plain Unicode section heading (1 to 24 characters).",
+      "minLength": 1,
+      "maxLength": 24,
+      "pattern": "^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029][^\u0000-\u001F\u007F-\u009F\u2028\u2029]*$"
+    },
+    "headerTitle": {
+      "type": "string",
+      "description": "Non-blank plain Unicode Home headline text (1 to 40 characters).",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029][^\u0000-\u001F\u007F-\u009F\u2028\u2029]*$"
+    },
+    "headerSubtitle": {
+      "type": "string",
+      "description": "Non-blank plain Unicode Home resting subtitle or instructions line (1 to 96 characters).",
+      "minLength": 1,
+      "maxLength": 96,
+      "pattern": "^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029][^\u0000-\u001F\u007F-\u009F\u2028\u2029]*$"
+    },
+    "homeHeader": {
+      "type": "object",
+      "description": "Optional Home screen top header text and visibility settings.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/headerTitle"
+        },
+        "showTitle": {
+          "type": "boolean",
+          "description": "Whether to display the top headline on Home (default true)."
+        },
+        "subtitle": {
+          "$ref": "#/$defs/headerSubtitle"
+        },
+        "showSubtitle": {
+          "type": "boolean",
+          "description": "Whether to display the resting subtitle line on Home (default true). Transient status and hidden-label focused readouts still appear when active."
+        }
+      }
+    },
+    "homeHeaderPatch": {
+      "type": "object",
+      "description": "Field-level device overlay patch for home.header; null clears title or subtitle back to default.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/headerTitle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "showTitle": {
+          "type": "boolean"
+        },
+        "subtitle": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/headerSubtitle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "showSubtitle": {
+          "type": "boolean"
+        }
+      }
+    },
+    "homeSection": {
+      "type": "object",
+      "description": "Named group of Home tiles with its own page boundaries.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "items"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slugId"
+        },
+        "title": {
+          "$ref": "#/$defs/sectionTitle"
+        },
+        "showLabels": {
+          "type": "boolean",
+          "description": "Optional section override for Grid tile labels (overrides appearance.tiles.showLabels)."
+        },
+        "items": {
+          "type": "array",
+          "description": "Ordered unique target IDs belonging to this section.",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/targetId"
+          }
+        }
+      }
+    },
+    "newApps": {
+      "type": "object",
+      "description": "Declarative visibility and placement for installed apps not explicitly listed in order or sections.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "tv": {
+          "type": "string",
+          "description": "Whether newly installed Android TV apps appear on Home by default.",
+          "enum": [
+            "show",
+            "hide"
+          ]
+        },
+        "standard": {
+          "type": "string",
+          "description": "Whether newly installed sideloaded/standard apps appear on Home by default.",
+          "enum": [
+            "show",
+            "hide"
+          ]
+        },
+        "position": {
+          "type": "string",
+          "description": "Where unlisted visible apps (or the implicit More section) appear.",
+          "enum": [
+            "end",
+            "start"
+          ]
+        }
+      }
+    },
+    "homeConfig": {
+      "type": "object",
+      "description": "Home screen content, grouping, focus, header, and visibility.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "not": {
+        "required": [
+          "order",
+          "sections"
+        ]
+      },
+      "properties": {
+        "order": {
+          "type": "array",
+          "description": "Flat ordered target IDs on Home (mutually exclusive with home.sections).",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/targetId"
+          }
+        },
+        "sections": {
+          "type": "array",
+          "description": "Up to 8 titled sections with explicit page breaks (mutually exclusive with home.order).",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/homeSection"
+          }
+        },
+        "startFocus": {
+          "$ref": "#/$defs/startFocusTarget"
+        },
+        "header": {
+          "$ref": "#/$defs/homeHeader"
+        },
+        "hidden": {
+          "type": "array",
+          "description": "Unique target IDs explicitly hidden from Home.",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/targetId"
+          }
+        },
+        "shown": {
+          "type": "array",
+          "description": "Unique app target IDs explicitly shown on Home despite newApps hide defaults.",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/appTargetId"
+          }
+        },
+        "newApps": {
+          "$ref": "#/$defs/newApps"
+        }
+      }
+    },
+    "homePatch": {
+      "type": "object",
+      "description": "Device overlay patch for home settings; null clears startFocus or header fields.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "not": {
+        "required": [
+          "order",
+          "sections"
+        ]
+      },
+      "properties": {
+        "order": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/targetId"
+          }
+        },
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/homeSection"
+          }
+        },
+        "startFocus": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/startFocusTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "header": {
+          "$ref": "#/$defs/homeHeaderPatch"
+        },
+        "hidden": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/targetId"
+          }
+        },
+        "shown": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/appTargetId"
+          }
+        },
+        "newApps": {
+          "$ref": "#/$defs/newApps"
+        }
+      }
+    },
+    "labelText": {
+      "type": "string",
+      "description": "Non-blank plain Unicode custom tile label (1 to 32 characters).",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029][^\u0000-\u001F\u007F-\u009F\u2028\u2029]*$"
+    },
+    "repoAssetPath": {
+      "type": "string",
+      "description": "Repo-relative static image path (.png, .webp, .jpg, .jpeg) fetched from the active Profile Sync source.",
+      "minLength": 5,
+      "maxLength": 256,
+      "pattern": "^(?!.*(?:/|^)\\.\\.(?:/|$))(?!.*(?:/|^)\\.(?:/|$))[A-Za-z0-9][A-Za-z0-9._/-]*\\.(?:[Pp][Nn][Gg]|[Ww][Ee][Bb][Pp]|[Jj][Pp][Gg]|[Jj][Pp][Ee][Gg])$"
+    },
+    "lanImageUrl": {
+      "type": "string",
+      "description": "Unauthenticated RFC 1918 private IPv4 image URL (.png, .webp, .jpg, .jpeg).",
+      "minLength": 19,
+      "maxLength": 180,
+      "pattern": "^https?://(?:10\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])|192\\.168\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])|172\\.(?:1[6-9]|2[0-9]|3[01])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5]))(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:/[A-Za-z0-9._~-]+)+\\.(?:[Pp][Nn][Gg]|[Ww][Ee][Bb][Pp]|[Jj][Pp][Gg]|[Jj][Pp][Ee][Gg])$"
+    },
+    "localAssetRef": {
+      "type": "string",
+      "description": "Device-local WebP thumbnail uploaded via the phone LAN editor.",
+      "minLength": 22,
+      "maxLength": 70,
+      "pattern": "^local:[0-9a-f]{16,64}$"
+    },
+    "thumbnailSource": {
+      "description": "Custom thumbnail asset source: repo-relative path, RFC 1918 LAN image URL, or local:<sha256> upload.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/repoAssetPath"
+        },
+        {
+          "$ref": "#/$defs/lanImageUrl"
+        },
+        {
+          "$ref": "#/$defs/localAssetRef"
+        }
+      ]
+    },
+    "thumbnailObject": {
+      "type": "object",
+      "description": "Detailed custom thumbnail specification with fit mode and optional backdrop hex color.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/thumbnailSource"
+        },
+        "fit": {
+          "type": "string",
+          "description": "Image scaling inside the 16:9 art frame (default cover).",
+          "enum": [
+            "cover",
+            "contain"
+          ]
+        },
+        "background": {
+          "type": "string",
+          "description": "Optional #RRGGBB hex backdrop behind transparent or contain artwork.",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        }
+      }
+    },
+    "thumbnailValue": {
+      "description": "Custom tile thumbnail shorthand string or full object.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/thumbnailSource"
+        },
+        {
+          "$ref": "#/$defs/thumbnailObject"
+        }
+      ]
+    },
+    "itemConfig": {
+      "type": "object",
+      "description": "Per-target label, custom thumbnail, and Grid label visibility override.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/labelText"
+        },
+        "thumbnail": {
+          "$ref": "#/$defs/thumbnailValue"
+        },
+        "showLabel": {
+          "type": "boolean",
+          "description": "Per-tile override for Grid label visibility (highest precedence)."
+        }
+      }
+    },
+    "itemsMap": {
+      "type": "object",
+      "description": "Per-target customizations keyed by target ID (at most 256 entries, at most 64 thumbnails).",
+      "maxProperties": 256,
+      "propertyNames": {
+        "$ref": "#/$defs/targetId"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/itemConfig"
+      }
+    },
+    "itemPatch": {
+      "description": "Device overlay patch for one target; null clears the entire entry, and null fields clear individual base fields.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/nonCredentialKey"
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "label": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/labelText"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "thumbnail": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/thumbnailValue"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "showLabel": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "itemsPatchMap": {
+      "type": "object",
+      "description": "Per-target overlay patches merged by key and field.",
+      "maxProperties": 256,
+      "propertyNames": {
+        "$ref": "#/$defs/targetId"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/itemPatch"
+      }
+    },
+    "theme": {
+      "type": "string",
+      "description": "Color theme palette (default lumen).",
+      "enum": [
+        "lumen",
+        "hearth",
+        "glade",
+        "filament"
+      ]
+    },
+    "colorMode": {
+      "type": "string",
+      "description": "Dark or light polarity (default dark).",
+      "enum": [
+        "dark",
+        "light"
+      ]
+    },
+    "layout": {
+      "type": "string",
+      "description": "Tile arrangement on Home (default grid).",
+      "enum": [
+        "grid",
+        "list"
+      ]
+    },
+    "railPosition": {
+      "type": "string",
+      "description": "Side of the utility rail (default left).",
+      "enum": [
+        "left",
+        "right"
+      ]
+    },
+    "panelPlacement": {
+      "type": "string",
+      "description": "Where read-only LAN panels render on Home (default top).",
+      "enum": [
+        "top",
+        "rail"
+      ]
+    },
+    "font": {
+      "type": "string",
+      "description": "Typography family (default system; bundled SIL OFL 1.1 families include atkinson, inter, literata, plex-mono).",
+      "enum": [
+        "system",
+        "atkinson",
+        "inter",
+        "literata",
+        "plex-mono"
+      ]
+    },
+    "tileRadius": {
+      "type": "string",
+      "description": "Concentric outer/inner corner radius token for Home tiles (default rounded).",
+      "enum": [
+        "sharp",
+        "subtle",
+        "rounded",
+        "soft",
+        "large"
+      ]
+    },
+    "tileShadow": {
+      "type": "string",
+      "description": "GPU elevation drop shadow preset for Home tiles (default none).",
+      "enum": [
+        "none",
+        "subtle",
+        "medium",
+        "deep"
+      ]
+    },
+    "tileStyle": {
+      "type": "object",
+      "description": "Tile corner radius, drop shadow, and Grid label visibility defaults.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "radius": {
+          "$ref": "#/$defs/tileRadius"
+        },
+        "shadow": {
+          "$ref": "#/$defs/tileShadow"
+        },
+        "showLabels": {
+          "type": "boolean",
+          "description": "Whether Grid tiles show text labels below artwork by default (default true; List layout always shows labels)."
+        }
+      }
+    },
+    "appearanceConfig": {
+      "type": "object",
+      "description": "Visual theme, polarity, layout, rail/panel placement, typography, and tile styling.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "theme": {
+          "$ref": "#/$defs/theme"
+        },
+        "colorMode": {
+          "$ref": "#/$defs/colorMode"
+        },
+        "layout": {
+          "$ref": "#/$defs/layout"
+        },
+        "railPosition": {
+          "$ref": "#/$defs/railPosition"
+        },
+        "panelPlacement": {
+          "$ref": "#/$defs/panelPlacement"
+        },
+        "font": {
+          "$ref": "#/$defs/font"
+        },
+        "tiles": {
+          "$ref": "#/$defs/tileStyle"
+        }
+      }
+    },
+    "panelTitle": {
+      "type": "string",
+      "description": "Non-blank plain Unicode panel heading (1 to 32 characters).",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029][^\u0000-\u001F\u007F-\u009F\u2028\u2029]*$"
+    },
+    "panelSource": {
+      "type": "string",
+      "description": "Read-only RFC 1918 private IPv4 HTTP(S) endpoint without userinfo, query, or fragment.",
+      "minLength": 15,
+      "maxLength": 180,
+      "pattern": "^https?://(?:10\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])|192\\.168\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])|172\\.(?:1[6-9]|2[0-9]|3[01])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5]))(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:/[A-Za-z0-9._~-]+)*/?$"
+    },
+    "hookPanel": {
+      "type": "object",
+      "description": "One read-only LAN information panel polled over local network.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "template",
+        "source",
+        "refreshSeconds"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slugId"
+        },
+        "title": {
+          "$ref": "#/$defs/panelTitle"
+        },
+        "template": {
+          "type": "string",
+          "description": "Rendered panel layout template.",
+          "enum": [
+            "agenda",
+            "chips"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/panelSource"
+        },
+        "refreshSeconds": {
+          "type": "integer",
+          "description": "Polling interval in seconds (30 to 900).",
+          "minimum": 30,
+          "maximum": 900
+        }
+      }
+    },
+    "panels": {
+      "type": "array",
+      "description": "Up to 2 optional read-only LAN panels.",
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/hookPanel"
+      }
+    },
+    "screenRestConfig": {
+      "type": "object",
+      "description": "OLED-safe Screen Rest idle overlay settings.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "idleMinutes": {
+          "type": "integer",
+          "description": "Idle timeout in minutes before Screen Rest activates (0 disables automatic activation).",
+          "enum": [
+            0,
+            5,
+            10,
+            15,
+            30
+          ]
+        },
+        "showClock": {
+          "type": "boolean",
+          "description": "Whether Screen Rest displays the drifting OLED-safe clock (default true)."
+        },
+        "showPanels": {
+          "type": "boolean",
+          "description": "Whether Screen Rest displays configured LAN panels (default true)."
+        }
+      }
+    },
+    "scheduleDay": {
+      "type": "string",
+      "enum": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri",
+        "sat",
+        "sun"
+      ]
+    },
+    "clockTime": {
+      "type": "string",
+      "description": "24-hour local TV wall-clock time in HH:MM format (00:00 to 23:59).",
+      "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+    },
+    "schedulePatch": {
+      "type": "object",
+      "description": "Settings overridden while this schedule window is active (at least one required).",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "theme": {
+          "$ref": "#/$defs/theme"
+        },
+        "colorMode": {
+          "$ref": "#/$defs/colorMode"
+        },
+        "screenRest": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/screenRestConfig"
+            },
+            {
+              "minProperties": 1
+            }
+          ]
+        }
+      }
+    },
+    "scheduleWindow": {
+      "type": "object",
+      "description": "One non-overlapping local-time schedule window (supports midnight wraparound when from > to).",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "from",
+        "to",
+        "set"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slugId"
+        },
+        "days": {
+          "type": "array",
+          "description": "Optional subset of weekdays when this window starts (defaults to all 7 days).",
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/scheduleDay"
+          }
+        },
+        "from": {
+          "$ref": "#/$defs/clockTime"
+        },
+        "to": {
+          "$ref": "#/$defs/clockTime"
+        },
+        "set": {
+          "$ref": "#/$defs/schedulePatch"
+        }
+      }
+    },
+    "scheduleList": {
+      "type": "array",
+      "description": "Up to 6 non-overlapping local-time windows evaluated offline against the TV clock.",
+      "maxItems": 6,
+      "items": {
+        "$ref": "#/$defs/scheduleWindow"
+      }
+    },
+    "deviceCodename": {
+      "type": "string",
+      "description": "Trimmed non-blank Android Build.DEVICE codename (1 to 64 characters).",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029](?:[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029])?$"
+    },
+    "deviceMatch": {
+      "type": "object",
+      "description": "Local TV matcher; at least one of tvName or deviceCodename is required, and both are ANDed when present.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "tvName": {
+          "$ref": "#/$defs/slugId"
+        },
+        "deviceCodename": {
+          "$ref": "#/$defs/deviceCodename"
+        }
+      }
+    },
+    "profilePatch": {
+      "type": "object",
+      "description": "Per-TV overlay patch merged onto the base profile.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "home": {
+          "$ref": "#/$defs/homePatch"
+        },
+        "items": {
+          "$ref": "#/$defs/itemsPatchMap"
+        },
+        "appearance": {
+          "$ref": "#/$defs/appearanceConfig"
+        },
+        "panels": {
+          "$ref": "#/$defs/panels"
+        },
+        "screenRest": {
+          "$ref": "#/$defs/screenRestConfig"
+        },
+        "schedule": {
+          "$ref": "#/$defs/scheduleList"
+        }
+      }
+    },
+    "deviceOverlay": {
+      "type": "object",
+      "description": "One conditional per-TV override applied when its match block matches this TV.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "match",
+        "set"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slugId"
+        },
+        "match": {
+          "$ref": "#/$defs/deviceMatch"
+        },
+        "set": {
+          "$ref": "#/$defs/profilePatch"
+        }
+      }
+    },
+    "devicesList": {
+      "type": "array",
+      "description": "Up to 8 conditional per-TV overlays evaluated in order on the TV.",
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/deviceOverlay"
+      }
+    }
+  }
+}

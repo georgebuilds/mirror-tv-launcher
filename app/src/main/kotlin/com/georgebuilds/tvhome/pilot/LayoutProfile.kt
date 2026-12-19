@@ -3,16 +3,26 @@ package com.georgebuilds.tvhome.pilot
 import android.util.JsonReader
 import android.util.JsonToken
 import com.georgebuilds.tvhome.core.AmbientConfig
+import com.georgebuilds.tvhome.core.AppearanceSchedule
+import com.georgebuilds.tvhome.core.CANONICAL_PROFILE_VERSION
 import com.georgebuilds.tvhome.core.DeviceMatch
 import com.georgebuilds.tvhome.core.DeviceOverlay
+import com.georgebuilds.tvhome.core.FieldPatch
 import com.georgebuilds.tvhome.core.FleetDocument
 import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
+import com.georgebuilds.tvhome.core.HomeFont
+import com.georgebuilds.tvhome.core.HomeHeader
+import com.georgebuilds.tvhome.core.HomeHeaderPatch
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.HomeSection
+import com.georgebuilds.tvhome.core.HomeSections
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
+import com.georgebuilds.tvhome.core.ItemConfig
+import com.georgebuilds.tvhome.core.ItemPatch
 import com.georgebuilds.tvhome.core.NewAppPosition
 import com.georgebuilds.tvhome.core.NewAppVisibility
 import com.georgebuilds.tvhome.core.NewAppsPolicy
@@ -21,10 +31,19 @@ import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.ProfileLabels
 import com.georgebuilds.tvhome.core.ProfileMeta
 import com.georgebuilds.tvhome.core.ProfilePatch
-import com.georgebuilds.tvhome.core.ProfileVersion
 import com.georgebuilds.tvhome.core.RailPosition
+import com.georgebuilds.tvhome.core.ScheduleDay
+import com.georgebuilds.tvhome.core.SchedulePatch
+import com.georgebuilds.tvhome.core.ScheduleWindow
+import com.georgebuilds.tvhome.core.ScreenRestPatch
 import com.georgebuilds.tvhome.core.TargetId
 import com.georgebuilds.tvhome.core.TargetResolver
+import com.georgebuilds.tvhome.core.ThumbnailFit
+import com.georgebuilds.tvhome.core.ThumbnailRules
+import com.georgebuilds.tvhome.core.ThumbnailSpec
+import com.georgebuilds.tvhome.core.TileAppearance
+import com.georgebuilds.tvhome.core.TileCornerRadius
+import com.georgebuilds.tvhome.core.TileShadow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -34,57 +53,195 @@ import java.nio.ByteBuffer
 internal object LayoutProfile {
     private const val MAX_BYTES = 512 * 1024
 
-    private data class ResolvedTheme(val theme: HomeTheme, val defaultMode: HomeColorMode)
-
-    private fun resolveTheme(value: String): ResolvedTheme = when (value) {
-        "spruce-night" -> ResolvedTheme(HomeTheme.GLADE, HomeColorMode.DARK)
-        "warm-paper" -> ResolvedTheme(HomeTheme.HEARTH, HomeColorMode.LIGHT)
-        else -> {
-            val theme = HomeTheme.entries.firstOrNull { it.value == value }
-                ?: throw IllegalArgumentException("Unknown theme.")
-            ResolvedTheme(theme, HomeColorMode.DARK)
-        }
-    }
-
-    private fun resolveColorMode(value: String): HomeColorMode =
-        HomeColorMode.entries.firstOrNull { it.value == value }
-            ?: throw IllegalArgumentException("Unknown color mode.")
-
     private fun rejectCredentialKey(field: String) {
         require(!FleetProfile.isCredentialKey(field)) {
             "Credential fields are not allowed in profile files."
         }
     }
 
+    private fun resolveTheme(value: String): HomeTheme =
+        HomeTheme.entries.firstOrNull { it.value == value }
+            ?: throw IllegalArgumentException("Unknown theme.")
+
+    private fun resolveColorMode(value: String): HomeColorMode =
+        HomeColorMode.entries.firstOrNull { it.value == value }
+            ?: throw IllegalArgumentException("Unknown color mode.")
+
+    private fun resolveLayout(value: String): HomeLayout =
+        HomeLayout.entries.firstOrNull { it.value == value }
+            ?: throw IllegalArgumentException("Unknown layout.")
+
+    private fun resolveRail(value: String): RailPosition =
+        RailPosition.entries.firstOrNull { it.value == value }
+            ?: throw IllegalArgumentException("Unknown rail position.")
+
+    private fun resolvePanelPlacement(value: String): PanelPlacement =
+        PanelPlacement.entries.firstOrNull { it.value == value }
+            ?: throw IllegalArgumentException("Unknown panel placement.")
+
+    private fun resolveFont(value: String): HomeFont =
+        HomeFont.of(value) ?: throw IllegalArgumentException("Unknown font.")
+
+    private fun resolveRadius(value: String): TileCornerRadius =
+        TileCornerRadius.of(value) ?: throw IllegalArgumentException("Unknown tile radius.")
+
+    private fun resolveShadow(value: String): TileShadow =
+        TileShadow.of(value) ?: throw IllegalArgumentException("Unknown tile shadow.")
+
+    // ---- Serialization (canonical unified v1) ----
+
     private fun newAppsJson(policy: NewAppsPolicy): JSONObject = JSONObject()
         .put("tv", policy.tv.value)
         .put("standard", policy.standard.value)
         .put("position", policy.position.value)
 
-    private fun ambientJson(ambient: AmbientConfig): JSONObject = JSONObject()
-        .put("idleMinutes", ambient.idleMinutes)
-        .put("showClock", ambient.showClock)
-        .put("showPanels", ambient.showPanels)
+    private fun screenRestJson(rest: AmbientConfig): JSONObject = JSONObject()
+        .put("idleMinutes", rest.idleMinutes)
+        .put("showClock", rest.showClock)
+        .put("showPanels", rest.showPanels)
 
-    private fun labelsJson(labels: Map<String, String>): JSONObject {
+    private fun screenRestPatchJson(patch: ScreenRestPatch): JSONObject = JSONObject().apply {
+        patch.idleMinutes?.let { put("idleMinutes", it) }
+        patch.showClock?.let { put("showClock", it) }
+        patch.showPanels?.let { put("showPanels", it) }
+    }
+
+    private fun headerJson(header: HomeHeader): JSONObject = JSONObject().apply {
+        header.title?.let { put("title", it) }
+        if (!header.showTitle) put("showTitle", false)
+        header.subtitle?.let { put("subtitle", it) }
+        if (!header.showSubtitle) put("showSubtitle", false)
+    }
+
+    private fun headerPatchJson(patch: HomeHeaderPatch): JSONObject = JSONObject().apply {
+        when (val t = patch.title) {
+            FieldPatch.Inherit -> Unit
+            FieldPatch.Clear -> put("title", JSONObject.NULL)
+            is FieldPatch.Set -> put("title", t.value)
+        }
+        patch.showTitle?.let { put("showTitle", it) }
+        when (val s = patch.subtitle) {
+            FieldPatch.Inherit -> Unit
+            FieldPatch.Clear -> put("subtitle", JSONObject.NULL)
+            is FieldPatch.Set -> put("subtitle", s.value)
+        }
+        patch.showSubtitle?.let { put("showSubtitle", it) }
+    }
+
+    private fun sectionJson(section: HomeSection): JSONObject = JSONObject()
+        .put("id", section.id)
+        .put("title", section.title)
+        .apply { section.showLabels?.let { put("showLabels", it) } }
+        .put("items", JSONArray(section.items))
+
+    private fun thumbnailJsonValue(spec: ThumbnailSpec): Any = if (spec.isShorthand) {
+        spec.source
+    } else {
+        JSONObject()
+            .put("source", spec.source)
+            .put("fit", spec.fit.value)
+            .apply { spec.background?.let { put("background", it) } }
+    }
+
+    private fun itemConfigJson(cfg: ItemConfig): JSONObject = JSONObject().apply {
+        cfg.label?.let { put("label", it) }
+        cfg.thumbnail?.let { put("thumbnail", thumbnailJsonValue(it)) }
+        cfg.showLabel?.let { put("showLabel", it) }
+    }
+
+    private fun itemsJson(items: Map<String, ItemConfig>): JSONObject {
         val map = JSONObject()
-        for ((key, value) in labels.toSortedMap()) map.put(key, value)
+        for ((key, value) in items.toSortedMap()) {
+            if (!value.isEmpty) map.put(key, itemConfigJson(value))
+        }
         return map
     }
 
+    private fun itemPatchJsonValue(patch: ItemPatch): Any {
+        if (patch.clearsAll) return JSONObject.NULL
+        return JSONObject().apply {
+            when (val l = patch.label) {
+                FieldPatch.Inherit -> Unit
+                FieldPatch.Clear -> put("label", JSONObject.NULL)
+                is FieldPatch.Set -> put("label", l.value)
+            }
+            when (val t = patch.thumbnail) {
+                FieldPatch.Inherit -> Unit
+                FieldPatch.Clear -> put("thumbnail", JSONObject.NULL)
+                is FieldPatch.Set -> put("thumbnail", thumbnailJsonValue(t.value))
+            }
+            when (val s = patch.showLabel) {
+                FieldPatch.Inherit -> Unit
+                FieldPatch.Clear -> put("showLabel", JSONObject.NULL)
+                is FieldPatch.Set -> put("showLabel", s.value)
+            }
+        }
+    }
+
+    private fun scheduleJson(windows: List<ScheduleWindow>): JSONArray = JSONArray().apply {
+        for (window in windows) {
+            put(
+                JSONObject().apply {
+                    put("id", window.id)
+                    if (window.days != ScheduleDay.ALL) {
+                        put("days", JSONArray(ScheduleDay.entries.filter { it in window.days }.map { it.value }))
+                    }
+                    put("from", window.fromText)
+                    put("to", window.toText)
+                    val setObj = JSONObject().apply {
+                        window.set.theme?.let { put("theme", it.value) }
+                        window.set.colorMode?.let { put("colorMode", it.value) }
+                        window.set.screenRest?.takeUnless { it.isEmpty }?.let { put("screenRest", screenRestPatchJson(it)) }
+                    }
+                    put("set", setObj)
+                },
+            )
+        }
+    }
+
     fun patchDocument(patch: ProfilePatch): JSONObject = JSONObject().apply {
-        patch.order?.let { put("order", JSONArray(it)) }
-        patch.hidden?.let { put("hidden", JSONArray(it.sorted())) }
-        patch.shown?.let { put("shown", JSONArray(it.sorted())) }
-        patch.labels?.let { put("labels", labelsJson(it)) }
-        patch.newApps?.let { put("newApps", newAppsJson(it)) }
-        patch.theme?.let { put("theme", it.value) }
-        patch.colorMode?.let { put("colorMode", it.value) }
-        patch.layout?.let { put("layout", it.value) }
-        patch.railPosition?.let { put("railPosition", it.value) }
-        patch.panelPlacement?.let { put("panelPlacement", it.value) }
+        val homeObj = JSONObject().apply {
+            patch.order?.let { put("order", JSONArray(it)) }
+            patch.sections?.let { put("sections", JSONArray(it.map(::sectionJson))) }
+            when (val sf = patch.startFocus) {
+                FieldPatch.Inherit -> Unit
+                FieldPatch.Clear -> put("startFocus", JSONObject.NULL)
+                is FieldPatch.Set -> put("startFocus", sf.value)
+            }
+            patch.header?.takeUnless { it.isEmpty }?.let { put("header", headerPatchJson(it)) }
+            patch.hidden?.let { put("hidden", JSONArray(it.sorted())) }
+            patch.shown?.let { put("shown", JSONArray(it.sorted())) }
+            patch.newApps?.let { put("newApps", newAppsJson(it)) }
+        }
+        if (homeObj.length() > 0) put("home", homeObj)
+
+        patch.items?.takeIf { it.isNotEmpty() }?.let { items ->
+            val itemsObj = JSONObject()
+            for ((key, value) in items.toSortedMap()) {
+                itemsObj.put(key, itemPatchJsonValue(value))
+            }
+            put("items", itemsObj)
+        }
+
+        val appObj = JSONObject().apply {
+            patch.theme?.let { put("theme", it.value) }
+            patch.colorMode?.let { put("colorMode", it.value) }
+            patch.layout?.let { put("layout", it.value) }
+            patch.railPosition?.let { put("railPosition", it.value) }
+            patch.panelPlacement?.let { put("panelPlacement", it.value) }
+            patch.font?.let { put("font", it.value) }
+            val tilesObj = JSONObject().apply {
+                patch.tileRadius?.let { put("radius", it.value) }
+                patch.tileShadow?.let { put("shadow", it.value) }
+                patch.tileLabels?.let { put("showLabels", it) }
+            }
+            if (tilesObj.length() > 0) put("tiles", tilesObj)
+        }
+        if (appObj.length() > 0) put("appearance", appObj)
+
         patch.panels?.let { put("panels", JSONArray(it.map(PanelJson::document))) }
-        patch.ambient?.let { put("ambient", ambientJson(it)) }
+        patch.screenRest?.takeUnless { it.isEmpty }?.let { put("screenRest", screenRestPatchJson(it)) }
+        patch.schedule?.let { put("schedule", scheduleJson(it)) }
     }
 
     private fun overlayDocument(overlay: DeviceOverlay): JSONObject {
@@ -98,15 +255,51 @@ internal object LayoutProfile {
             .put("set", patchDocument(overlay.set))
     }
 
-    /**
-     * The stored and exported form for a full [FleetDocument]. Declares the lowest version that
-     * holds [doc], so plain v3 profiles write byte-identically as v3.
-     */
     fun document(doc: FleetDocument): JSONObject {
         val profile = doc.base
+        val homeObj = JSONObject().apply {
+            if (profile.sections.isNotEmpty()) {
+                put("sections", JSONArray(profile.sections.map(::sectionJson)))
+            } else if (profile.order.isNotEmpty()) {
+                put("order", JSONArray(profile.order))
+            }
+            profile.startFocus?.let { put("startFocus", it) }
+            if (!profile.header.isDefault) put("header", headerJson(profile.header))
+            if (profile.hidden.isNotEmpty()) put("hidden", JSONArray(profile.hidden.sorted()))
+            if (profile.shown.isNotEmpty()) put("shown", JSONArray(profile.shown.sorted()))
+            if (!profile.newApps.isDefault) put("newApps", newAppsJson(profile.newApps))
+        }
+        val appearanceObj = JSONObject()
+            .put("theme", profile.appearance.theme.value)
+            .put("colorMode", profile.appearance.colorMode.value)
+            .put("layout", profile.appearance.layout.value)
+            .put("railPosition", profile.appearance.railPosition.value)
+            .apply {
+                if (profile.appearance.panelPlacement != PanelPlacement.TOP) {
+                    put("panelPlacement", profile.appearance.panelPlacement.value)
+                }
+                if (profile.appearance.font != HomeFont.SYSTEM) {
+                    put("font", profile.appearance.font.value)
+                }
+                if (!profile.appearance.tiles.isDefault) {
+                    val tilesObj = JSONObject().apply {
+                        if (profile.appearance.tiles.radius != TileCornerRadius.ROUNDED) {
+                            put("radius", profile.appearance.tiles.radius.value)
+                        }
+                        if (profile.appearance.tiles.shadow != TileShadow.NONE) {
+                            put("shadow", profile.appearance.tiles.shadow.value)
+                        }
+                        if (!profile.appearance.tiles.showLabels) {
+                            put("showLabels", false)
+                        }
+                    }
+                    if (tilesObj.length() > 0) put("tiles", tilesObj)
+                }
+            }
+
         return JSONObject()
             .apply { doc.schemaUrl?.let { put("\$schema", it) } }
-            .put("version", ProfileVersion.lowest(doc))
+            .put("version", CANONICAL_PROFILE_VERSION)
             .apply {
                 val meta = doc.meta
                 if (meta != null && !meta.isEmpty) {
@@ -118,32 +311,18 @@ internal object LayoutProfile {
                     put("meta", metaObj)
                 }
             }
-            .put("order", JSONArray(profile.order))
-            .put("hidden", JSONArray(profile.hidden.sorted()))
-            .apply { if (profile.shown.isNotEmpty()) put("shown", JSONArray(profile.shown.sorted())) }
-            .apply { if (profile.labels.isNotEmpty()) put("labels", labelsJson(profile.labels)) }
-            .apply { if (!profile.newApps.isDefault) put("newApps", newAppsJson(profile.newApps)) }
-            .put("theme", profile.appearance.theme.value)
-            .put("colorMode", profile.appearance.colorMode.value)
-            .put("layout", profile.appearance.layout.value)
-            .put("railPosition", profile.appearance.railPosition.value)
+            .apply { if (homeObj.length() > 0) put("home", homeObj) }
             .apply {
-                if (profile.appearance.panelPlacement != PanelPlacement.TOP) {
-                    put("panelPlacement", profile.appearance.panelPlacement.value)
-                }
+                val itemsObj = itemsJson(profile.items)
+                if (itemsObj.length() > 0) put("items", itemsObj)
             }
-            .put("panels", JSONArray(profile.panels.map(PanelJson::document)))
-            .apply { if (!profile.ambient.isDefault) put("ambient", ambientJson(profile.ambient)) }
-            .apply {
-                if (doc.devices.isNotEmpty()) {
-                    put("devices", JSONArray(doc.devices.map(::overlayDocument)))
-                }
-            }
+            .put("appearance", appearanceObj)
+            .apply { if (profile.panels.isNotEmpty()) put("panels", JSONArray(profile.panels.map(PanelJson::document))) }
+            .apply { if (!profile.screenRest.isDefault) put("screenRest", screenRestJson(profile.screenRest)) }
+            .apply { if (profile.schedule.isNotEmpty()) put("schedule", scheduleJson(profile.schedule)) }
+            .apply { if (doc.devices.isNotEmpty()) put("devices", JSONArray(doc.devices.map(::overlayDocument))) }
     }
 
-    /**
-     * The stored and exported form for a plain [HomeProfile].
-     */
     fun document(profile: HomeProfile): JSONObject = document(FleetDocument(base = profile))
 
     fun encode(doc: FleetDocument): ByteArray =
@@ -151,7 +330,9 @@ internal object LayoutProfile {
 
     fun encode(profile: HomeProfile): ByteArray = encode(FleetDocument(base = profile))
 
-    private fun readStoredAmbient(obj: JSONObject): AmbientConfig {
+    // ---- Internal Storage Deserialization (profiles_v4) ----
+
+    private fun readStoredScreenRest(obj: JSONObject): AmbientConfig {
         val minutes = obj.optInt("idleMinutes", 0).takeIf(AmbientConfig::isAllowedIdleMinutes) ?: 0
         return AmbientConfig(
             idleMinutes = minutes,
@@ -160,132 +341,284 @@ internal object LayoutProfile {
         )
     }
 
+    private fun readStoredScreenRestPatch(obj: JSONObject): ScreenRestPatch = ScreenRestPatch(
+        idleMinutes = if (obj.has("idleMinutes") && !obj.isNull("idleMinutes")) {
+            obj.optInt("idleMinutes", 0).takeIf(AmbientConfig::isAllowedIdleMinutes)
+        } else {
+            null
+        },
+        showClock = if (obj.has("showClock") && !obj.isNull("showClock")) obj.getBoolean("showClock") else null,
+        showPanels = if (obj.has("showPanels") && !obj.isNull("showPanels")) obj.getBoolean("showPanels") else null,
+    )
+
+    private fun readStoredHeader(obj: JSONObject): HomeHeader = HomeHeader(
+        title = if (obj.has("title") && !obj.isNull("title")) obj.getString("title") else null,
+        showTitle = obj.optBoolean("showTitle", true),
+        subtitle = if (obj.has("subtitle") && !obj.isNull("subtitle")) obj.getString("subtitle") else null,
+        showSubtitle = obj.optBoolean("showSubtitle", true),
+    )
+
+    private fun readStoredHeaderPatch(obj: JSONObject): HomeHeaderPatch = HomeHeaderPatch(
+        title = when {
+            !obj.has("title") -> FieldPatch.Inherit
+            obj.isNull("title") -> FieldPatch.Clear
+            else -> FieldPatch.Set(obj.getString("title"))
+        },
+        showTitle = if (obj.has("showTitle") && !obj.isNull("showTitle")) obj.getBoolean("showTitle") else null,
+        subtitle = when {
+            !obj.has("subtitle") -> FieldPatch.Inherit
+            obj.isNull("subtitle") -> FieldPatch.Clear
+            else -> FieldPatch.Set(obj.getString("subtitle"))
+        },
+        showSubtitle = if (obj.has("showSubtitle") && !obj.isNull("showSubtitle")) obj.getBoolean("showSubtitle") else null,
+    )
+
     private fun readStoredNewApps(obj: JSONObject): NewAppsPolicy = NewAppsPolicy(
         tv = NewAppVisibility.entries.firstOrNull { it.value == obj.optString("tv") } ?: NewAppVisibility.SHOW,
         standard = NewAppVisibility.entries.firstOrNull { it.value == obj.optString("standard") } ?: NewAppVisibility.HIDE,
         position = NewAppPosition.entries.firstOrNull { it.value == obj.optString("position") } ?: NewAppPosition.END,
     )
 
-    private fun readStoredLabels(map: JSONObject): Map<String, String> {
-        val labels = linkedMapOf<String, String>()
-        val keys = map.keys()
+    private fun readStoredSections(arr: JSONArray): List<HomeSection> = List(arr.length()) { index ->
+        val obj = arr.getJSONObject(index)
+        val itemsArr = obj.optJSONArray("items")
+        val items = if (itemsArr != null) List(itemsArr.length(), itemsArr::getString) else emptyList()
+        HomeSection(
+            id = obj.getString("id"),
+            title = obj.getString("title"),
+            showLabels = if (obj.has("showLabels") && !obj.isNull("showLabels")) obj.getBoolean("showLabels") else null,
+            items = items,
+        )
+    }
+
+    private fun readStoredThumbnail(raw: Any): ThumbnailSpec? = when (raw) {
+        is String -> ThumbnailSpec(source = raw)
+        is JSONObject -> ThumbnailSpec(
+            source = raw.getString("source"),
+            fit = ThumbnailFit.of(raw.optString("fit", "cover")) ?: ThumbnailFit.COVER,
+            background = if (raw.has("background") && !raw.isNull("background")) raw.getString("background") else null,
+        )
+        else -> null
+    }
+
+    private fun readStoredItems(obj: JSONObject): Map<String, ItemConfig> {
+        val out = linkedMapOf<String, ItemConfig>()
+        val keys = obj.keys()
         while (keys.hasNext()) {
             val key = keys.next()
-            labels[key] = map.getString(key)
+            val entry = obj.optJSONObject(key) ?: continue
+            val cfg = ItemConfig(
+                label = if (entry.has("label") && !entry.isNull("label")) entry.getString("label") else null,
+                thumbnail = if (entry.has("thumbnail") && !entry.isNull("thumbnail")) {
+                    readStoredThumbnail(entry.get("thumbnail"))
+                } else {
+                    null
+                },
+                showLabel = if (entry.has("showLabel") && !entry.isNull("showLabel")) entry.getBoolean("showLabel") else null,
+            )
+            if (!cfg.isEmpty) out[key] = cfg
         }
-        return labels.toMap()
+        return out.toMap()
+    }
+
+    private fun readStoredItemPatches(obj: JSONObject): Map<String, ItemPatch> {
+        val out = linkedMapOf<String, ItemPatch>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (obj.isNull(key)) {
+                out[key] = ItemPatch.CLEAR_ALL
+                continue
+            }
+            val entry = obj.optJSONObject(key) ?: continue
+            out[key] = ItemPatch(
+                label = when {
+                    !entry.has("label") -> FieldPatch.Inherit
+                    entry.isNull("label") -> FieldPatch.Clear
+                    else -> FieldPatch.Set(entry.getString("label"))
+                },
+                thumbnail = when {
+                    !entry.has("thumbnail") -> FieldPatch.Inherit
+                    entry.isNull("thumbnail") -> FieldPatch.Clear
+                    else -> readStoredThumbnail(entry.get("thumbnail"))?.let { FieldPatch.Set(it) } ?: FieldPatch.Inherit
+                },
+                showLabel = when {
+                    !entry.has("showLabel") -> FieldPatch.Inherit
+                    entry.isNull("showLabel") -> FieldPatch.Clear
+                    else -> FieldPatch.Set(entry.getBoolean("showLabel"))
+                },
+            )
+        }
+        return out.toMap()
+    }
+
+    private fun readStoredSchedule(arr: JSONArray): List<ScheduleWindow> = List(arr.length()) { index ->
+        val obj = arr.getJSONObject(index)
+        val daysArr = obj.optJSONArray("days")
+        val days = if (daysArr == null || daysArr.length() == 0) {
+            ScheduleDay.ALL
+        } else {
+            List(daysArr.length()) { i -> ScheduleDay.of(daysArr.getString(i))!! }.toSet()
+        }
+        val setObj = obj.getJSONObject("set")
+        ScheduleWindow(
+            id = obj.getString("id"),
+            days = days,
+            fromMinutes = AppearanceSchedule.parseTime(obj.getString("from"))!!,
+            toMinutes = AppearanceSchedule.parseTime(obj.getString("to"))!!,
+            set = SchedulePatch(
+                theme = if (setObj.has("theme") && !setObj.isNull("theme")) resolveTheme(setObj.getString("theme")) else null,
+                colorMode = if (setObj.has("colorMode") && !setObj.isNull("colorMode")) {
+                    resolveColorMode(setObj.getString("colorMode"))
+                } else {
+                    null
+                },
+                screenRest = setObj.optJSONObject("screenRest")?.let(::readStoredScreenRestPatch),
+            ),
+        )
     }
 
     fun readStored(document: JSONObject): HomeProfile {
-        val order = document.getJSONArray("order")
-        val resolvedTheme = if (document.has("theme") && !document.isNull("theme")) {
-            resolveTheme(document.getString("theme"))
+        val homeObj = document.optJSONObject("home")
+        val sections = homeObj?.optJSONArray("sections")?.let(::readStoredSections).orEmpty()
+        val order = if (sections.isEmpty()) {
+            homeObj?.optJSONArray("order")?.let { arr -> List(arr.length(), arr::getString) }.orEmpty()
         } else {
-            ResolvedTheme(HomeTheme.LUMEN, HomeColorMode.DARK)
+            emptyList()
         }
-        val colorMode = if (document.has("colorMode") && !document.isNull("colorMode")) {
-            resolveColorMode(document.getString("colorMode"))
+        val startFocus = if (homeObj != null && homeObj.has("startFocus") && !homeObj.isNull("startFocus")) {
+            homeObj.getString("startFocus")
         } else {
-            resolvedTheme.defaultMode
+            null
         }
-        val ambient = document.optJSONObject("ambient")?.let(::readStoredAmbient) ?: AmbientConfig.DEFAULT
-        val labels = document.optJSONObject("labels")?.let(::readStoredLabels).orEmpty()
-        val newApps = document.optJSONObject("newApps")?.let(::readStoredNewApps) ?: NewAppsPolicy()
-        return HomeProfile(
-            List(order.length(), order::getString),
-            HomeAppearance(
-                theme = resolvedTheme.theme,
-                colorMode = colorMode,
-                layout = HomeLayout.entries.first { it.value == document.getString("layout") },
-                railPosition = RailPosition.entries.first { it.value == document.optString("railPosition", "left") },
-                panelPlacement = PanelPlacement.entries.first { it.value == document.optString("panelPlacement", "top") },
+        val header = homeObj?.optJSONObject("header")?.let(::readStoredHeader) ?: HomeHeader.DEFAULT
+        val hidden = homeObj?.optJSONArray("hidden")?.let { arr -> List(arr.length(), arr::getString).toSet() }.orEmpty()
+        val shown = homeObj?.optJSONArray("shown")?.let { arr -> List(arr.length(), arr::getString).toSet() }.orEmpty()
+        val newApps = homeObj?.optJSONObject("newApps")?.let(::readStoredNewApps) ?: NewAppsPolicy()
+
+        val items = document.optJSONObject("items")?.let(::readStoredItems).orEmpty()
+        val appObj = document.optJSONObject("appearance")
+        val tilesObj = appObj?.optJSONObject("tiles")
+        val appearance = HomeAppearance(
+            theme = appObj?.optString("theme", "lumen")?.let { resolveTheme(it.ifEmpty { "lumen" }) } ?: HomeTheme.LUMEN,
+            colorMode = appObj?.optString("colorMode", "dark")?.let { resolveColorMode(it.ifEmpty { "dark" }) } ?: HomeColorMode.DARK,
+            layout = appObj?.optString("layout", "grid")?.let { resolveLayout(it.ifEmpty { "grid" }) } ?: HomeLayout.GRID,
+            railPosition = appObj?.optString("railPosition", "left")?.let { resolveRail(it.ifEmpty { "left" }) } ?: RailPosition.LEFT,
+            panelPlacement = appObj?.optString("panelPlacement", "top")?.let { resolvePanelPlacement(it.ifEmpty { "top" }) }
+                ?: PanelPlacement.TOP,
+            font = appObj?.optString("font", "system")?.let { resolveFont(it.ifEmpty { "system" }) } ?: HomeFont.SYSTEM,
+            tiles = TileAppearance(
+                radius = tilesObj?.optString("radius", "rounded")?.let { resolveRadius(it.ifEmpty { "rounded" }) }
+                    ?: TileCornerRadius.ROUNDED,
+                shadow = tilesObj?.optString("shadow", "none")?.let { resolveShadow(it.ifEmpty { "none" }) }
+                    ?: TileShadow.NONE,
+                showLabels = tilesObj?.optBoolean("showLabels", true) ?: true,
             ),
-            document.optJSONArray("panels")?.let { JsonReader(it.toString().reader()).use(PanelJson::panels) }.orEmpty(),
-            document.optJSONArray("hidden")?.let { arr -> List(arr.length(), arr::getString).toSet() }.orEmpty(),
-            shown = document.optJSONArray("shown")?.let { arr -> List(arr.length(), arr::getString).toSet() }.orEmpty(),
-            labels = labels,
-            ambient = ambient,
+        )
+        val panels = document.optJSONArray("panels")?.let(PanelJson::readStoredPanels).orEmpty()
+        val screenRest = document.optJSONObject("screenRest")?.let(::readStoredScreenRest) ?: AmbientConfig.DEFAULT
+        val schedule = document.optJSONArray("schedule")?.let(::readStoredSchedule).orEmpty()
+        return HomeProfile(
+            order = order,
+            sections = sections,
+            startFocus = startFocus,
+            header = header,
+            appearance = appearance,
+            panels = panels,
+            hidden = hidden,
+            shown = shown,
+            items = items,
+            screenRest = screenRest,
+            schedule = schedule,
             newApps = newApps,
         )
     }
 
     fun readStoredPatch(obj: JSONObject): ProfilePatch {
-        val order = if (obj.has("order") && !obj.isNull("order")) {
-            val arr = obj.getJSONArray("order")
+        val homeObj = obj.optJSONObject("home")
+        val sections = homeObj?.optJSONArray("sections")?.let(::readStoredSections)
+        val order = if (sections == null && homeObj != null && homeObj.has("order") && !homeObj.isNull("order")) {
+            val arr = homeObj.getJSONArray("order")
             List(arr.length(), arr::getString)
         } else {
             null
         }
-        val hidden = if (obj.has("hidden") && !obj.isNull("hidden")) {
-            val arr = obj.getJSONArray("hidden")
+        val startFocus = when {
+            homeObj == null || !homeObj.has("startFocus") -> FieldPatch.Inherit
+            homeObj.isNull("startFocus") -> FieldPatch.Clear
+            else -> FieldPatch.Set(homeObj.getString("startFocus"))
+        }
+        val header = homeObj?.optJSONObject("header")?.let(::readStoredHeaderPatch)?.takeUnless { it.isEmpty }
+        val hidden = if (homeObj != null && homeObj.has("hidden") && !homeObj.isNull("hidden")) {
+            val arr = homeObj.getJSONArray("hidden")
             List(arr.length(), arr::getString).toSet()
         } else {
             null
         }
-        val shown = if (obj.has("shown") && !obj.isNull("shown")) {
-            val arr = obj.getJSONArray("shown")
+        val shown = if (homeObj != null && homeObj.has("shown") && !homeObj.isNull("shown")) {
+            val arr = homeObj.getJSONArray("shown")
             List(arr.length(), arr::getString).toSet()
         } else {
             null
         }
-        val labels = if (obj.has("labels") && !obj.isNull("labels")) {
-            readStoredLabels(obj.getJSONObject("labels"))
-        } else {
-            null
-        }
-        val theme = if (obj.has("theme") && !obj.isNull("theme")) {
-            resolveTheme(obj.getString("theme")).theme
-        } else {
-            null
-        }
-        val colorMode = if (obj.has("colorMode") && !obj.isNull("colorMode")) {
-            resolveColorMode(obj.getString("colorMode"))
-        } else {
-            null
-        }
-        val layout = if (obj.has("layout") && !obj.isNull("layout")) {
-            HomeLayout.entries.first { it.value == obj.getString("layout") }
-        } else {
-            null
-        }
-        val railPosition = if (obj.has("railPosition") && !obj.isNull("railPosition")) {
-            RailPosition.entries.first { it.value == obj.getString("railPosition") }
-        } else {
-            null
-        }
-        val panelPlacement = if (obj.has("panelPlacement") && !obj.isNull("panelPlacement")) {
-            PanelPlacement.entries.first { it.value == obj.getString("panelPlacement") }
-        } else {
-            null
-        }
-        val panels = if (obj.has("panels") && !obj.isNull("panels")) {
-            JsonReader(obj.getJSONArray("panels").toString().reader()).use(PanelJson::panels)
-        } else {
-            null
-        }
-        val ambient = if (obj.has("ambient") && !obj.isNull("ambient")) {
-            readStoredAmbient(obj.getJSONObject("ambient"))
-        } else {
-            null
-        }
-        val newApps = if (obj.has("newApps") && !obj.isNull("newApps")) {
-            readStoredNewApps(obj.getJSONObject("newApps"))
-        } else {
-            null
-        }
+        val newApps = homeObj?.optJSONObject("newApps")?.let(::readStoredNewApps)
+        val items = obj.optJSONObject("items")?.let(::readStoredItemPatches)?.takeIf { it.isNotEmpty() }
+
+        val appObj = obj.optJSONObject("appearance")
+        val tilesObj = appObj?.optJSONObject("tiles")
+        val panels = obj.optJSONArray("panels")?.let(PanelJson::readStoredPanels)
+        val screenRest = obj.optJSONObject("screenRest")?.let(::readStoredScreenRestPatch)?.takeUnless { it.isEmpty }
+        val schedule = obj.optJSONArray("schedule")?.let(::readStoredSchedule)
+
         return ProfilePatch(
             order = order,
+            sections = sections,
+            startFocus = startFocus,
+            header = header,
             hidden = hidden,
             shown = shown,
-            labels = labels,
-            theme = theme,
-            colorMode = colorMode,
-            layout = layout,
-            railPosition = railPosition,
-            panelPlacement = panelPlacement,
-            panels = panels,
-            ambient = ambient,
             newApps = newApps,
+            items = items,
+            theme = if (appObj != null && appObj.has("theme") && !appObj.isNull("theme")) resolveTheme(appObj.getString("theme")) else null,
+            colorMode = if (appObj != null && appObj.has("colorMode") && !appObj.isNull("colorMode")) {
+                resolveColorMode(appObj.getString("colorMode"))
+            } else {
+                null
+            },
+            layout = if (appObj != null && appObj.has("layout") && !appObj.isNull("layout")) {
+                resolveLayout(appObj.getString("layout"))
+            } else {
+                null
+            },
+            railPosition = if (appObj != null && appObj.has("railPosition") && !appObj.isNull("railPosition")) {
+                resolveRail(appObj.getString("railPosition"))
+            } else {
+                null
+            },
+            panelPlacement = if (appObj != null && appObj.has("panelPlacement") && !appObj.isNull("panelPlacement")) {
+                resolvePanelPlacement(appObj.getString("panelPlacement"))
+            } else {
+                null
+            },
+            font = if (appObj != null && appObj.has("font") && !appObj.isNull("font")) resolveFont(appObj.getString("font")) else null,
+            tileRadius = if (tilesObj != null && tilesObj.has("radius") && !tilesObj.isNull("radius")) {
+                resolveRadius(tilesObj.getString("radius"))
+            } else {
+                null
+            },
+            tileShadow = if (tilesObj != null && tilesObj.has("shadow") && !tilesObj.isNull("shadow")) {
+                resolveShadow(tilesObj.getString("shadow"))
+            } else {
+                null
+            },
+            tileLabels = if (tilesObj != null && tilesObj.has("showLabels") && !tilesObj.isNull("showLabels")) {
+                tilesObj.getBoolean("showLabels")
+            } else {
+                null
+            },
+            panels = panels,
+            screenRest = screenRest,
+            schedule = schedule,
         )
     }
 
@@ -329,7 +662,8 @@ internal object LayoutProfile {
         )
     }
 
-    // Android JsonReader accepts some invalid escapes even in strict mode.
+    // ---- Strict External Input Validation (JsonReader) ----
+
     internal fun checkStrings(source: String) {
         var quoted = false
         var i = 0
@@ -349,98 +683,126 @@ internal object LayoutProfile {
         }
     }
 
-    private fun readOrderList(reader: JsonReader): LinkedHashSet<String> {
+    private fun readTargetList(reader: JsonReader, allowInput: Boolean, label: String): LinkedHashSet<String> {
+        require(reader.peek() == JsonToken.BEGIN_ARRAY) { "Expected a $label array." }
         val ids = linkedSetOf<String>()
         reader.beginArray()
         while (reader.hasNext()) {
-            require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
+            require(reader.peek() == JsonToken.STRING) { "Expected a target ID in $label." }
             val id = reader.nextString()
-            require(TargetId.isValidV4(id) && ids.add(id)) { "Invalid or duplicate component ID." }
+            val valid = if (allowInput) TargetId.isValidTarget(id) else (TargetId.isComponent(id) || TargetId.isPackageTarget(id))
+            require(valid && ids.add(id)) { "Invalid or duplicate target ID in $label." }
         }
         reader.endArray()
         return ids
     }
 
-    private fun readHiddenList(reader: JsonReader): LinkedHashSet<String> {
-        val hiddenIds = linkedSetOf<String>()
+    private fun readSections(reader: JsonReader): List<HomeSection> {
+        require(reader.peek() == JsonToken.BEGIN_ARRAY) { "Expected a sections array." }
+        val sections = mutableListOf<HomeSection>()
+        val seenIds = mutableSetOf<String>()
+        val seenItems = mutableSetOf<String>()
         reader.beginArray()
         while (reader.hasNext()) {
-            require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
-            val id = reader.nextString()
-            require(TargetId.isValidV4(id) && hiddenIds.add(id)) { "Invalid or duplicate hidden component ID." }
-        }
-        reader.endArray()
-        return hiddenIds
-    }
-
-    private fun readShownList(reader: JsonReader): LinkedHashSet<String> {
-        val shownIds = linkedSetOf<String>()
-        reader.beginArray()
-        while (reader.hasNext()) {
-            require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
-            val id = reader.nextString()
-            require((TargetId.isComponent(id) || TargetId.isPackageTarget(id)) && shownIds.add(id)) {
-                "Invalid or duplicate shown component ID."
+            require(sections.size < HomeSections.MAX_SECTIONS) { "Use at most ${HomeSections.MAX_SECTIONS} sections." }
+            require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a section object." }
+            var id: String? = null
+            var title: String? = null
+            var showLabels: Boolean? = null
+            var items: List<String>? = null
+            val seenFields = mutableSetOf<String>()
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val field = reader.nextName()
+                rejectCredentialKey(field)
+                require(seenFields.add(field)) { "Duplicate section field: $field." }
+                when (field) {
+                    "id" -> {
+                        require(reader.peek() == JsonToken.STRING) { "Expected a section ID." }
+                        val value = reader.nextString()
+                        require(HomeSections.isValidSectionId(value) && seenIds.add(value)) {
+                            "Invalid or duplicate section ID."
+                        }
+                        id = value
+                    }
+                    "title" -> {
+                        require(reader.peek() == JsonToken.STRING) { "Expected a section title." }
+                        title = HomeSections.sanitizeTitle(reader.nextString())
+                            ?: throw IllegalArgumentException("Invalid section title.")
+                    }
+                    "showLabels" -> {
+                        require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for section showLabels." }
+                        showLabels = reader.nextBoolean()
+                    }
+                    "items" -> {
+                        val list = readTargetList(reader, allowInput = true, label = "section items")
+                        for (item in list) {
+                            require(seenItems.add(item)) { "Duplicate target across sections." }
+                        }
+                        items = list.toList()
+                    }
+                    else -> throw IllegalArgumentException("Unexpected section field: $field.")
+                }
             }
+            reader.endObject()
+            require(id != null && title != null && items != null) { "Incomplete section." }
+            sections += HomeSection(id = id, title = title, showLabels = showLabels, items = items)
         }
         reader.endArray()
-        return shownIds
+        require(sections.isNotEmpty()) { "Sections array must not be empty." }
+        return sections
     }
 
-    private fun readLabelsMap(reader: JsonReader): LinkedHashMap<String, String> {
-        val labels = linkedMapOf<String, String>()
-        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a custom labels object." }
-        reader.beginObject()
-        while (reader.hasNext()) {
-            val key = reader.nextName()
-            require(key !in labels) { "Duplicate custom label key." }
-            require(labels.size < ProfileLabels.MAX_ENTRIES) { "Use at most 256 custom labels." }
-            require(TargetId.isValidV4(key)) { "Invalid custom label target ID." }
-            require(reader.peek() == JsonToken.STRING) { "Expected a custom label string." }
-            val sanitized = ProfileLabels.sanitize(reader.nextString())
-                ?: throw IllegalArgumentException("Invalid custom label.")
-            labels[key] = sanitized
-        }
-        reader.endObject()
-        return labels
-    }
-
-    private fun readAmbient(reader: JsonReader): AmbientConfig {
-        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected an ambient object." }
-        var idleMinutes = 0
-        var showClock = true
-        var showPanels = true
+    private fun readHeader(reader: JsonReader, allowNull: Boolean): HomeHeaderPatch {
+        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a header object." }
+        var title: FieldPatch<String> = FieldPatch.Inherit
+        var showTitle: Boolean? = null
+        var subtitle: FieldPatch<String> = FieldPatch.Inherit
+        var showSubtitle: Boolean? = null
         val seen = mutableSetOf<String>()
         reader.beginObject()
         while (reader.hasNext()) {
             val field = reader.nextName()
             rejectCredentialKey(field)
-            require(seen.add(field)) { "Unknown or duplicate ambient field." }
+            require(seen.add(field)) { "Duplicate header field: $field." }
             when (field) {
-                "idleMinutes" -> {
-                    require(reader.peek() == JsonToken.NUMBER) { "Unsupported ambient idleMinutes." }
-                    idleMinutes = when (reader.nextString()) {
-                        "0" -> 0
-                        "5" -> 5
-                        "10" -> 10
-                        "15" -> 15
-                        "30" -> 30
-                        else -> throw IllegalArgumentException("Unsupported ambient idleMinutes.")
+                "title" -> {
+                    if (reader.peek() == JsonToken.NULL) {
+                        require(allowNull) { "Header title cannot be null in base profile." }
+                        reader.nextNull()
+                        title = FieldPatch.Clear
+                    } else {
+                        require(reader.peek() == JsonToken.STRING) { "Expected a header title string." }
+                        val sanitized = HomeHeader.sanitizeTitle(reader.nextString())
+                            ?: throw IllegalArgumentException("Invalid header title.")
+                        title = FieldPatch.Set(sanitized)
                     }
                 }
-                "showClock" -> {
-                    require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for showClock." }
-                    showClock = reader.nextBoolean()
+                "showTitle" -> {
+                    require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for showTitle." }
+                    showTitle = reader.nextBoolean()
                 }
-                "showPanels" -> {
-                    require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for showPanels." }
-                    showPanels = reader.nextBoolean()
+                "subtitle" -> {
+                    if (reader.peek() == JsonToken.NULL) {
+                        require(allowNull) { "Header subtitle cannot be null in base profile." }
+                        reader.nextNull()
+                        subtitle = FieldPatch.Clear
+                    } else {
+                        require(reader.peek() == JsonToken.STRING) { "Expected a header subtitle string." }
+                        val sanitized = HomeHeader.sanitizeSubtitle(reader.nextString())
+                            ?: throw IllegalArgumentException("Invalid header subtitle.")
+                        subtitle = FieldPatch.Set(sanitized)
+                    }
                 }
-                else -> throw IllegalArgumentException("Unknown or duplicate ambient field.")
+                "showSubtitle" -> {
+                    require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for showSubtitle." }
+                    showSubtitle = reader.nextBoolean()
+                }
+                else -> throw IllegalArgumentException("Unexpected header field: $field.")
             }
         }
         reader.endObject()
-        return AmbientConfig(idleMinutes = idleMinutes, showClock = showClock, showPanels = showPanels)
+        return HomeHeaderPatch(title = title, showTitle = showTitle, subtitle = subtitle, showSubtitle = showSubtitle)
     }
 
     private fun readVisibility(reader: JsonReader): NewAppVisibility {
@@ -458,7 +820,7 @@ internal object LayoutProfile {
         while (reader.hasNext()) {
             val field = reader.nextName()
             rejectCredentialKey(field)
-            require(seen.add(field)) { "Unknown or duplicate newApps field." }
+            require(seen.add(field)) { "Duplicate newApps field: $field." }
             policy = when (field) {
                 "tv" -> policy.copy(tv = readVisibility(reader))
                 "standard" -> policy.copy(standard = readVisibility(reader))
@@ -470,11 +832,433 @@ internal object LayoutProfile {
                             ?: throw IllegalArgumentException("Expected end or start in newApps position."),
                     )
                 }
-                else -> throw IllegalArgumentException("Unknown or duplicate newApps field.")
+                else -> throw IllegalArgumentException("Unexpected newApps field: $field.")
             }
         }
         reader.endObject()
         return policy
+    }
+
+    private data class ParsedHome(
+        val order: List<String>? = null,
+        val sections: List<HomeSection>? = null,
+        val startFocus: FieldPatch<String> = FieldPatch.Inherit,
+        val header: HomeHeaderPatch? = null,
+        val hidden: Set<String>? = null,
+        val shown: Set<String>? = null,
+        val newApps: NewAppsPolicy? = null,
+    )
+
+    private fun readHome(reader: JsonReader, allowNull: Boolean): ParsedHome {
+        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a home object." }
+        var order: List<String>? = null
+        var sections: List<HomeSection>? = null
+        var startFocus: FieldPatch<String> = FieldPatch.Inherit
+        var header: HomeHeaderPatch? = null
+        var hidden: Set<String>? = null
+        var shown: Set<String>? = null
+        var newApps: NewAppsPolicy? = null
+        val seen = mutableSetOf<String>()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val field = reader.nextName()
+            rejectCredentialKey(field)
+            require(seen.add(field)) { "Duplicate home field: $field." }
+            when (field) {
+                "order" -> order = readTargetList(reader, allowInput = true, label = "order").toList()
+                "sections" -> sections = readSections(reader)
+                "startFocus" -> {
+                    if (reader.peek() == JsonToken.NULL) {
+                        require(allowNull) { "startFocus cannot be null in base profile." }
+                        reader.nextNull()
+                        startFocus = FieldPatch.Clear
+                    } else {
+                        require(reader.peek() == JsonToken.STRING) { "Expected a startFocus string." }
+                        val value = reader.nextString()
+                        val validSyntax = TargetId.isValidTarget(value) || TargetId.isSectionRef(value)
+                        require(validSyntax) { "Invalid startFocus target." }
+                        startFocus = FieldPatch.Set(value)
+                    }
+                }
+                "header" -> header = readHeader(reader, allowNull)
+                "hidden" -> hidden = readTargetList(reader, allowInput = true, label = "hidden")
+                "shown" -> shown = readTargetList(reader, allowInput = false, label = "shown")
+                "newApps" -> newApps = readNewApps(reader)
+                else -> throw IllegalArgumentException("Unexpected home field: $field.")
+            }
+        }
+        reader.endObject()
+        require(order == null || sections == null) { "home cannot combine order and sections." }
+        if (!allowNull && startFocus is FieldPatch.Set) {
+            require(HomeSections.isValidStartFocus(startFocus.value, sections.orEmpty())) {
+                "startFocus references a section that does not exist."
+            }
+        }
+        if (hidden != null && shown != null) {
+            require(hidden.none { it in shown }) { "A component ID cannot appear in both hidden and shown." }
+            require(!TargetResolver.hasPackageConflict(hidden, shown)) {
+                "A package target and an app from the same package cannot be both hidden and shown."
+            }
+        }
+        return ParsedHome(
+            order = order,
+            sections = sections,
+            startFocus = startFocus,
+            header = header,
+            hidden = hidden,
+            shown = shown,
+            newApps = newApps,
+        )
+    }
+
+    private fun readThumbnailSpec(reader: JsonReader): ThumbnailSpec {
+        if (reader.peek() == JsonToken.STRING) {
+            val source = reader.nextString()
+            require(ThumbnailRules.parseSource(source) != null) { "Invalid thumbnail source." }
+            return ThumbnailSpec(source = source)
+        }
+        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a thumbnail string or object." }
+        var source: String? = null
+        var fit = ThumbnailFit.COVER
+        var background: String? = null
+        val seen = mutableSetOf<String>()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val field = reader.nextName()
+            rejectCredentialKey(field)
+            require(seen.add(field)) { "Duplicate thumbnail field: $field." }
+            when (field) {
+                "source" -> {
+                    require(reader.peek() == JsonToken.STRING) { "Expected a thumbnail source string." }
+                    val raw = reader.nextString()
+                    require(ThumbnailRules.parseSource(raw) != null) { "Invalid thumbnail source." }
+                    source = raw
+                }
+                "fit" -> {
+                    require(reader.peek() == JsonToken.STRING) { "Expected cover or contain for thumbnail fit." }
+                    fit = ThumbnailFit.of(reader.nextString())
+                        ?: throw IllegalArgumentException("Expected cover or contain for thumbnail fit.")
+                }
+                "background" -> {
+                    require(reader.peek() == JsonToken.STRING) { "Expected a #RRGGBB thumbnail background." }
+                    val hex = reader.nextString()
+                    require(ThumbnailRules.isValidBackground(hex)) { "Invalid thumbnail background color." }
+                    background = hex
+                }
+                else -> throw IllegalArgumentException("Unexpected thumbnail field: $field.")
+            }
+        }
+        reader.endObject()
+        require(source != null) { "Thumbnail object requires source." }
+        return ThumbnailSpec(source = source, fit = fit, background = background)
+    }
+
+    private fun readItemsPatchMap(reader: JsonReader, allowNull: Boolean): LinkedHashMap<String, ItemPatch> {
+        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected an items object." }
+        val items = linkedMapOf<String, ItemPatch>()
+        var thumbCount = 0
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val key = reader.nextName()
+            require(key !in items) { "Duplicate items key." }
+            require(items.size < ProfileLabels.MAX_ENTRIES) { "Use at most ${ProfileLabels.MAX_ENTRIES} custom items." }
+            require(TargetId.isValidTarget(key)) { "Invalid items target ID." }
+            if (reader.peek() == JsonToken.NULL) {
+                require(allowNull) { "Item entry cannot be null in base profile." }
+                reader.nextNull()
+                items[key] = ItemPatch.CLEAR_ALL
+                continue
+            }
+            require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected an item customization object." }
+            var label: FieldPatch<String> = FieldPatch.Inherit
+            var thumbnail: FieldPatch<ThumbnailSpec> = FieldPatch.Inherit
+            var showLabel: FieldPatch<Boolean> = FieldPatch.Inherit
+            val seenFields = mutableSetOf<String>()
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val field = reader.nextName()
+                rejectCredentialKey(field)
+                require(seenFields.add(field)) { "Duplicate item field: $field." }
+                when (field) {
+                    "label" -> {
+                        if (reader.peek() == JsonToken.NULL) {
+                            require(allowNull) { "Item label cannot be null in base profile." }
+                            reader.nextNull()
+                            label = FieldPatch.Clear
+                        } else {
+                            require(reader.peek() == JsonToken.STRING) { "Expected a custom label string." }
+                            val sanitized = ProfileLabels.sanitize(reader.nextString())
+                                ?: throw IllegalArgumentException("Invalid custom label.")
+                            label = FieldPatch.Set(sanitized)
+                        }
+                    }
+                    "thumbnail" -> {
+                        if (reader.peek() == JsonToken.NULL) {
+                            require(allowNull) { "Item thumbnail cannot be null in base profile." }
+                            reader.nextNull()
+                            thumbnail = FieldPatch.Clear
+                        } else {
+                            val spec = readThumbnailSpec(reader)
+                            thumbCount++
+                            require(thumbCount <= ThumbnailRules.MAX_THUMBNAILS) {
+                                "Use at most ${ThumbnailRules.MAX_THUMBNAILS} custom thumbnails."
+                            }
+                            thumbnail = FieldPatch.Set(spec)
+                        }
+                    }
+                    "showLabel" -> {
+                        if (reader.peek() == JsonToken.NULL) {
+                            require(allowNull) { "Item showLabel cannot be null in base profile." }
+                            reader.nextNull()
+                            showLabel = FieldPatch.Clear
+                        } else {
+                            require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for showLabel." }
+                            showLabel = FieldPatch.Set(reader.nextBoolean())
+                        }
+                    }
+                    else -> throw IllegalArgumentException("Unexpected item field: $field.")
+                }
+            }
+            reader.endObject()
+            require(seenFields.isNotEmpty()) { "Item customization object must not be empty." }
+            items[key] = ItemPatch(label = label, thumbnail = thumbnail, showLabel = showLabel)
+        }
+        reader.endObject()
+        return items
+    }
+
+    private data class ParsedAppearance(
+        val theme: HomeTheme? = null,
+        val colorMode: HomeColorMode? = null,
+        val layout: HomeLayout? = null,
+        val railPosition: RailPosition? = null,
+        val panelPlacement: PanelPlacement? = null,
+        val font: HomeFont? = null,
+        val tileRadius: TileCornerRadius? = null,
+        val tileShadow: TileShadow? = null,
+        val tileLabels: Boolean? = null,
+    )
+
+    private fun readAppearance(reader: JsonReader): ParsedAppearance {
+        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected an appearance object." }
+        var theme: HomeTheme? = null
+        var colorMode: HomeColorMode? = null
+        var layout: HomeLayout? = null
+        var rail: RailPosition? = null
+        var placement: PanelPlacement? = null
+        var font: HomeFont? = null
+        var tileRadius: TileCornerRadius? = null
+        var tileShadow: TileShadow? = null
+        var tileLabels: Boolean? = null
+        val seen = mutableSetOf<String>()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val field = reader.nextName()
+            rejectCredentialKey(field)
+            require(seen.add(field)) { "Duplicate appearance field: $field." }
+            when (field) {
+                "theme" -> {
+                    require(reader.peek() == JsonToken.STRING) { "Expected a theme name." }
+                    theme = resolveTheme(reader.nextString())
+                }
+                "colorMode" -> {
+                    require(reader.peek() == JsonToken.STRING) { "Expected a color mode name." }
+                    colorMode = resolveColorMode(reader.nextString())
+                }
+                "layout" -> {
+                    require(reader.peek() == JsonToken.STRING) { "Expected a layout name." }
+                    layout = resolveLayout(reader.nextString())
+                }
+                "railPosition" -> {
+                    require(reader.peek() == JsonToken.STRING) { "Expected a rail position name." }
+                    rail = resolveRail(reader.nextString())
+                }
+                "panelPlacement" -> {
+                    require(reader.peek() == JsonToken.STRING) { "Expected a panel placement name." }
+                    placement = resolvePanelPlacement(reader.nextString())
+                }
+                "font" -> {
+                    require(reader.peek() == JsonToken.STRING) { "Expected a font name." }
+                    font = resolveFont(reader.nextString())
+                }
+                "tiles" -> {
+                    require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a tiles object." }
+                    val tileSeen = mutableSetOf<String>()
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        val tf = reader.nextName()
+                        rejectCredentialKey(tf)
+                        require(tileSeen.add(tf)) { "Duplicate tiles field: $tf." }
+                        when (tf) {
+                            "radius" -> {
+                                require(reader.peek() == JsonToken.STRING) { "Expected a tile radius name." }
+                                tileRadius = resolveRadius(reader.nextString())
+                            }
+                            "shadow" -> {
+                                require(reader.peek() == JsonToken.STRING) { "Expected a tile shadow name." }
+                                tileShadow = resolveShadow(reader.nextString())
+                            }
+                            "showLabels" -> {
+                                require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for tiles.showLabels." }
+                                tileLabels = reader.nextBoolean()
+                            }
+                            else -> throw IllegalArgumentException("Unexpected tiles field: $tf.")
+                        }
+                    }
+                    reader.endObject()
+                }
+                else -> throw IllegalArgumentException("Unexpected appearance field: $field.")
+            }
+        }
+        reader.endObject()
+        return ParsedAppearance(
+            theme = theme,
+            colorMode = colorMode,
+            layout = layout,
+            railPosition = rail,
+            panelPlacement = placement,
+            font = font,
+            tileRadius = tileRadius,
+            tileShadow = tileShadow,
+            tileLabels = tileLabels,
+        )
+    }
+
+    private fun readScreenRestPatch(reader: JsonReader): ScreenRestPatch {
+        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a screenRest object." }
+        var idleMinutes: Int? = null
+        var showClock: Boolean? = null
+        var showPanels: Boolean? = null
+        val seen = mutableSetOf<String>()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val field = reader.nextName()
+            rejectCredentialKey(field)
+            require(seen.add(field)) { "Duplicate screenRest field: $field." }
+            when (field) {
+                "idleMinutes" -> {
+                    require(reader.peek() == JsonToken.NUMBER) { "Unsupported screenRest idleMinutes." }
+                    idleMinutes = when (reader.nextString()) {
+                        "0" -> 0
+                        "5" -> 5
+                        "10" -> 10
+                        "15" -> 15
+                        "30" -> 30
+                        else -> throw IllegalArgumentException("Unsupported screenRest idleMinutes.")
+                    }
+                }
+                "showClock" -> {
+                    require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for showClock." }
+                    showClock = reader.nextBoolean()
+                }
+                "showPanels" -> {
+                    require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for showPanels." }
+                    showPanels = reader.nextBoolean()
+                }
+                else -> throw IllegalArgumentException("Unexpected screenRest field: $field.")
+            }
+        }
+        reader.endObject()
+        return ScreenRestPatch(idleMinutes = idleMinutes, showClock = showClock, showPanels = showPanels)
+    }
+
+    private fun readSchedule(reader: JsonReader): List<ScheduleWindow> {
+        require(reader.peek() == JsonToken.BEGIN_ARRAY) { "Expected a schedule array." }
+        val windows = mutableListOf<ScheduleWindow>()
+        val seenIds = mutableSetOf<String>()
+        reader.beginArray()
+        while (reader.hasNext()) {
+            require(windows.size < AppearanceSchedule.MAX_WINDOWS) {
+                "Use at most ${AppearanceSchedule.MAX_WINDOWS} schedule windows."
+            }
+            require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a schedule window object." }
+            var id: String? = null
+            var days: Set<ScheduleDay> = ScheduleDay.ALL
+            var fromMin: Int? = null
+            var toMin: Int? = null
+            var patch: SchedulePatch? = null
+            val seen = mutableSetOf<String>()
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val field = reader.nextName()
+                rejectCredentialKey(field)
+                require(seen.add(field)) { "Duplicate schedule field: $field." }
+                when (field) {
+                    "id" -> {
+                        require(reader.peek() == JsonToken.STRING) { "Expected a schedule window ID." }
+                        val value = reader.nextString()
+                        require(HomeSections.isValidSectionId(value) && seenIds.add(value)) {
+                            "Invalid or duplicate schedule window ID."
+                        }
+                        id = value
+                    }
+                    "days" -> {
+                        require(reader.peek() == JsonToken.BEGIN_ARRAY) { "Expected a days array." }
+                        val daySet = linkedSetOf<ScheduleDay>()
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            require(reader.peek() == JsonToken.STRING) { "Expected a weekday name." }
+                            val d = ScheduleDay.of(reader.nextString())
+                                ?: throw IllegalArgumentException("Unknown weekday name.")
+                            require(daySet.add(d)) { "Duplicate weekday in schedule window." }
+                        }
+                        reader.endArray()
+                        require(daySet.isNotEmpty()) { "Schedule days must not be empty." }
+                        days = daySet
+                    }
+                    "from" -> {
+                        require(reader.peek() == JsonToken.STRING) { "Expected a HH:MM from time." }
+                        fromMin = AppearanceSchedule.parseTime(reader.nextString())
+                            ?: throw IllegalArgumentException("Invalid schedule from time.")
+                    }
+                    "to" -> {
+                        require(reader.peek() == JsonToken.STRING) { "Expected a HH:MM to time." }
+                        toMin = AppearanceSchedule.parseTime(reader.nextString())
+                            ?: throw IllegalArgumentException("Invalid schedule to time.")
+                    }
+                    "set" -> {
+                        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a schedule set object." }
+                        var wTheme: HomeTheme? = null
+                        var wMode: HomeColorMode? = null
+                        var wRest: ScreenRestPatch? = null
+                        val setSeen = mutableSetOf<String>()
+                        reader.beginObject()
+                        while (reader.hasNext()) {
+                            val sf = reader.nextName()
+                            rejectCredentialKey(sf)
+                            require(setSeen.add(sf)) { "Duplicate schedule set field: $sf." }
+                            when (sf) {
+                                "theme" -> {
+                                    require(reader.peek() == JsonToken.STRING) { "Expected a theme name." }
+                                    wTheme = resolveTheme(reader.nextString())
+                                }
+                                "colorMode" -> {
+                                    require(reader.peek() == JsonToken.STRING) { "Expected a color mode name." }
+                                    wMode = resolveColorMode(reader.nextString())
+                                }
+                                "screenRest" -> {
+                                    val sr = readScreenRestPatch(reader)
+                                    require(!sr.isEmpty) { "Schedule screenRest must not be empty." }
+                                    wRest = sr
+                                }
+                                else -> throw IllegalArgumentException("Unexpected schedule set field: $sf.")
+                            }
+                        }
+                        reader.endObject()
+                        patch = SchedulePatch(theme = wTheme, colorMode = wMode, screenRest = wRest)
+                        require(!patch.isEmpty) { "Schedule set must override at least one field." }
+                    }
+                    else -> throw IllegalArgumentException("Unexpected schedule field: $field.")
+                }
+            }
+            reader.endObject()
+            require(id != null && fromMin != null && toMin != null && patch != null) { "Incomplete schedule window." }
+            require(fromMin != toMin) { "Schedule window start and end times cannot be identical." }
+            windows += ScheduleWindow(id = id, days = days, fromMinutes = fromMin, toMinutes = toMin, set = patch)
+        }
+        reader.endArray()
+        require(!AppearanceSchedule.hasOverlap(windows)) { "Schedule windows cannot overlap." }
+        return windows
     }
 
     private fun readMeta(reader: JsonReader): ProfileMeta {
@@ -487,7 +1271,7 @@ internal object LayoutProfile {
         while (reader.hasNext()) {
             val field = reader.nextName()
             rejectCredentialKey(field)
-            require(seen.add(field)) { "Unknown or duplicate meta field." }
+            require(seen.add(field)) { "Duplicate meta field: $field." }
             when (field) {
                 "name" -> {
                     require(reader.peek() == JsonToken.STRING) { "Expected a meta name string." }
@@ -507,7 +1291,7 @@ internal object LayoutProfile {
                     require(FleetProfile.isValidMetaSource(value)) { "Invalid meta source." }
                     source = value
                 }
-                else -> throw IllegalArgumentException("Unknown or duplicate meta field.")
+                else -> throw IllegalArgumentException("Unexpected meta field: $field.")
             }
         }
         reader.endObject()
@@ -523,7 +1307,7 @@ internal object LayoutProfile {
         while (reader.hasNext()) {
             val field = reader.nextName()
             rejectCredentialKey(field)
-            require(seen.add(field)) { "Unknown or duplicate device match field." }
+            require(seen.add(field)) { "Duplicate device match field: $field." }
             when (field) {
                 "tvName" -> {
                     require(reader.peek() == JsonToken.STRING) { "Expected a device tvName string." }
@@ -537,7 +1321,7 @@ internal object LayoutProfile {
                     require(FleetProfile.isValidDeviceCodename(value)) { "Invalid device codename." }
                     deviceCodename = value
                 }
-                else -> throw IllegalArgumentException("Unknown or duplicate device match field.")
+                else -> throw IllegalArgumentException("Unexpected device match field: $field.")
             }
         }
         reader.endObject()
@@ -546,18 +1330,12 @@ internal object LayoutProfile {
 
     private fun readProfilePatch(reader: JsonReader): ProfilePatch {
         require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a device set object." }
-        var order: List<String>? = null
-        var hidden: Set<String>? = null
-        var shown: Set<String>? = null
-        var labels: Map<String, String>? = null
-        var theme: HomeTheme? = null
-        var colorMode: HomeColorMode? = null
-        var layout: HomeLayout? = null
-        var railPosition: RailPosition? = null
-        var panelPlacement: PanelPlacement? = null
+        var parsedHome: ParsedHome? = null
+        var items: Map<String, ItemPatch>? = null
+        var parsedApp: ParsedAppearance? = null
         var panels: List<HookPanel>? = null
-        var ambient: AmbientConfig? = null
-        var newApps: NewAppsPolicy? = null
+        var screenRest: ScreenRestPatch? = null
+        var schedule: List<ScheduleWindow>? = null
         val seen = mutableSetOf<String>()
         reader.beginObject()
         while (reader.hasNext()) {
@@ -565,64 +1343,37 @@ internal object LayoutProfile {
             rejectCredentialKey(field)
             require(seen.add(field)) { "Duplicate device set field: $field." }
             when (field) {
-                "order" -> order = readOrderList(reader).toList()
-                "hidden" -> hidden = readHiddenList(reader)
-                "shown" -> shown = readShownList(reader)
-                "labels" -> labels = readLabelsMap(reader).toMap()
-                "theme" -> {
-                    require(reader.peek() == JsonToken.STRING) { "Expected a theme name." }
-                    val value = reader.nextString()
-                    theme = HomeTheme.entries.firstOrNull { it.value == value }
-                        ?: throw IllegalArgumentException("Unknown theme.")
-                }
-                "colorMode" -> {
-                    require(reader.peek() == JsonToken.STRING) { "Expected a color mode name." }
-                    colorMode = resolveColorMode(reader.nextString())
-                }
-                "layout" -> {
-                    require(reader.peek() == JsonToken.STRING) { "Expected a layout name." }
-                    val value = reader.nextString()
-                    layout = HomeLayout.entries.firstOrNull { it.value == value }
-                        ?: throw IllegalArgumentException("Unknown layout.")
-                }
-                "railPosition" -> {
-                    require(reader.peek() == JsonToken.STRING) { "Expected a rail position name." }
-                    val value = reader.nextString()
-                    railPosition = RailPosition.entries.firstOrNull { it.value == value }
-                        ?: throw IllegalArgumentException("Unknown rail position.")
-                }
-                "panelPlacement" -> {
-                    require(reader.peek() == JsonToken.STRING) { "Expected a panel placement name." }
-                    val value = reader.nextString()
-                    panelPlacement = PanelPlacement.entries.firstOrNull { it.value == value }
-                        ?: throw IllegalArgumentException("Unknown panel placement.")
-                }
+                "home" -> parsedHome = readHome(reader, allowNull = true)
+                "items" -> items = readItemsPatchMap(reader, allowNull = true).toMap()
+                "appearance" -> parsedApp = readAppearance(reader)
                 "panels" -> panels = PanelJson.panels(reader)
-                "ambient" -> ambient = readAmbient(reader)
-                "newApps" -> newApps = readNewApps(reader)
-                else -> throw IllegalArgumentException("Unexpected device set field.")
+                "screenRest" -> screenRest = readScreenRestPatch(reader)
+                "schedule" -> schedule = readSchedule(reader)
+                else -> throw IllegalArgumentException("Unexpected device set field: $field.")
             }
         }
         reader.endObject()
-        if (hidden != null && shown != null) {
-            require(hidden.none { it in shown }) { "A component ID cannot appear in both hidden and shown." }
-            require(!TargetResolver.hasPackageConflict(hidden, shown)) {
-                "A package target and an app from the same package cannot be both hidden and shown."
-            }
-        }
         return ProfilePatch(
-            order = order,
-            hidden = hidden,
-            shown = shown,
-            labels = labels,
-            theme = theme,
-            colorMode = colorMode,
-            layout = layout,
-            railPosition = railPosition,
-            panelPlacement = panelPlacement,
+            order = parsedHome?.order,
+            sections = parsedHome?.sections,
+            startFocus = parsedHome?.startFocus ?: FieldPatch.Inherit,
+            header = parsedHome?.header?.takeUnless { it.isEmpty },
+            hidden = parsedHome?.hidden,
+            shown = parsedHome?.shown,
+            newApps = parsedHome?.newApps,
+            items = items,
+            theme = parsedApp?.theme,
+            colorMode = parsedApp?.colorMode,
+            layout = parsedApp?.layout,
+            railPosition = parsedApp?.railPosition,
+            panelPlacement = parsedApp?.panelPlacement,
+            font = parsedApp?.font,
+            tileRadius = parsedApp?.tileRadius,
+            tileShadow = parsedApp?.tileShadow,
+            tileLabels = parsedApp?.tileLabels,
             panels = panels,
-            ambient = ambient,
-            newApps = newApps,
+            screenRest = screenRest?.takeUnless { it.isEmpty },
+            schedule = schedule,
         )
     }
 
@@ -632,7 +1383,7 @@ internal object LayoutProfile {
         val seenIds = mutableSetOf<String>()
         reader.beginArray()
         while (reader.hasNext()) {
-            require(overlays.size < FleetProfile.MAX_OVERLAYS) { "Use at most 8 device overlays." }
+            require(overlays.size < FleetProfile.MAX_OVERLAYS) { "Use at most ${FleetProfile.MAX_OVERLAYS} device overlays." }
             require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a device overlay object." }
             var id: String? = null
             var match: DeviceMatch? = null
@@ -642,7 +1393,7 @@ internal object LayoutProfile {
             while (reader.hasNext()) {
                 val field = reader.nextName()
                 rejectCredentialKey(field)
-                require(seen.add(field)) { "Unknown or duplicate device overlay field." }
+                require(seen.add(field)) { "Duplicate device overlay field: $field." }
                 when (field) {
                     "id" -> {
                         require(reader.peek() == JsonToken.STRING) { "Expected a device overlay ID." }
@@ -654,7 +1405,7 @@ internal object LayoutProfile {
                     }
                     "match" -> match = readDeviceMatch(reader)
                     "set" -> set = readProfilePatch(reader)
-                    else -> throw IllegalArgumentException("Unknown or duplicate device overlay field.")
+                    else -> throw IllegalArgumentException("Unexpected device overlay field: $field.")
                 }
             }
             reader.endObject()
@@ -676,23 +1427,19 @@ internal object LayoutProfile {
         }
         val source = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
         checkStrings(source)
-        var ids = linkedSetOf<String>()
-        var hiddenIds = linkedSetOf<String>()
-        var shownIds = linkedSetOf<String>()
-        var labels = linkedMapOf<String, String>()
+
         var version = 0
-        var resolvedTheme: ResolvedTheme? = null
-        var colorMode: HomeColorMode? = null
-        var layout: HomeLayout? = null
-        var rail = RailPosition.LEFT
-        var placement = PanelPlacement.TOP
-        var panels = emptyList<HookPanel>()
-        var ambient = AmbientConfig.DEFAULT
-        var newApps = NewAppsPolicy()
         var schemaUrl: String? = null
         var meta: ProfileMeta? = null
+        var parsedHome: ParsedHome? = null
+        var itemPatches = linkedMapOf<String, ItemPatch>()
+        var parsedApp: ParsedAppearance? = null
+        var panels = emptyList<HookPanel>()
+        var screenRestPatch: ScreenRestPatch? = null
+        var schedule = emptyList<ScheduleWindow>()
         var devices = emptyList<DeviceOverlay>()
         val fields = mutableSetOf<String>()
+
         JsonReader(source.reader()).use { reader ->
             reader.beginObject()
             while (reader.hasNext()) {
@@ -706,98 +1453,88 @@ internal object LayoutProfile {
                         require(FleetProfile.isValidSchemaUrl(value)) { "Invalid schema URL." }
                         schemaUrl = value
                     }
-                    "meta" -> meta = readMeta(reader)
-                    "devices" -> devices = readDevices(reader)
                     "version" -> {
-                        require(reader.peek() == JsonToken.NUMBER) { "Expected profile version 1, 2, 3 or 4." }
-                        version = when (reader.nextString()) {
-                            "1" -> 1
-                            "2" -> 2
-                            "3" -> 3
-                            "4" -> 4
-                            else -> throw IllegalArgumentException("Expected profile version 1, 2, 3 or 4.")
-                        }
+                        require(reader.peek() == JsonToken.NUMBER) { "Expected profile version 1." }
+                        require(reader.nextString() == "1") { "Expected profile version 1." }
+                        version = CANONICAL_PROFILE_VERSION
                     }
-                    "order" -> ids = readOrderList(reader)
-                    "hidden" -> hiddenIds = readHiddenList(reader)
-                    "shown" -> shownIds = readShownList(reader)
-                    "labels" -> labels = readLabelsMap(reader)
-                    "railPosition" -> {
-                        require(reader.peek() == JsonToken.STRING) { "Expected a rail position name." }
-                        val value = reader.nextString()
-                        rail = RailPosition.entries.firstOrNull { it.value == value }
-                            ?: throw IllegalArgumentException("Unknown rail position.")
-                    }
-                    "panelPlacement" -> {
-                        require(reader.peek() == JsonToken.STRING) { "Expected a panel placement name." }
-                        val value = reader.nextString()
-                        placement = PanelPlacement.entries.firstOrNull { it.value == value }
-                            ?: throw IllegalArgumentException("Unknown panel placement.")
-                    }
+                    "meta" -> meta = readMeta(reader)
+                    "home" -> parsedHome = readHome(reader, allowNull = false)
+                    "items" -> itemPatches = readItemsPatchMap(reader, allowNull = false)
+                    "appearance" -> parsedApp = readAppearance(reader)
                     "panels" -> panels = PanelJson.panels(reader)
-                    "ambient" -> ambient = readAmbient(reader)
-                    "newApps" -> newApps = readNewApps(reader)
-                    "theme" -> {
-                        require(reader.peek() == JsonToken.STRING) { "Expected a theme name." }
-                        resolvedTheme = resolveTheme(reader.nextString())
-                    }
-                    "colorMode" -> {
-                        require(reader.peek() == JsonToken.STRING) { "Expected a color mode name." }
-                        colorMode = resolveColorMode(reader.nextString())
-                    }
-                    "layout" -> {
-                        require(reader.peek() == JsonToken.STRING) { "Expected a layout name." }
-                        val value = reader.nextString()
-                        layout = HomeLayout.entries.firstOrNull { it.value == value }
-                            ?: throw IllegalArgumentException("Unknown layout.")
-                    }
-                    else -> throw IllegalArgumentException("Unexpected profile field.")
+                    "screenRest" -> screenRestPatch = readScreenRestPatch(reader)
+                    "schedule" -> schedule = readSchedule(reader)
+                    "devices" -> devices = readDevices(reader)
+                    else -> throw IllegalArgumentException("Unexpected profile field: $field.")
                 }
             }
             reader.endObject()
-            require(version != 0 && "order" in fields && reader.peek() == JsonToken.END_DOCUMENT) { "Incomplete profile." }
+            require(version == CANONICAL_PROFILE_VERSION && reader.peek() == JsonToken.END_DOCUMENT) {
+                "Incomplete profile."
+            }
         }
-        require(version >= 4 || ("\$schema" !in fields && "meta" !in fields && "devices" !in fields)) {
-            "Schema, meta and device overlays require v4."
+
+        val items = linkedMapOf<String, ItemConfig>()
+        for ((key, patch) in itemPatches) {
+            val resolved = patch.applyTo(null)
+            if (resolved != null) items[key] = resolved
         }
-        require(
-            version >= 4 ||
-                ("newApps" !in fields && (ids + hiddenIds + shownIds + labels.keys).none(TargetId::isPackageTarget)),
-        ) { "Package targets and newApps require v4." }
-        require(version >= 3 || fields.none { it == "hidden" || it == "railPosition" || it == "panels" || it == "panelPlacement" }) {
-            "Hidden apps, panels, placement and rail position require v3."
-        }
-        require(version >= 3 || "shown" !in fields) { "Shown apps require v3." }
-        require(version >= 3 || "ambient" !in fields) { "Ambient rest requires v3." }
-        require(version >= 3 || ("labels" !in fields && ids.none(TargetId::isInputId))) {
-            "TV inputs and custom labels require v3."
-        }
-        require(hiddenIds.none { it in shownIds }) { "A component ID cannot appear in both hidden and shown." }
-        require(!TargetResolver.hasPackageConflict(hiddenIds, shownIds)) {
-            "A package target and an app from the same package cannot be both hidden and shown."
-        }
-        require(version != 1 || (resolvedTheme == null && colorMode == null && layout == null)) { "Version 1 accepts app order only." }
-        val effectiveTheme = resolvedTheme ?: ResolvedTheme(HomeTheme.LUMEN, HomeColorMode.DARK)
-        val appearance = if (version == 1) null
-            else HomeAppearance(
-                theme = effectiveTheme.theme,
-                colorMode = colorMode ?: effectiveTheme.defaultMode,
-                layout = layout ?: HomeLayout.GRID,
-                railPosition = rail,
-                panelPlacement = placement,
-            )
-        return ProfileImport(
-            order = ids.toList(),
+
+        val appearance = HomeAppearance(
+            theme = parsedApp?.theme ?: HomeTheme.LUMEN,
+            colorMode = parsedApp?.colorMode ?: HomeColorMode.DARK,
+            layout = parsedApp?.layout ?: HomeLayout.GRID,
+            railPosition = parsedApp?.railPosition ?: RailPosition.LEFT,
+            panelPlacement = parsedApp?.panelPlacement ?: PanelPlacement.TOP,
+            font = parsedApp?.font ?: HomeFont.SYSTEM,
+            tiles = TileAppearance(
+                radius = parsedApp?.tileRadius ?: TileCornerRadius.ROUNDED,
+                shadow = parsedApp?.tileShadow ?: TileShadow.NONE,
+                showLabels = parsedApp?.tileLabels ?: true,
+            ),
+        )
+        val screenRest = screenRestPatch?.applyTo(AmbientConfig.DEFAULT) ?: AmbientConfig.DEFAULT
+        val header = parsedHome?.header?.applyTo(HomeHeader.DEFAULT) ?: HomeHeader.DEFAULT
+        val startFocus = (parsedHome?.startFocus as? FieldPatch.Set)?.value
+
+        val imported = ProfileImport(
+            order = parsedHome?.order.orEmpty(),
+            sections = parsedHome?.sections.orEmpty(),
+            startFocus = startFocus,
+            header = header,
             appearance = appearance,
             panels = panels,
-            hidden = hiddenIds.toList(),
-            shown = shownIds.toList(),
-            labels = labels.toMap(),
-            ambient = ambient,
-            newApps = newApps,
+            hidden = parsedHome?.hidden?.toList().orEmpty(),
+            shown = parsedHome?.shown?.toList().orEmpty(),
+            items = items.toMap(),
+            screenRest = screenRest,
+            schedule = schedule,
+            newApps = parsedHome?.newApps ?: NewAppsPolicy(),
             schemaUrl = schemaUrl,
             meta = meta?.takeUnless { it.isEmpty },
             devices = devices,
         )
+
+        // Validate every overlay resolves cleanly (section startFocus, hidden/shown, thumbnail count <= 64).
+        val baseProfile = imported.toFleetDocument().base
+        for (overlay in devices) {
+            val resolved = FleetProfile.apply(baseProfile, overlay.set)
+            require(resolved.hidden.none { it in resolved.shown }) {
+                "Device overlay ${overlay.id} puts a target in both hidden and shown."
+            }
+            require(!TargetResolver.hasPackageConflict(resolved.hidden, resolved.shown)) {
+                "Device overlay ${overlay.id} has a package conflict between hidden and shown."
+            }
+            if (resolved.startFocus != null) {
+                require(HomeSections.isValidStartFocus(resolved.startFocus!!, resolved.sections)) {
+                    "Device overlay ${overlay.id} startFocus references an unknown section."
+                }
+            }
+            require(resolved.thumbnails.size <= ThumbnailRules.MAX_THUMBNAILS) {
+                "Device overlay ${overlay.id} exceeds ${ThumbnailRules.MAX_THUMBNAILS} custom thumbnails."
+            }
+        }
+        return imported
     }
 }

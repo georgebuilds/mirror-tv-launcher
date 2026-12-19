@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "panels": [
+    {
+      "id": "agenda",
+      "title": "Today",
+      "template": "agenda",
+      "source": "https://example.com/agenda.json",
+      "refreshSeconds": 60
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json",
+  "version": 1,
+  "home": {
+    "header": {
+      "title": "Living Room",
+      "showTitle": true,
+      "subtitle": "Press OK to open",
+      "showSubtitle": true
+    },
+    "sections": [
+      {
+        "id": "watch",
+        "title": "Watch",
+        "showLabels": false,
+        "items": [
+          "pkg:org.jellyfin.androidtv",
+          "pkg:com.plexapp.android",
+          "pkg:com.google.android.youtube.tv"
+        ]
+      },
+      {
+        "id": "inputs",
+        "title": "Inputs",
+        "showLabels": true,
+        "items": [
+          "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW1"
+        ]
+      }
+    ],
+    "startFocus": "section:watch",
+    "newApps": {
+      "tv": "hide",
+      "standard": "hide",
+      "position": "end"
+    }
+  },
+  "items": {
+    "pkg:org.jellyfin.androidtv": {
+      "label": "Jellyfin",
+      "thumbnail": "assets/jellyfin.webp"
+    },
+    "pkg:com.plexapp.android": {
+      "thumbnail": {
+        "source": "assets/plex-mark.png",
+        "fit": "contain",
+        "background": "#1F2640"
+      }
+    },
+    "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW1": {
+      "label": "Apple TV"
+    }
+  },
+  "appearance": {
+    "theme": "hearth",
+    "colorMode": "dark",
+    "font": "atkinson",
+    "tiles": {
+      "radius": "soft",
+      "shadow": "subtle",
+      "showLabels": true
+    }
+  },
+  "screenRest": {
+    "idleMinutes": 15,
+    "showClock": true,
+    "showPanels": true
+  },
+  "schedule": [
+    {
+      "id": "daytime",
+      "from": "07:00",
+      "to": "18:30",
+      "set": {
+        "colorMode": "light"
+      }
+    }
+  ]
+}

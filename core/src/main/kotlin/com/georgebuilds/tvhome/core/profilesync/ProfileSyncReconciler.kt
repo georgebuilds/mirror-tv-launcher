@@ -1,12 +1,18 @@
 package com.georgebuilds.tvhome.core.profilesync
 
 import com.georgebuilds.tvhome.core.DeviceIdentity
+import com.georgebuilds.tvhome.core.FieldPatch
 import com.georgebuilds.tvhome.core.FleetDocument
 import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.ItemConfig
+import com.georgebuilds.tvhome.core.ItemPatch
 import com.georgebuilds.tvhome.core.JsonText
 import com.georgebuilds.tvhome.core.ProfileKey
 import com.georgebuilds.tvhome.core.ProfilePatch
+import com.georgebuilds.tvhome.core.ScheduleDay
+import com.georgebuilds.tvhome.core.ThumbnailRules
+import com.georgebuilds.tvhome.core.ThumbnailSpec
 
 /** How Profile Sync applies non-conflicting remote changes. */
 enum class ProfileSyncMode(val value: String) {
@@ -44,6 +50,7 @@ enum class StageReason(val value: String) {
     REVIEW_MODE("review_mode"),
     EMPTY_HOME("empty_home"),
     PANEL_SOURCES_CHANGED("panel_sources_changed"),
+    THUMBNAIL_SOURCES_CHANGED("thumbnail_sources_changed"),
     ;
 
     companion object {
@@ -59,7 +66,7 @@ sealed interface ReconcileDecision {
     data class Stage(
         val reason: StageReason,
         val conflictingKeys: Set<ProfileKey>,
-        val conflictingLabelKeys: Set<String> = emptySet(),
+        val conflictingItemKeys: Set<String> = emptySet(),
     ) : ReconcileDecision
 }
 
@@ -81,7 +88,8 @@ sealed interface ConflictResolution {
  *
  * Remote documents stay byte-aligned with Git while couch edits live in a per-TV override patch.
  * Non-conflicting pulls auto-apply and prune converged override entries; first sync, conflicts,
- * Always review mode, empty-Home guard, and changed panel sources stage for Preview.
+ * Always review mode, empty-Home guard, changed panel sources, and changed LAN thumbnail sources
+ * stage for Preview.
  */
 object ProfileSyncReconciler {
     fun decide(
@@ -96,6 +104,7 @@ object ProfileSyncReconciler {
         panelSourcesChanged: Boolean,
         holds: SyncHolds,
         sourceIdentity: String? = ledger.sourceIdentity,
+        thumbnailSourcesChanged: Boolean = false,
     ): ReconcileDecision {
         val sameSource = ledger.sourceIdentity == sourceIdentity
         val effectiveApplied = if (sameSource) ledger.appliedFingerprint else null
@@ -111,20 +120,27 @@ object ProfileSyncReconciler {
         val prunedOverride = FleetProfile.prune(currentOverride, remoteResolved)
         val prunedKeys = prunedOverride.keys
 
-        val conflictingLabelKeys = if (ProfileKey.LABELS in remoteChanged && prunedOverride.labels != null) {
-            prunedOverride.labels.keys.filterTo(linkedSetOf()) { labelKey ->
-                currentResolved.labels[labelKey] != remoteResolved.labels[labelKey]
-            }
+        val conflictingItemKeys = if (ProfileKey.ITEMS in remoteChanged && prunedOverride.items != null) {
+            prunedOverride.items.entries.filterTo(linkedSetOf()) { (itemKey, patch) ->
+                itemConflicts(patch, currentResolved.items[itemKey], remoteResolved.items[itemKey])
+            }.mapTo(linkedSetOf()) { it.key }
         } else {
             emptySet()
         }
 
         val conflicts = buildSet {
             for (key in remoteChanged) {
-                if (key == ProfileKey.LABELS) {
-                    if (conflictingLabelKeys.isNotEmpty()) add(ProfileKey.LABELS)
-                } else if (key in prunedKeys) {
-                    add(key)
+                if (key == ProfileKey.ITEMS) {
+                    if (conflictingItemKeys.isNotEmpty()) add(ProfileKey.ITEMS)
+                } else {
+                    if (key in prunedKeys) add(key)
+                    if (key == ProfileKey.ORDER && ProfileKey.SECTIONS in prunedKeys) {
+                        add(ProfileKey.ORDER)
+                        add(ProfileKey.SECTIONS)
+                    } else if (key == ProfileKey.SECTIONS && ProfileKey.ORDER in prunedKeys) {
+                        add(ProfileKey.SECTIONS)
+                        add(ProfileKey.ORDER)
+                    }
                 }
             }
         }
@@ -134,15 +150,23 @@ object ProfileSyncReconciler {
             conflicts.isNotEmpty() -> StageReason.CONFLICTING_OVERRIDES
             emptyHome -> StageReason.EMPTY_HOME
             panelSourcesChanged -> StageReason.PANEL_SOURCES_CHANGED
+            thumbnailSourcesChanged -> StageReason.THUMBNAIL_SOURCES_CHANGED
             mode == ProfileSyncMode.REVIEW -> StageReason.REVIEW_MODE
             else -> null
         }
 
         return if (stageReason != null) {
-            ReconcileDecision.Stage(stageReason, conflicts, conflictingLabelKeys)
+            ReconcileDecision.Stage(stageReason, conflicts, conflictingItemKeys)
         } else {
             ReconcileDecision.AutoApply(prunedOverride)
         }
+    }
+
+    private fun itemConflicts(patch: ItemPatch, before: ItemConfig?, after: ItemConfig?): Boolean {
+        if (patch.label !== FieldPatch.Inherit && before?.label != after?.label) return true
+        if (patch.thumbnail !== FieldPatch.Inherit && before?.thumbnail != after?.thumbnail) return true
+        if (patch.showLabel !== FieldPatch.Inherit && before?.showLabel != after?.showLabel) return true
+        return false
     }
 
     /** Resolves one of the three Preview choices for a staged update. */
@@ -152,13 +176,13 @@ object ProfileSyncReconciler {
         remoteDoc: FleetDocument,
         identity: DeviceIdentity,
         conflictingKeys: Set<ProfileKey>,
-        conflictingLabelKeys: Set<String> = emptySet(),
+        conflictingItemKeys: Set<String> = emptySet(),
         remoteFingerprint: String,
     ): ConflictResolution {
         val remoteResolved = FleetProfile.resolve(remoteDoc, identity)
         return when (choice) {
             ConflictChoice.USE_REPO_VERSION -> {
-                val dropped = dropKeys(currentOverride, conflictingKeys, conflictingLabelKeys)
+                val dropped = dropKeys(currentOverride, conflictingKeys, conflictingItemKeys)
                 ConflictResolution.Apply(FleetProfile.prune(dropped, remoteResolved))
             }
             ConflictChoice.KEEP_MY_CHANGES -> {
@@ -168,30 +192,38 @@ object ProfileSyncReconciler {
         }
     }
 
-    /** Removes [keys] (and only [labelKeys] inside `labels` when specified) from [override]. */
+    /** Removes [keys] (and only [itemKeys] inside `items` when specified) from [override]. */
     fun dropKeys(
         override: ProfilePatch,
         keys: Set<ProfileKey>,
-        labelKeys: Set<String> = emptySet(),
+        itemKeys: Set<String> = emptySet(),
     ): ProfilePatch {
-        val nextLabels = when {
-            ProfileKey.LABELS !in keys -> override.labels
-            labelKeys.isEmpty() -> null
-            else -> override.labels?.filterKeys { it !in labelKeys }?.takeIf { it.isNotEmpty() }
+        val nextItems = when {
+            ProfileKey.ITEMS !in keys -> override.items
+            itemKeys.isEmpty() -> null
+            else -> override.items?.filterKeys { it !in itemKeys }?.takeIf { it.isNotEmpty() }
         }
         return ProfilePatch(
             order = if (ProfileKey.ORDER in keys) null else override.order,
+            sections = if (ProfileKey.SECTIONS in keys) null else override.sections,
+            startFocus = if (ProfileKey.START_FOCUS in keys) FieldPatch.Inherit else override.startFocus,
+            header = if (ProfileKey.HEADER in keys) null else override.header,
             hidden = if (ProfileKey.HIDDEN in keys) null else override.hidden,
             shown = if (ProfileKey.SHOWN in keys) null else override.shown,
-            labels = nextLabels,
+            newApps = if (ProfileKey.NEW_APPS in keys) null else override.newApps,
+            items = nextItems,
             theme = if (ProfileKey.THEME in keys) null else override.theme,
             colorMode = if (ProfileKey.COLOR_MODE in keys) null else override.colorMode,
             layout = if (ProfileKey.LAYOUT in keys) null else override.layout,
             railPosition = if (ProfileKey.RAIL_POSITION in keys) null else override.railPosition,
             panelPlacement = if (ProfileKey.PANEL_PLACEMENT in keys) null else override.panelPlacement,
+            font = if (ProfileKey.FONT in keys) null else override.font,
+            tileRadius = if (ProfileKey.TILE_RADIUS in keys) null else override.tileRadius,
+            tileShadow = if (ProfileKey.TILE_SHADOW in keys) null else override.tileShadow,
+            tileLabels = if (ProfileKey.TILE_LABELS in keys) null else override.tileLabels,
             panels = if (ProfileKey.PANELS in keys) null else override.panels,
-            ambient = if (ProfileKey.AMBIENT in keys) null else override.ambient,
-            newApps = if (ProfileKey.NEW_APPS in keys) null else override.newApps,
+            screenRest = if (ProfileKey.SCREEN_REST in keys) null else override.screenRest,
+            schedule = if (ProfileKey.SCHEDULE in keys) null else override.schedule,
         )
     }
 
@@ -202,9 +234,22 @@ object ProfileSyncReconciler {
     }
 
     /**
-     * Generates a ready-to-paste JSON snippet for promoting [override] back into Git:
+     * True when [proposedEffective] adds or changes an external RFC 1918 LAN thumbnail URL.
+     * Repo-relative assets stay scoped to the already-trusted SyncSource and do not re-stage.
+     */
+    fun thumbnailSourcesChanged(currentEffective: HomeProfile, proposedEffective: HomeProfile): Boolean {
+        val currentLan = currentEffective.thumbnails.mapValues { (_, spec) ->
+            spec.source.takeIf(ThumbnailRules::isLanThumbnailUrl)
+        }
+        return proposedEffective.thumbnails.any { (key, spec) ->
+            ThumbnailRules.isLanThumbnailUrl(spec.source) && currentLan[key] != spec.source
+        }
+    }
+
+    /**
+     * Generates a ready-to-paste unified v1 JSON snippet for promoting [override] back into Git:
      * - When an overlay in [doc] matches [identity], emits that overlay object with its merged `set`.
-     * - Otherwise emits a base patch JSON object containing only the overridden keys.
+     * - Otherwise emits a base patch JSON object containing only the overridden grouped domains.
      * Returns null when [override] is empty.
      */
     fun overlaySnippetJson(doc: FleetDocument, identity: DeviceIdentity, override: ProfilePatch): String? {
@@ -228,17 +273,25 @@ object ProfileSyncReconciler {
     /** Human-readable TV label for a profile key. */
     fun keyLabel(key: ProfileKey): String = when (key) {
         ProfileKey.ORDER -> "Order"
+        ProfileKey.SECTIONS -> "Sections"
+        ProfileKey.START_FOCUS -> "Start focus"
+        ProfileKey.HEADER -> "Header"
         ProfileKey.HIDDEN -> "Hidden apps"
         ProfileKey.SHOWN -> "Shown apps"
-        ProfileKey.LABELS -> "Labels"
+        ProfileKey.NEW_APPS -> "New apps"
+        ProfileKey.ITEMS -> "Item details"
         ProfileKey.THEME -> "Theme"
         ProfileKey.COLOR_MODE -> "Mode"
         ProfileKey.LAYOUT -> "Layout"
         ProfileKey.RAIL_POSITION -> "Rail"
         ProfileKey.PANEL_PLACEMENT -> "Panel placement"
+        ProfileKey.FONT -> "Font"
+        ProfileKey.TILE_RADIUS -> "Tile corners"
+        ProfileKey.TILE_SHADOW -> "Tile shadow"
+        ProfileKey.TILE_LABELS -> "Tile labels"
         ProfileKey.PANELS -> "Panels"
-        ProfileKey.AMBIENT -> "Screen rest"
-        ProfileKey.NEW_APPS -> "New apps"
+        ProfileKey.SCREEN_REST -> "Screen rest"
+        ProfileKey.SCHEDULE -> "Schedule"
     }
 
     /** Deterministic comma-separated key summary in canonical [ProfileKey] order. */
@@ -264,26 +317,74 @@ object ProfileSyncReconciler {
         return lines
     }
 
-    private fun patchMap(patch: ProfilePatch): Map<String, Any> = linkedMapOf<String, Any>().apply {
-        patch.order?.let { put("order", it) }
-        patch.hidden?.let { put("hidden", it.sorted()) }
-        patch.shown?.let { put("shown", it.sorted()) }
-        patch.labels?.let { put("labels", it.toSortedMap()) }
+    private fun patchMap(patch: ProfilePatch): Map<String, Any?> = linkedMapOf<String, Any?>().apply {
+        val homeMap = linkedMapOf<String, Any?>()
+        patch.order?.let { homeMap["order"] = it }
+        patch.sections?.let { sections ->
+            homeMap["sections"] = sections.map { section ->
+                linkedMapOf<String, Any>(
+                    "id" to section.id,
+                    "title" to section.title,
+                ).apply {
+                    section.showLabels?.let { put("showLabels", it) }
+                    put("items", section.items)
+                }
+            }
+        }
+        when (val sf = patch.startFocus) {
+            FieldPatch.Inherit -> Unit
+            FieldPatch.Clear -> homeMap["startFocus"] = null
+            is FieldPatch.Set -> homeMap["startFocus"] = sf.value
+        }
+        patch.header?.takeUnless { it.isEmpty }?.let { hdr ->
+            val hdrMap = linkedMapOf<String, Any?>()
+            when (val t = hdr.title) {
+                FieldPatch.Inherit -> Unit
+                FieldPatch.Clear -> hdrMap["title"] = null
+                is FieldPatch.Set -> hdrMap["title"] = t.value
+            }
+            hdr.showTitle?.let { hdrMap["showTitle"] = it }
+            when (val s = hdr.subtitle) {
+                FieldPatch.Inherit -> Unit
+                FieldPatch.Clear -> hdrMap["subtitle"] = null
+                is FieldPatch.Set -> hdrMap["subtitle"] = s.value
+            }
+            hdr.showSubtitle?.let { hdrMap["showSubtitle"] = it }
+            homeMap["header"] = hdrMap
+        }
+        patch.hidden?.let { homeMap["hidden"] = it.sorted() }
+        patch.shown?.let { homeMap["shown"] = it.sorted() }
         patch.newApps?.let { policy ->
-            put(
-                "newApps",
-                linkedMapOf(
-                    "tv" to policy.tv.value,
-                    "standard" to policy.standard.value,
-                    "position" to policy.position.value,
-                ),
+            homeMap["newApps"] = linkedMapOf(
+                "tv" to policy.tv.value,
+                "standard" to policy.standard.value,
+                "position" to policy.position.value,
             )
         }
-        patch.theme?.let { put("theme", it.value) }
-        patch.colorMode?.let { put("colorMode", it.value) }
-        patch.layout?.let { put("layout", it.value) }
-        patch.railPosition?.let { put("railPosition", it.value) }
-        patch.panelPlacement?.let { put("panelPlacement", it.value) }
+        if (homeMap.isNotEmpty()) put("home", homeMap)
+
+        patch.items?.takeIf { it.isNotEmpty() }?.let { items ->
+            val itemsMap = linkedMapOf<String, Any?>()
+            for ((key, itemPatch) in items.toSortedMap()) {
+                itemsMap[key] = itemPatchValue(itemPatch)
+            }
+            put("items", itemsMap)
+        }
+
+        val appearanceMap = linkedMapOf<String, Any>()
+        patch.theme?.let { appearanceMap["theme"] = it.value }
+        patch.colorMode?.let { appearanceMap["colorMode"] = it.value }
+        patch.layout?.let { appearanceMap["layout"] = it.value }
+        patch.railPosition?.let { appearanceMap["railPosition"] = it.value }
+        patch.panelPlacement?.let { appearanceMap["panelPlacement"] = it.value }
+        patch.font?.let { appearanceMap["font"] = it.value }
+        val tilesMap = linkedMapOf<String, Any>()
+        patch.tileRadius?.let { tilesMap["radius"] = it.value }
+        patch.tileShadow?.let { tilesMap["shadow"] = it.value }
+        patch.tileLabels?.let { tilesMap["showLabels"] = it }
+        if (tilesMap.isNotEmpty()) appearanceMap["tiles"] = tilesMap
+        if (appearanceMap.isNotEmpty()) put("appearance", appearanceMap)
+
         patch.panels?.let { panels ->
             put(
                 "panels",
@@ -298,15 +399,71 @@ object ProfileSyncReconciler {
                 },
             )
         }
-        patch.ambient?.let { ambient ->
+
+        patch.screenRest?.takeUnless { it.isEmpty }?.let { rest ->
+            val restMap = linkedMapOf<String, Any>()
+            rest.idleMinutes?.let { restMap["idleMinutes"] = it }
+            rest.showClock?.let { restMap["showClock"] = it }
+            rest.showPanels?.let { restMap["showPanels"] = it }
+            put("screenRest", restMap)
+        }
+
+        patch.schedule?.let { windows ->
             put(
-                "ambient",
-                linkedMapOf(
-                    "idleMinutes" to ambient.idleMinutes,
-                    "showClock" to ambient.showClock,
-                    "showPanels" to ambient.showPanels,
-                ),
+                "schedule",
+                windows.map { window ->
+                    linkedMapOf<String, Any>("id" to window.id).apply {
+                        if (window.days != ScheduleDay.ALL) {
+                            put("days", ScheduleDay.entries.filter { it in window.days }.map { it.value })
+                        }
+                        put("from", window.fromText)
+                        put("to", window.toText)
+                        val setMap = linkedMapOf<String, Any>()
+                        window.set.theme?.let { setMap["theme"] = it.value }
+                        window.set.colorMode?.let { setMap["colorMode"] = it.value }
+                        window.set.screenRest?.takeUnless { it.isEmpty }?.let { sr ->
+                            val srMap = linkedMapOf<String, Any>()
+                            sr.idleMinutes?.let { srMap["idleMinutes"] = it }
+                            sr.showClock?.let { srMap["showClock"] = it }
+                            sr.showPanels?.let { srMap["showPanels"] = it }
+                            setMap["screenRest"] = srMap
+                        }
+                        put("set", setMap)
+                    }
+                },
             )
+        }
+    }
+
+    private fun itemPatchValue(itemPatch: ItemPatch): Any? {
+        if (itemPatch.clearsAll) return null
+        val out = linkedMapOf<String, Any?>()
+        when (val label = itemPatch.label) {
+            FieldPatch.Inherit -> Unit
+            FieldPatch.Clear -> out["label"] = null
+            is FieldPatch.Set -> out["label"] = label.value
+        }
+        when (val thumb = itemPatch.thumbnail) {
+            FieldPatch.Inherit -> Unit
+            FieldPatch.Clear -> out["thumbnail"] = null
+            is FieldPatch.Set -> out["thumbnail"] = thumbnailValue(thumb.value)
+        }
+        when (val show = itemPatch.showLabel) {
+            FieldPatch.Inherit -> Unit
+            FieldPatch.Clear -> out["showLabel"] = null
+            is FieldPatch.Set -> out["showLabel"] = show.value
+        }
+        return out
+    }
+
+    private fun thumbnailValue(spec: ThumbnailSpec): Any = if (spec.isShorthand) {
+        spec.source
+    } else {
+        linkedMapOf<String, Any>(
+            "source" to spec.source,
+            "fit" to spec.fit.value,
+        ).apply {
+            spec.background?.let { put("background", it) }
         }
     }
 }

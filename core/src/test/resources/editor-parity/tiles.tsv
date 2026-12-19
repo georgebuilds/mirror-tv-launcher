@@ -1,0 +1,15 @@
+# field, value, label, metricA, metricB, in the order the TV steps through them. Fields are separated by tabs.
+font	system	System	0	0
+font	atkinson	Atkinson	0	0
+font	inter	Inter	0	0
+font	literata	Literata	0	0
+font	plex-mono	IBM Plex Mono	0	0
+radius	sharp	Sharp	0	0
+radius	subtle	Subtle	4	2
+radius	rounded	Rounded	8	5
+radius	soft	Soft	14	10
+radius	large	Large	20	15
+shadow	none	None	0	0
+shadow	subtle	Subtle	2	6
+shadow	medium	Medium	4	10
+shadow	deep	Deep	8	16

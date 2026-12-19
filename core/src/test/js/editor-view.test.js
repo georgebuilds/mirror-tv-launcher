@@ -64,6 +64,7 @@ async function startTv(overrides = {}) {
     syncSaves: [],
     syncNows: 0,
     syncDisconnects: [],
+    thumbnails: {},
     ...overrides,
   };
   const reply = (response, status, type, body, headers = {}) => {
@@ -77,10 +78,11 @@ async function startTv(overrides = {}) {
   };
 
   tv.server = http.createServer((request, response) => {
-    let body = '';
-    request.setEncoding('utf8');
-    request.on('data', (chunk) => { body += chunk; });
+    const chunks = [];
+    request.on('data', (chunk) => { chunks.push(chunk); });
     request.on('end', () => {
+      const rawBuffer = Buffer.concat(chunks);
+      const body = rawBuffer.toString('utf8');
       const route = request.method + ' ' + request.url;
       // The TV refuses a POST from any other origin, including the "null" that some pages send.
       if (request.method === 'POST' && request.headers.origin !== tv.origin) {
@@ -104,6 +106,17 @@ async function startTv(overrides = {}) {
         tv.sent.push(body);
         if (tv.send.drop) return request.socket.destroy();
         return json(response, tv.send.status, tv.send.body);
+      }
+      if (route === `POST /t/${TOKEN}/thumbnail`) {
+        const thumbId = '0123456789abcdef0123456789abcdef';
+        tv.thumbnails[thumbId] = rawBuffer;
+        return json(response, 200, { ok: true, id: thumbId, source: 'local:' + thumbId });
+      }
+      if (request.method === 'GET' && request.url.startsWith(`/t/${TOKEN}/thumbnail/`)) {
+        const thumbId = request.url.slice(`/t/${TOKEN}/thumbnail/`.length);
+        const bytes = tv.thumbnails[thumbId];
+        if (!bytes) return reply(response, 404, 'text/plain', 'Not found.');
+        return reply(response, 200, 'image/webp', bytes);
       }
       if (route === `GET /t/${TOKEN}/profile-sync.json`) {
         return json(response, 200, tv.syncState);
@@ -241,13 +254,13 @@ scenario('renames, moves, hides and adds, then sends the whole profile', {}, asy
   assert.equal(tv.sent.length, 1);
   const sent = JSON.parse(tv.sent[0]);
   const base = tv.model.base;
-  assert.equal(sent.version, 3);
-  assert.deepEqual(sent.labels, { 'input:hdmi/1': 'Game console' });
-  assert.equal(sent.order[0], 'input:hdmi/1');
-  assert.deepEqual([...sent.order].sort(), [...base.order].sort());
-  assert.deepEqual(sent.hidden.filter((item) => item.startsWith('gone.')), ['gone.two/.Main']);
-  assert.ok(sent.shown.includes(id('Browser')));
-  assert.ok(!sent.shown.includes(id('Weather')));
+  assert.equal(sent.version, 1);
+  assert.deepEqual(sent.items, { 'input:hdmi/1': { label: 'Game console' } });
+  assert.equal(sent.home.order[0], 'input:hdmi/1');
+  assert.deepEqual([...sent.home.order].sort(), [...base.home.order].sort());
+  assert.deepEqual(sent.home.hidden.filter((item) => item.startsWith('gone.')), ['gone.two/.Main']);
+  assert.ok(sent.home.shown.includes(id('Browser')));
+  assert.ok(!sent.home.shown.includes(id('Weather')));
 });
 
 scenario('explains names the TV cannot show and warns about a name used twice', {}, async (page) => {
@@ -295,7 +308,11 @@ scenario('warns when Home would be empty and lays out a list as one column', {},
   await loaded(page);
   await page.evaluate('sessionStorage.clear()');
   const everything = tv.model.entries.filter((entry) => entry.kind !== 'standard').map((entry) => entry.id);
-  tv.model.base = { ...tv.model.base, hidden: everything, shown: [], layout: 'list' };
+  tv.model.base = {
+    ...tv.model.base,
+    home: { ...tv.model.base.home, hidden: everything, shown: [] },
+    appearance: { ...tv.model.base.appearance, layout: 'list' },
+  };
   await page.navigate(`${tv.origin}/t/${TOKEN}`);
   await page.sees('Nothing on Home. Your apps stay in All apps.');
   await page.tap('add:' + id('Movies'));
@@ -417,7 +434,7 @@ scenario('offers to try again when the Home screen does not load', { editorStatu
 scenario('offers to continue with edits the TV did not apply', {}, async (page, tv) => {
   await loaded(page);
   await page.evaluate('sessionStorage.clear()');
-  const draft = { ...tv.model.base, labels: { 'input:hdmi/1': 'Game console' } };
+  const draft = { ...tv.model.base, items: { 'input:hdmi/1': { label: 'Game console' } } };
   tv.model.carried = { draft, tvChanged: false };
   await page.navigate(`${tv.origin}/t/${TOKEN}`);
   await page.sees('Pick up where you left off?');
@@ -442,7 +459,7 @@ scenario('offers to continue with edits the TV did not apply', {}, async (page, 
 scenario('still sends a profile file, then treats the editor as finished', {}, async (page, tv) => {
   await loaded(page);
   await page.evaluate(`document.getElementById('files').open = true;
-    document.getElementById('json').value = '{"version":3,"order":[]}';`);
+    document.getElementById('json').value = '{"version":1,"home":{"order":[]}}';`);
   assert.equal(
     await page.evaluate(`document.querySelector('a[download]').getAttribute('href')`),
     `/t/${TOKEN}/profile.json`,
@@ -450,7 +467,7 @@ scenario('still sends a profile file, then treats the editor as finished', {}, a
   await page.evaluate(`document.getElementById('send').click()`);
   await page.sees('Sent. Check your TV.');
   await page.sees('Profile received on the TV.');
-  assert.deepEqual(tv.sent, ['{"version":3,"order":[]}']);
+  assert.deepEqual(tv.sent, ['{"version":1,"home":{"order":[]}}']);
   assert.ok(!(await page.text()).includes('Save a copy'));
 });
 
@@ -530,7 +547,10 @@ scenario('restyles the page and the rough preview as the look is chosen, and sen
   await loaded(page);
   const palettes = tv.model.palettes;
   await page.tap('tab:look');
-  assert.deepEqual(await pressed(page), ['theme:lumen', 'colorMode:dark', 'layout:grid', 'railPosition:left']);
+  assert.deepEqual(await pressed(page), [
+    'theme:lumen', 'colorMode:dark', 'layout:grid', 'railPosition:left',
+    'font:system', 'tileRadius:rounded', 'tileShadow:none', 'tileLabels:show',
+  ]);
   const text = await page.text();
   assert.match(text, /Rough preview\. The TV shows the real one before anything changes\./);
   assert.match(text, /Grid is three across\. List is one column\./);
@@ -574,24 +594,44 @@ scenario('restyles the page and the rough preview as the look is chosen, and sen
   );
   await page.tap('layout:list');
   await page.tap('railPosition:right');
-  await page.sees('4 changes');
+  await page.tap('font:atkinson');
+  await page.tap('tileRadius:soft');
+  await page.tap('tileShadow:medium');
+  await page.tap('tileLabels:hide');
+  await page.sees('8 changes');
   const after = await preview();
   assert.deepEqual(after.parts, ['mini-apps', 'mini-rail']);
   assert.equal(after.columns, 1);
-  assert.deepEqual(await pressed(page), ['theme:hearth', 'colorMode:light', 'layout:list', 'railPosition:right']);
+  assert.deepEqual(await pressed(page), [
+    'theme:hearth', 'colorMode:light', 'layout:list', 'railPosition:right',
+    'font:atkinson', 'tileRadius:soft', 'tileShadow:medium', 'tileLabels:hide',
+  ]);
   await page.tap('tab:apps');
   assert.ok(await page.evaluate('!!document.querySelector(".grid1 button.tile")'), 'Apps follows the layout');
 
   await page.tap('review');
   const review = await page.text();
-  for (const line of ['Theme: Lumen → Hearth', 'Mode: Dark → Light', 'Layout: Grid → List', 'Rail side: Left → Right']) {
+  for (const line of [
+    'Theme: Lumen → Hearth', 'Mode: Dark → Light', 'Layout: Grid → List', 'Rail side: Left → Right',
+    'Font: System → Atkinson', 'Tile corners: Rounded → Soft', 'Tile shadow: None → Medium', 'Tile labels: Show → Hide',
+  ]) {
     assert.ok(review.includes(line), line);
   }
   await page.tap('send');
   await page.sees('Sent. Check your TV.');
   assert.deepEqual(
     JSON.parse(tv.sent[0]),
-    { ...tv.model.base, theme: 'hearth', colorMode: 'light', layout: 'list', railPosition: 'right' },
+    {
+      ...tv.model.base,
+      appearance: {
+        theme: 'hearth',
+        colorMode: 'light',
+        layout: 'list',
+        railPosition: 'right',
+        font: 'atkinson',
+        tiles: { radius: 'soft', shadow: 'medium', showLabels: false },
+      },
+    },
   );
 });
 
@@ -620,7 +660,10 @@ scenario('offers the panel position only when the profile has panels', {}, async
   await page.sees('Panel position: Top → In rail');
   await page.tap('send');
   await page.sees('Sent. Check your TV.');
-  assert.deepEqual(JSON.parse(tv.sent[0]), { ...tv.model.base, panelPlacement: 'rail' });
+  assert.deepEqual(JSON.parse(tv.sent[0]), {
+    ...tv.model.base,
+    appearance: { ...tv.model.base.appearance, panelPlacement: 'rail' },
+  });
 });
 
 scenario('sets the screen rest timer and what the resting screen shows', {}, async (page, tv) => {
@@ -653,13 +696,13 @@ scenario('sets the screen rest timer and what the resting screen shows', {}, asy
   await page.sees('Sent. Check your TV.');
   assert.deepEqual(
     JSON.parse(tv.sent[0]),
-    { ...tv.model.base, ambient: { idleMinutes: 15, showClock: true, showPanels: false } },
+    { ...tv.model.base, screenRest: { idleMinutes: 15, showClock: true, showPanels: false } },
   );
 });
 
 scenario('keeps a panels-only rest screen from the profile file as a choice', {}, async (page, tv) => {
   await loaded(page);
-  tv.model.base = { ...tv.model.base, ambient: { idleMinutes: 5, showClock: false, showPanels: true } };
+  tv.model.base = { ...tv.model.base, screenRest: { idleMinutes: 5, showClock: false, showPanels: true } };
   await reload(page, tv);
   await page.tap('tab:rest');
   await page.sees('Panels only (from your file)');
@@ -737,7 +780,14 @@ scenario('takes the look back when changes are discarded and keeps it through a 
   assert.equal(await background(page), rgb(palettes['lumen-dark'].bg));
 
   await page.evaluate('sessionStorage.clear()');
-  tv.model.carried = { draft: { ...tv.model.base, theme: 'glade', ambient: { idleMinutes: 30 } }, tvChanged: false };
+  tv.model.carried = {
+    draft: {
+      ...tv.model.base,
+      appearance: { ...tv.model.base.appearance, theme: 'glade' },
+      screenRest: { idleMinutes: 30 },
+    },
+    tvChanged: false,
+  };
   await page.navigate(`${tv.origin}/t/${TOKEN}`);
   await page.sees('You sent 2 changes that were not applied.');
   await page.tap('carried-continue');
@@ -859,7 +909,7 @@ scenario('asks before a saved copy replaces other changes', {}, async (page, tv)
   await loaded(page);
   await page.tap(tile('Movies'));
   await page.tap('hide');
-  const copy = JSON.stringify({ ...tv.model.base, theme: 'glade' });
+  const copy = JSON.stringify({ ...tv.model.base, appearance: { ...tv.model.base.appearance, theme: 'glade' } });
   await openText(page, copy);
   await page.sees('Opening the saved copy replaces the changes on this phone.');
   assert.equal(await page.focused(), 'open-keep');
@@ -891,9 +941,9 @@ scenario('keeps the changes when a file cannot be opened', {}, async (page, tv) 
   await page.tap('hide');
   await openText(page, '');
   assert.equal(await status(page), 'Choose a JSON file or paste profile JSON first.');
-  await openText(page, '{"version":3,"order":[],}');
+  await openText(page, '{"version":1,"home":{"order":[]},}');
   assert.equal(await status(page), 'The editor can’t open this file. Send it to the TV to see what is wrong with it.');
-  await openText(page, '{"version":2,"order":[]}');
+  await openText(page, '{"version":4,"order":[]}');
   assert.match(await status(page), /This file uses an older format/);
   assert.equal((await page.tiles())[0], 'Series');
   await page.sees('1 change');
@@ -906,7 +956,7 @@ scenario('keeps the changes when a file cannot be opened', {}, async (page, tv) 
 
 scenario('does not open a copy before the Home screen has loaded', { editorStatus: 500 }, async (page) => {
   await page.sees('Couldn’t load your Home from the TV.');
-  await openText(page, '{"version":3,"order":[]}');
+  await openText(page, '{"version":1,"home":{"order":[]}}');
   assert.equal(await status(page), 'The editor has not loaded your TV’s Home yet.');
 });
 
@@ -916,7 +966,7 @@ scenario('says that another phone was first when a profile file loses the race',
   await page.tap('hide');
   tv.send = { status: 409, body: { ok: false } };
   await openFiles(page);
-  await page.evaluate(`document.getElementById('json').value = '{"version":3,"order":[]}';
+  await page.evaluate(`document.getElementById('json').value = '{"version":1,"home":{"order":[]}}';
     document.getElementById('send').click()`);
   await page.sees('Another phone sent just before you. This file was not sent.');
   await page.sees('Another phone sent just before you. Your changes were not sent.');
@@ -949,20 +999,17 @@ test('the code page refuses letters that codes never use before the TV counts a 
   }
 });
 
-scenario('edits a v4 pkg: and newApps profile, shows New tags, and preserves pkg: keys on send', {}, async (page, tv) => {
+scenario('edits a v1 pkg: and newApps profile, shows New tags, and preserves pkg: keys on send', {}, async (page, tv) => {
   await loaded(page);
   tv.model.base = {
-    version: 4,
-    order: ['pkg:tv.example.movies', id('Series'), 'input:hdmi/1'],
-    hidden: [],
-    shown: ['pkg:tv.example.movies', id('Series')],
-    labels: { 'pkg:tv.example.movies': 'Cinema' },
-    newApps: { tv: 'hide', standard: 'hide', position: 'end' },
-    theme: 'lumen',
-    colorMode: 'dark',
-    layout: 'grid',
-    railPosition: 'left',
-    panels: [],
+    version: 1,
+    home: {
+      order: ['pkg:tv.example.movies', id('Series'), 'input:hdmi/1'],
+      shown: ['pkg:tv.example.movies', id('Series')],
+      newApps: { tv: 'hide', standard: 'hide', position: 'end' },
+    },
+    items: { 'pkg:tv.example.movies': { label: 'Cinema' } },
+    appearance: { theme: 'lumen', colorMode: 'dark', layout: 'grid', railPosition: 'left' },
   };
   await reload(page, tv);
   assert.deepEqual(await page.tiles(), ['Cinema', 'Series', 'HDMI 1', 'HDMI 2']);
@@ -973,13 +1020,13 @@ scenario('edits a v4 pkg: and newApps profile, shows New tags, and preserves pkg
   await page.tap('add:' + id('Kids Videos'));
   await page.sees('Added at position 4 (First screen).');
 
-  // Rename Cinema -> preserves pkg:tv.example.movies in labels.
+  // Rename Cinema -> preserves pkg:tv.example.movies in items.
   await page.tap(tile('Movies'));
   await page.tap('rename');
   await page.type('Films');
   await page.tap('rename-save');
 
-  // Move Series ahead of Films -> preserves pkg:tv.example.movies in order.
+  // Move Series ahead of Films -> preserves pkg:tv.example.movies in home.order.
   await page.tap(tile('Series'));
   await page.tap('move');
   await page.tap(tile('Movies'));
@@ -991,12 +1038,45 @@ scenario('edits a v4 pkg: and newApps profile, shows New tags, and preserves pkg
 
   assert.equal(tv.sent.length, 1);
   const sent = JSON.parse(tv.sent[0]);
-  assert.equal(sent.version, 4);
-  assert.deepEqual(sent.labels, { 'pkg:tv.example.movies': 'Films' });
-  assert.equal(sent.order[0], id('Series'));
-  assert.equal(sent.order[1], 'pkg:tv.example.movies');
-  assert.ok(sent.shown.includes('pkg:tv.example.kidsvideos'));
-  assert.deepEqual(sent.newApps, { tv: 'hide', standard: 'hide', position: 'end' });
+  assert.equal(sent.version, 1);
+  assert.deepEqual(sent.items, { 'pkg:tv.example.movies': { label: 'Films' } });
+  assert.equal(sent.home.order[0], id('Series'));
+  assert.equal(sent.home.order[1], 'pkg:tv.example.movies');
+  assert.ok(sent.home.shown.includes('pkg:tv.example.kidsvideos'));
+  assert.deepEqual(sent.home.newApps, { tv: 'hide', standard: 'hide', position: 'end' });
+});
+
+scenario('adds sections, sets startFocus, and creates a schedule window', {}, async (page, tv) => {
+  await loaded(page);
+  await page.tap('add-section');
+  await page.type('Watch');
+  await page.tap('section-save');
+  await page.sees('WATCH 1/2');
+  await page.tap('start-focus');
+  await page.tap('focus-opt:section:watch');
+  await page.sees('Focus: section:watch');
+
+  await page.tap('home-header');
+  await page.type('Living Room');
+  await page.tap('hdr-show-sub:hide');
+  await page.tap('hdr-save');
+
+  await page.tap('tab:rest');
+  await page.tap('add-schedule');
+  await page.tap('sched-save');
+  await page.sees('night');
+  await page.tap('review');
+  await page.sees('Sections updated (1)');
+  await page.sees('Start focus: section:watch');
+  await page.sees('Home header changed');
+  await page.sees('Schedule updated (1 window)');
+  await page.tap('send');
+  await page.sees('Sent. Check your TV.');
+  const sent = JSON.parse(tv.sent[0]);
+  assert.equal(sent.home.sections[0].id, 'watch');
+  assert.equal(sent.home.startFocus, 'section:watch');
+  assert.deepEqual(sent.home.header, { title: 'Living Room', showSubtitle: false });
+  assert.equal(sent.schedule[0].id, 'night');
 });
 
 test('Profile Sync tab auto-selects from #tab=sync&k= fragment, strips hash, smart-pastes, seals token, tests and saves', async () => {

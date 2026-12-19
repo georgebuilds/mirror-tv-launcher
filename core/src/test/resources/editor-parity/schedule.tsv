@@ -1,0 +1,16 @@
+# kind (time|overlap), input, expected.
+# time: raw string -> minutes or -1.
+# overlap: semicolon-separated windows "days@from-to" (days="all" or comma-list) -> 1 if overlapping, 0 if disjoint.
+time	00:00	0
+time	07:00	420
+time	18:30	1110
+time	23:59	1439
+time	24:00	-1
+time	7:00	-1
+time	12:60	-1
+time	noon	-1
+overlap	all@07:00-18:30;all@18:30-23:00;all@23:00-06:00	0
+overlap	all@07:00-18:30;wed@12:00-13:00	1
+overlap	sun@23:00-04:00;mon@03:00-06:00	1
+overlap	sun@23:00-04:00;mon@04:00-06:00	0
+overlap	mon,fri@09:00-17:00;tue,thu@09:00-17:00	0

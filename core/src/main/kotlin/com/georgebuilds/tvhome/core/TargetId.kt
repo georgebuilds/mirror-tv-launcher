@@ -3,6 +3,9 @@ package com.georgebuilds.tvhome.core
 object TargetId {
     const val INPUT_PREFIX = "input:"
     const val MAX_INPUT_RAW_LENGTH = 250
+    const val PACKAGE_PREFIX = "pkg:"
+    const val MAX_PACKAGE_TARGET_LENGTH = 255
+    const val SECTION_PREFIX = "section:"
 
     fun inputKey(rawInputId: String): String = INPUT_PREFIX + rawInputId
 
@@ -42,15 +45,10 @@ object TargetId {
             }
     }
 
-    fun isValidV3(id: String): Boolean = isComponent(id) || isInputId(id)
-
-    const val PACKAGE_PREFIX = "pkg:"
-    const val MAX_PACKAGE_TARGET_LENGTH = 255
-
     fun packageKey(packageName: String): String = PACKAGE_PREFIX + packageName
 
     /**
-     * A v4 package target: `pkg:` and a package name with the same segment rules as the package
+     * A package target: `pkg:` and a package name with the same segment rules as the package
      * half of [isComponent], at most [MAX_PACKAGE_TARGET_LENGTH] characters in total.
      */
     fun isPackageTarget(id: String): Boolean =
@@ -58,7 +56,17 @@ object TargetId {
             id.length <= MAX_PACKAGE_TARGET_LENGTH &&
             isDottedName(id.substring(PACKAGE_PREFIX.length))
 
-    fun isValidV4(id: String): Boolean = isValidV3(id) || isPackageTarget(id)
+    fun isValidTarget(id: String): Boolean = isComponent(id) || isInputId(id) || isPackageTarget(id)
+
+    fun sectionRef(sectionId: String): String = SECTION_PREFIX + sectionId
+
+    fun sectionIdOf(id: String): String? {
+        if (!id.startsWith(SECTION_PREFIX)) return null
+        val sectionId = id.substring(SECTION_PREFIX.length)
+        return sectionId.takeIf(HomeSections::isValidSectionId)
+    }
+
+    fun isSectionRef(id: String): Boolean = sectionIdOf(id) != null
 
     /** The package a component or package target names, or null for TV inputs and invalid IDs. */
     fun packageOf(id: String): String? = when {

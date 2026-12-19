@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "items": {
+    "pkg:org.jellyfin.androidtv": {
+      "thumbnail": "assets/jf.svg"
+    }
+  }
+}

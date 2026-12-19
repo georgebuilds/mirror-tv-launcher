@@ -166,9 +166,11 @@ def run():
         layout.profiles_menu()
         layout.export()
         seed = {
-            "version": 3,
-            "order": [layout.ID_A, ID_HDMI1, ID_HDMI2, ID_TUNER, layout.ID_B],
-            "hidden": [],
+            "version": 1,
+            "home": {
+                "order": [layout.ID_A, ID_HDMI1, ID_HDMI2, ID_TUNER, layout.ID_B],
+                "hidden": [],
+            },
         }
         layout.push_profile(json.dumps(seed))
         layout.preview(
@@ -260,19 +262,19 @@ def run():
             lambda s: layout.order(s, "HDMI 1", "HDMI 2") and all("hidden" not in t for t in s[0]),
         )
 
-        # 6. Export v3 (verify "labels" omitted) -> import v3 with custom labels via transfer file (Preview + See on Home + Cancel)
-        #    and then via LAN profile transfer (Preview + Apply + Restart + Undo + re-export omits "labels").
+        # 6. Export v1 (verify "items" omitted) -> import v1 with custom labels via transfer file (Preview + See on Home + Cancel)
+        #    and then via LAN profile transfer (Preview + Apply + Restart + Undo + re-export omits "items").
         layout.profiles_menu()
         exported = layout.export()
-        assert "labels" not in exported, f"Empty labels must be omitted on export: {exported}"
-        assert ID_HDMI1 in exported["order"] and ID_TUNER in exported["order"], exported
+        assert "items" not in exported, f"Empty items must be omitted on export: {exported}"
+        assert ID_HDMI1 in exported["home"]["order"] and ID_TUNER in exported["home"]["order"], exported
 
         edited_with_labels = dict(
             exported,
-            labels={
-                ID_HDMI1: "PS5",
-                ID_TUNER: "Antenna TV",
-                ID_ABSENT_INPUT: "Retro",
+            items={
+                ID_HDMI1: {"label": "PS5"},
+                ID_TUNER: {"label": "Antenna TV"},
+                ID_ABSENT_INPUT: {"label": "Retro"},
             },
         )
         layout.push_profile(json.dumps(edited_with_labels, indent=2))
@@ -324,13 +326,13 @@ def run():
             )
             assert status == 200, status
             lan_exported = json.loads(profile_text)
-            assert "labels" not in lan_exported, lan_exported
+            assert "items" not in lan_exported, lan_exported
             lan_payload = dict(
                 lan_exported,
-                labels={
-                    ID_HDMI1: "PS5",
-                    ID_TUNER: "Antenna TV",
-                    ID_ABSENT_INPUT: "Retro",
+                items={
+                    ID_HDMI1: {"label": "PS5"},
+                    ID_TUNER: {"label": "Antenna TV"},
+                    ID_ABSENT_INPUT: {"label": "Retro"},
                 },
             )
             status, _, ok_body = lan.request(
@@ -374,7 +376,7 @@ def run():
         )
         layout.profiles_menu()
         after_undo_export = layout.export()
-        assert "labels" not in after_undo_export, after_undo_export
+        assert "items" not in after_undo_export, after_undo_export
         tv.press("KEYCODE_BACK")
         tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "returned to Home after Undo export")
         print(

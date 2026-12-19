@@ -1,0 +1,23 @@
+# kind (id|title|startFocus), input, expected (1/0 for id & startFocus; ok|empty|long|char for title).
+# startFocus checks assume declared sections: watch, inputs.
+id	watch	1
+id	inputs-2	1
+id	a	1
+id	Watch	0
+id	1watch	0
+id	-watch	0
+id	watch_tv	0
+id		0
+title	Watch	ok
+title	  Inputs  	ok
+title	   	empty
+title	123456789012345678901234	ok
+title	1234567890123456789012345	long
+title	Bad\u0007Title	char
+startFocus	section:watch	1
+startFocus	section:inputs	1
+startFocus	section:missing	0
+startFocus	pkg:org.jellyfin.androidtv	1
+startFocus	input:com.oem/.Hdmi1/HW1	1
+startFocus	com.example/com.example.Main	1
+startFocus	not-a-target	0

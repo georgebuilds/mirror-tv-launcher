@@ -93,16 +93,17 @@ def undo_and_check(original):
 def change_look(flavor, original, copy):
     """Opens the saved copy in a new session, changes the look and screen rest on top of it, previews
     everything on the TV, applies and undoes."""
-    rest = original.get("ambient", {})
+    rest = original.get("screenRest", {})
+    orig_app = original.get("appearance", {})
     minutes = 15 if rest.get("idleMinutes") == 10 else 10
     clock_only = (rest.get("showClock", True), rest.get("showPanels", True)) == (True, False)
     display, label, shows = ("blackout", "Blackout", (False, False)) if clock_only \
         else ("clock", "Clock only", (True, False))
     look = {
-        "theme": "glade" if original["theme"] == "hearth" else "hearth",
-        "colorMode": "dark" if original["colorMode"] == "light" else "light",
-        "layout": "grid" if original["layout"] == "list" else "list",
-        "railPosition": "left" if original["railPosition"] == "right" else "right",
+        "theme": "glade" if orig_app.get("theme", "lumen") == "hearth" else "hearth",
+        "colorMode": "dark" if orig_app.get("colorMode", "dark") == "light" else "light",
+        "layout": "grid" if orig_app.get("layout", "grid") == "list" else "list",
+        "railPosition": "left" if orig_app.get("railPosition", "left") == "right" else "right",
     }
 
     layout.choose(EDIT_ROW)
@@ -111,7 +112,7 @@ def change_look(flavor, original, copy):
                 str(minutes), display, copy)
     names = {"theme": "Theme", "colorMode": "Mode", "layout": "Layout", "railPosition": "Rail"}
     preview(f"phone-editor-preview-look-{flavor}", [
-        f"{names[key]}: {original[key].title()} -> {value.title()}" for key, value in look.items()
+        f"{names[key]}: {orig_app.get(key, '').title()} -> {value.title()}" for key, value in look.items()
     ] + [
         f"-> {minutes} min ({label})",
         f"Set label: {NAME_B} -> Phone Films",
@@ -126,9 +127,9 @@ def change_look(flavor, original, copy):
     layout.capture(f"phone-editor-home-look-{flavor}")
     layout.profiles_menu()
     applied = layout.export()
-    assert {key: applied[key] for key in look} == look, applied
-    assert applied["labels"][layout.ID_B] == "Phone Films" and layout.ID_A in applied["hidden"], applied
-    assert applied["ambient"] == {"idleMinutes": minutes, "showClock": shows[0], "showPanels": shows[1]}, applied
+    assert {key: applied["appearance"][key] for key in look} == look, applied
+    assert applied["items"][layout.ID_B]["label"] == "Phone Films" and layout.ID_A in applied["home"]["hidden"], applied
+    assert applied["screenRest"] == {"idleMinutes": minutes, "showClock": shows[0], "showPanels": shows[1]}, applied
     layout.restart()
     undo_and_check(original)
 
@@ -158,9 +159,9 @@ def run_journey(flavor):
 
     layout.profiles_menu()
     applied = layout.export()
-    assert applied["labels"][layout.ID_B] == "Phone Films", applied
-    assert layout.ID_A in applied["hidden"], applied
-    assert [item for item in applied["order"] if item in edits["tiles"]] == edits["tiles"], (applied, edits)
+    assert applied["items"][layout.ID_B]["label"] == "Phone Films", applied
+    assert layout.ID_A in applied["home"]["hidden"], applied
+    assert [item for item in applied["home"]["order"] if item in edits["tiles"]] == edits["tiles"], (applied, edits)
     layout.restart()
     undo_and_check(original)
 

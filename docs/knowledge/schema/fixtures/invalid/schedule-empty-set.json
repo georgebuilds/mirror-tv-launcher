@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "schedule": [
+    {
+      "id": "empty",
+      "from": "07:00",
+      "to": "18:00",
+      "set": {}
+    }
+  ]
+}

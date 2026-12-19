@@ -1,9 +1,11 @@
 package com.georgebuilds.tvhome.pilot
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -14,6 +16,8 @@ import android.widget.TextView
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeEmptyState
+import com.georgebuilds.tvhome.core.HomeFont
+import com.georgebuilds.tvhome.core.HomeHeader
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeSetupSpace
@@ -21,6 +25,9 @@ import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.RailPosition
+import com.georgebuilds.tvhome.core.ThumbnailFit
+import com.georgebuilds.tvhome.core.ThumbnailSpec
+import com.georgebuilds.tvhome.core.TileAppearance
 import java.util.function.IntConsumer
 
 /** One TV surface for Home and the read-only profile preview. */
@@ -32,6 +39,9 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         val subtitle: TextView?,
         val badgeView: InputBadgeView?,
         val fill: Int,
+        val isAppTile: Boolean = false,
+        val labelHidden: Boolean = false,
+        val displayLabel: String = "",
     )
 
     private class BannerFrame(context: Context) : FrameLayout(context) {
@@ -82,17 +92,49 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         }
     }
 
+    private var palette = HomePalette.of(HomeTheme.LUMEN, HomeColorMode.DARK)
+    private var currentAppearance = HomeAppearance()
+    private var currentHeader = HomeHeader.DEFAULT
+    private var currentPreview = false
+    private var currentBaseMessage = ""
+    private var currentIsTransientMessage = false
+    private var currentSetupContent: HomeSetupCardContent? = null
+    private var currentSetupDeferrable = true
+    private var currentLayout = HomeLayout.GRID
+    private var currentPanelCount = 0
+    private var setupDeferred = false
+    private var focus = HomeNavigation.SETTINGS
+    private var moving = false
+    private var rebuilding = false
+    private var thumbBindGen = 0
+
     private val title = text(30f, bold = true)
     private val hint = text(15f)
+    private val sectionHeader = text(14f, bold = true).apply {
+        id = R.id.home_section_header
+        visibility = GONE
+        isFocusable = false
+    }
     private val setupCard = LinearLayout(context).apply {
         id = R.id.home_setup_card
         orientation = VERTICAL
         visibility = GONE
         isFocusable = false
     }
-    private val body = LinearLayout(context)
-    private val controlRail = LinearLayout(context).apply { orientation = VERTICAL }
-    private val appArea = LinearLayout(context).apply { orientation = VERTICAL }
+    private val body = LinearLayout(context).apply {
+        clipChildren = false
+        clipToPadding = false
+    }
+    private val controlRail = LinearLayout(context).apply {
+        orientation = VERTICAL
+        clipChildren = false
+        clipToPadding = false
+    }
+    private val appArea = LinearLayout(context).apply {
+        orientation = VERTICAL
+        clipChildren = false
+        clipToPadding = false
+    }
     private val panelRow = LinearLayout(context)
     private val panelBodies = mutableMapOf<String, LinearLayout>()
     private val panelContent = mutableMapOf<String, PanelContent?>()
@@ -106,15 +148,6 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
     private val tiles = mutableMapOf<Int, Tile>()
-    private var palette = HomePalette.of(HomeTheme.LUMEN, HomeColorMode.DARK)
-    private var currentSetupContent: HomeSetupCardContent? = null
-    private var currentSetupDeferrable = true
-    private var currentLayout = HomeLayout.GRID
-    private var currentPanelCount = 0
-    private var setupDeferred = false
-    private var focus = HomeNavigation.SETTINGS
-    private var moving = false
-    private var rebuilding = false
     var onFocus = IntConsumer {}
     var onActivate = IntConsumer {}
     var onSetupDeferred: (() -> Unit)? = null
@@ -123,6 +156,8 @@ internal class HomeView(context: Context) : LinearLayout(context) {
 
     init {
         orientation = VERTICAL
+        clipChildren = false
+        clipToPadding = false
         addView(title)
         addView(hint)
         addView(setupCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
@@ -146,7 +181,9 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             panelRow.measure(exactWidthSpec, unspecified)
             counter.measure(widthSpec, unspecified)
             val availableHeight = (MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom).coerceAtLeast(0)
-            val headerAndFooter = title.measuredHeight + hint.measuredHeight + counter.measuredHeight + dp(12)
+            val titleH = if (title.visibility == GONE) 0 else title.measuredHeight
+            val hintH = if (hint.visibility == GONE) 0 else hint.measuredHeight
+            val headerAndFooter = titleH + hintH + counter.measuredHeight + dp(12)
             val cardHeight = setupCard.measuredHeight + dp(8)
             val topPanelsHeight = if (panelRow.childCount > 0) panelRow.measuredHeight else 0
             val fits = HomeSetupSpace.fits(
@@ -179,12 +216,17 @@ internal class HomeView(context: Context) : LinearLayout(context) {
 
     private fun text(size: Float, bold: Boolean = false) = TextView(context).apply {
         textSize = size
-        if (bold) setTypeface(null, Typeface.BOLD)
+        HomeTypography.applyTo(this, currentAppearance.font, bold = bold)
         gravity = Gravity.CENTER_VERTICAL
     }
 
-    private fun surface(fill: Int, selected: Boolean = false, stroke: Int = palette.border) = GradientDrawable().apply {
-        cornerRadius = dp(8).toFloat()
+    private fun surface(
+        fill: Int,
+        selected: Boolean = false,
+        stroke: Int = palette.border,
+        radiusDp: Int = 8,
+    ) = GradientDrawable().apply {
+        cornerRadius = dp(radiusDp).toFloat()
         setColor(fill)
         if (selected) {
             if (moving) setStroke(dp(3), palette.ring, dp(7).toFloat(), dp(4).toFloat())
@@ -205,18 +247,29 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         setColor(fill)
     }
 
-    private fun art(target: Target, compact: Boolean): Pair<View, InputBadgeView?> {
+    private fun art(
+        target: Target,
+        compact: Boolean,
+        innerRadiusDp: Int,
+        thumbnailSpec: ThumbnailSpec?,
+        thumbnailCache: ThumbnailCache?,
+        syncSourceIdentity: String?,
+    ): Pair<View, InputBadgeView?> {
         var badgeView: InputBadgeView? = null
         val frame = FrameLayout(context).apply {
             val container = if (compact) FrameLayout(context) else BannerFrame(context)
             val size = if (compact) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT
             addView(container, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
             container.clipToOutline = true
+
+            val fallbackView = FrameLayout(context).apply {
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
             if (target.kind == TargetKind.TV_INPUT && target.inputBadge != null) {
-                container.background = artSurface(palette.art, radiusDp = 6)
+                container.background = artSurface(palette.art, radiusDp = innerRadiusDp)
                 val style = if (compact) InputBadgeView.Style.LIST else InputBadgeView.Style.GRID
                 badgeView = InputBadgeView(context, target.inputBadge, style, palette)
-                container.addView(
+                fallbackView.addView(
                     badgeView,
                     FrameLayout.LayoutParams(
                         LayoutParams.MATCH_PARENT,
@@ -226,16 +279,16 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 )
             } else if (compact) {
                 val useIconPlate = target.banner == null && target.icon != null
-                container.background = artSurface(if (useIconPlate) palette.surface3 else palette.art, radiusDp = 6)
+                container.background = artSurface(if (useIconPlate) palette.surface3 else palette.art, radiusDp = innerRadiusDp)
                 if (useIconPlate) {
                     container.id = R.id.home_icon_plate
-                    container.addView(ImageView(context).apply {
+                    fallbackView.addView(ImageView(context).apply {
                         setImageDrawable(target.icon)
                         scaleType = ImageView.ScaleType.FIT_CENTER
                         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                     }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
                 } else {
-                    container.addView(text(20f, bold = true).apply {
+                    fallbackView.addView(text(20f, bold = true).apply {
                         text = target.label.split(Regex("\\s+")).filter(String::isNotBlank)
                             .take(2).mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
                         setTextColor(palette.text)
@@ -244,10 +297,10 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                     }, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
                 }
             } else {
-                container.background = artSurface(palette.art, radiusDp = 6)
+                container.background = artSurface(palette.art, radiusDp = innerRadiusDp)
                 when {
                     target.banner != null -> {
-                        container.addView(ImageView(context).apply {
+                        fallbackView.addView(ImageView(context).apply {
                             setImageDrawable(target.banner)
                             scaleType = ImageView.ScaleType.CENTER_CROP
                             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -256,7 +309,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                     target.icon != null -> {
                         val plate = FrameLayout(context).apply {
                             id = R.id.home_icon_plate
-                            background = artSurface(palette.surface3, radiusDp = 14)
+                            background = artSurface(palette.surface3, radiusDp = minOf(14, maxOf(4, innerRadiusDp + 4)))
                             clipToOutline = true
                             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                             addView(ImageView(context).apply {
@@ -265,16 +318,53 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                             }, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
                         }
-                        container.addView(plate, FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER))
+                        fallbackView.addView(plate, FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER))
                     }
                     else -> {
-                        container.addView(text(26f, bold = true).apply {
+                        fallbackView.addView(text(26f, bold = true).apply {
                             text = target.label.split(Regex("\\s+")).filter(String::isNotBlank)
                                 .take(2).mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
                             setTextColor(palette.text)
                             gravity = Gravity.CENTER
                             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                         }, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                    }
+                }
+            }
+            container.addView(fallbackView, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+
+            if (thumbnailSpec != null && thumbnailCache != null) {
+                val cacheKey = ThumbnailCache.cacheKeyFor(thumbnailSpec.source, syncSourceIdentity)
+                val customImg = ImageView(context).apply {
+                    scaleType = if (thumbnailSpec.fit == ThumbnailFit.CONTAIN) {
+                        val pad = dp(8)
+                        setPadding(pad, pad, pad, pad)
+                        ImageView.ScaleType.FIT_CENTER
+                    } else {
+                        ImageView.ScaleType.CENTER_CROP
+                    }
+                    visibility = GONE
+                    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                val bgColor = thumbnailSpec.background?.let { runCatching { Color.parseColor(it) }.getOrNull() }
+                fun applyBitmap(bmp: Bitmap) {
+                    customImg.setImageBitmap(bmp)
+                    customImg.visibility = VISIBLE
+                    fallbackView.visibility = GONE
+                    if (bgColor != null) {
+                        container.background = artSurface(bgColor, radiusDp = innerRadiusDp)
+                    }
+                }
+                container.addView(customImg, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                val mem = thumbnailCache.getMemoryBitmap(cacheKey)
+                if (mem != null && !mem.isRecycled) {
+                    applyBitmap(mem)
+                } else {
+                    val expectedGen = thumbBindGen
+                    thumbnailCache.loadAsync(cacheKey) { loaded ->
+                        if (loaded != null && !loaded.isRecycled && thumbBindGen == expectedGen) {
+                            applyBitmap(loaded)
+                        }
                     }
                 }
             }
@@ -289,10 +379,16 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         compact: Boolean,
         compactRail: Boolean = false,
         railHint: String? = null,
+        showLabel: Boolean = true,
+        thumbnailSpec: ThumbnailSpec? = null,
+        thumbnailCache: ThumbnailCache? = null,
+        syncSourceIdentity: String? = null,
     ): View {
         val control = target == null
-        val showSubtitle = target != null && target.kind == TargetKind.TV_INPUT && target.hasCustomLabel
+        val hideGridLabel = !control && !compact && !showLabel
+        val showSubtitle = !hideGridLabel && target != null && target.kind == TargetKind.TV_INPUT && target.hasCustomLabel
         val hasRailHint = control && !railHint.isNullOrEmpty()
+        val innerRadiusDp = if (control) 5 else currentAppearance.tiles.radius.innerDp
         val labelView = text(if (control) 16f else 18f, bold = true).apply {
             text = label
             maxLines = when {
@@ -367,6 +463,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                         },
                     )
                 }
+                if (hideGridLabel) visibility = GONE
             }
         }
         var badgeView: InputBadgeView? = null
@@ -378,7 +475,14 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             isClickable = true
             contentDescription = if (hasRailHint) "$label, $railHint" else label
             if (target != null) {
-                val (artView, createdBadge) = art(target, compact)
+                val (artView, createdBadge) = art(
+                    target = target,
+                    compact = compact,
+                    innerRadiusDp = innerRadiusDp,
+                    thumbnailSpec = thumbnailSpec,
+                    thumbnailCache = thumbnailCache,
+                    syncSourceIdentity = syncSourceIdentity,
+                )
                 badgeView = createdBadge
                 val artParams = if (compact) LayoutParams(dp(52), LayoutParams.MATCH_PARENT)
                     else LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
@@ -401,7 +505,17 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 onActivate.accept(index)
             }
         }
-        tiles[index] = Tile(card, labelBox, labelView, subtitleView, badgeView, palette.surface)
+        tiles[index] = Tile(
+            view = card,
+            labelBox = labelBox,
+            label = labelView,
+            subtitle = subtitleView,
+            badgeView = badgeView,
+            fill = palette.surface,
+            isAppTile = !control,
+            labelHidden = hideGridLabel,
+            displayLabel = label,
+        )
         return card
     }
 
@@ -488,26 +602,71 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         }
     }
 
+    private fun updateHintForFocus() {
+        if (currentPreview) {
+            hint.text = currentBaseMessage
+            hint.visibility = VISIBLE
+            return
+        }
+        val focusedTile = tiles[focus]
+        when {
+            currentIsTransientMessage -> {
+                hint.text = currentBaseMessage
+                hint.visibility = VISIBLE
+            }
+            focusedTile != null && focusedTile.labelHidden && focusedTile.displayLabel.isNotEmpty() -> {
+                hint.text = context.getString(R.string.home_focused_tile_readout, focusedTile.displayLabel)
+                hint.visibility = VISIBLE
+            }
+            currentHeader.showSubtitle -> {
+                hint.text = currentHeader.subtitle ?: currentBaseMessage
+                hint.visibility = VISIBLE
+            }
+            else -> {
+                hint.text = ""
+                hint.visibility = GONE
+            }
+        }
+    }
+
     private fun decorate() {
+        val tileRadius = currentAppearance.tiles.radius
+        val tileShadow = currentAppearance.tiles.shadow
+        val isDark = currentAppearance.colorMode == HomeColorMode.DARK
         tiles.forEach { (index, tile) ->
             val selected = index == focus
-            tile.view.background = surface(tile.fill, selected)
+            val outerDp = if (tile.isAppTile) tileRadius.outerDp else 8
+            val innerDp = if (tile.isAppTile) tileRadius.innerDp else 4
+            tile.view.background = surface(tile.fill, selected, radiusDp = outerDp)
+            if (tile.isAppTile) {
+                val elevDp = if (selected) tileShadow.focusDp else tileShadow.restDp
+                tile.view.elevation = dp(elevDp).toFloat()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val shadowTint = when {
+                        selected && isDark -> palette.ring
+                        isDark -> Color.BLACK
+                        else -> palette.border
+                    }
+                    tile.view.outlineSpotShadowColor = shadowTint
+                    tile.view.outlineAmbientShadowColor = shadowTint
+                }
+            }
             tile.label.setTextColor(if (selected) palette.accentText else palette.text)
             if (tile.labelBox === tile.label) {
                 tile.label.setBackgroundColor(if (selected) palette.ring else tile.fill)
             } else {
-                tile.labelBox.background = if (selected) pillBackground(palette.ring, radiusDp = 4) else null
+                tile.labelBox.background = if (selected) pillBackground(palette.ring, radiusDp = innerDp) else null
             }
             tile.subtitle?.apply {
                 if (selected) {
                     textSize = 12f
-                    setTypeface(null, Typeface.BOLD)
+                    HomeTypography.applyTo(this, currentAppearance.font, bold = true)
                     setTextColor(palette.text)
                     background = pillBackground(palette.surface, radiusDp = 4)
                     setPadding(dp(6), dp(1), dp(6), dp(1))
                 } else {
                     textSize = 13f
-                    setTypeface(null, Typeface.NORMAL)
+                    HomeTypography.applyTo(this, currentAppearance.font, bold = false)
                     setTextColor(palette.secondaryText)
                     background = null
                     setPadding(0, 0, 0, 0)
@@ -515,6 +674,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             }
             tile.badgeView?.updateStyle(selected, palette)
         }
+        updateHintForFocus()
     }
 
     fun clearPanels() {
@@ -621,10 +781,26 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         installedCount: Int = apps.size,
         hiddenInstalledCount: Int = 0,
         profileSyncHint: String? = null,
+        header: HomeHeader = HomeHeader.DEFAULT,
+        isTransientMessage: Boolean = false,
+        pageTitle: String? = null,
+        pageApps: List<Target>? = null,
+        pageStartIndex: Int = page * HomeNavigation.PAGE_SIZE,
+        totalPagesOverride: Int? = null,
+        showLabelFor: (Target) -> Boolean = { appearance.tiles.showLabels },
+        thumbnailFor: (Target) -> ThumbnailSpec? = { null },
+        thumbnailCache: ThumbnailCache? = null,
+        syncSourceIdentity: String? = null,
     ) {
         rebuilding = true
+        thumbBindGen++
         focus = selected
         moving = isMoving
+        currentAppearance = appearance
+        currentHeader = header
+        currentPreview = preview
+        currentBaseMessage = message
+        currentIsTransientMessage = isTransientMessage
         currentLayout = appearance.layout
         palette = HomePalette.of(appearance)
         val screen = resources.displayMetrics
@@ -632,9 +808,20 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         val insetY = (screen.heightPixels * .05).toInt()
         setPadding(insetX, insetY, insetX, insetY)
         setBackgroundColor(palette.background)
-        title.text = if (preview) context.getString(R.string.home_preview) else context.getString(R.string.app_name)
-        hint.text = message
-        val totalPages = (apps.size + HomeNavigation.PAGE_SIZE - 1) / HomeNavigation.PAGE_SIZE
+
+        HomeTypography.applyTo(title, appearance.font, bold = true)
+        HomeTypography.applyTo(hint, appearance.font, bold = false)
+        HomeTypography.applyTo(sectionHeader, appearance.font, bold = true)
+        HomeTypography.applyTo(counter, appearance.font, bold = false, tabularNumerals = true)
+
+        if (preview) {
+            title.text = context.getString(R.string.home_preview)
+            title.visibility = VISIBLE
+        } else {
+            title.text = header.title ?: context.getString(R.string.app_name)
+            title.visibility = if (header.showTitle) VISIBLE else GONE
+        }
+        val totalPages = totalPagesOverride ?: ((apps.size + HomeNavigation.PAGE_SIZE - 1) / HomeNavigation.PAGE_SIZE)
         counter.text = when {
             apps.isEmpty() -> ""
             hiddenInstalledCount > 0 -> context.getString(
@@ -647,6 +834,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         }
         title.setTextColor(palette.text)
         hint.setTextColor(palette.secondaryText)
+        sectionHeader.setTextColor(palette.secondaryText)
         counter.setTextColor(palette.secondaryText)
         panelRow.removeAllViews()
         val inRail = appearance.panelPlacement == PanelPlacement.RAIL && panels.isNotEmpty()
@@ -714,15 +902,44 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             appArea.addView(card, LayoutParams(cardWidth, LayoutParams.WRAP_CONTENT))
         } else {
             appArea.gravity = Gravity.TOP
+            if (!pageTitle.isNullOrEmpty()) {
+                sectionHeader.text = pageTitle
+                sectionHeader.visibility = VISIBLE
+                appArea.addView(
+                    sectionHeader,
+                    LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(6)
+                    },
+                )
+            } else {
+                sectionHeader.visibility = GONE
+            }
             val columns = appearance.layout.columns
             val compact = appearance.layout == HomeLayout.LIST
-            val first = page * HomeNavigation.PAGE_SIZE
+            val visibleSlice = pageApps ?: apps.drop(pageStartIndex).take(HomeNavigation.PAGE_SIZE)
             for (offset in 0 until HomeNavigation.PAGE_SIZE step columns) {
-                val row = LinearLayout(context)
+                val row = LinearLayout(context).apply {
+                    clipChildren = false
+                    clipToPadding = false
+                }
                 for (col in 0 until columns) {
-                    val index = first + offset + col
-                    val app = apps.getOrNull(index)
-                    val view = if (app == null) View(context) else addTile(index, app.label, app, compact)
+                    val localIdx = offset + col
+                    val globalIdx = pageStartIndex + localIdx
+                    val app = visibleSlice.getOrNull(localIdx)
+                    val view = if (app == null) {
+                        View(context)
+                    } else {
+                        addTile(
+                            index = globalIdx,
+                            label = app.label,
+                            target = app,
+                            compact = compact,
+                            showLabel = showLabelFor(app),
+                            thumbnailSpec = thumbnailFor(app),
+                            thumbnailCache = thumbnailCache,
+                            syncSourceIdentity = syncSourceIdentity,
+                        )
+                    }
                     row.addView(view, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
                         if (col < columns - 1) marginEnd = dp(12)
                     })

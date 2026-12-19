@@ -1,0 +1,7 @@
+{
+  "version": 4,
+  "order": [
+    "pkg:org.jellyfin.androidtv"
+  ],
+  "theme": "lumen"
+}

@@ -1,10 +1,12 @@
 package com.georgebuilds.tvhome.pilot
 
+import com.georgebuilds.tvhome.core.profilesync.CredentialKind
 import com.georgebuilds.tvhome.core.profilesync.GitHubSource
 import com.georgebuilds.tvhome.core.profilesync.GitLabSource
 import com.georgebuilds.tvhome.core.profilesync.HttpAuth
 import com.georgebuilds.tvhome.core.profilesync.HttpSource
 import com.georgebuilds.tvhome.core.profilesync.SyncError
+import com.georgebuilds.tvhome.core.profilesync.SyncSecret
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -51,5 +53,63 @@ class ProfileSyncCoordinatorHelperTest {
         }
         assertNull(SyncErrorCode.of("bogus"))
         assertNull(SyncErrorCode.of(null))
+    }
+
+    @Test fun thumbnailPrefetchAuthGatesSourceAndSecretWhenSyncIsPaused() {
+        val gh = GitHubSource("o", "r", "main", "fleet.json")
+        val pausedConfig = ProfileSyncConfig(
+            enabled = false,
+            source = gh,
+            credential = StoredCredentialMeta(StoredCredentialState.STORED, CredentialKind.GITHUB_FINE_GRAINED, 1L),
+        )
+        var secretReads = 0
+        val reader: (String) -> SecretBox.ReadResult = {
+            secretReads++
+            SecretBox.ReadResult.Found(SyncSecret("ghp_test".toCharArray()))
+        }
+
+        // Paused + background (manual = false): MUST NOT read SecretBox or expose SyncSource.
+        val (pausedSrc, pausedSecret) = ProfileSyncCoordinator.resolveThumbnailPrefetchAuth(
+            config = pausedConfig,
+            manual = false,
+            readSecret = reader,
+        )
+        assertNull(pausedSrc)
+        assertNull(pausedSecret)
+        assertEquals(0, secretReads)
+
+        // Paused + manual Sync now (manual = true): allowed to revalidate thumbnails with source & secret.
+        val (manualSrc, manualSecret) = ProfileSyncCoordinator.resolveThumbnailPrefetchAuth(
+            config = pausedConfig,
+            manual = true,
+            readSecret = reader,
+        )
+        assertEquals(gh, manualSrc)
+        assertEquals(1, secretReads)
+        assertEquals("ghp_test", manualSecret?.reveal())
+        manualSecret?.wipe()
+
+        // Enabled + background: allowed.
+        val enabledConfig = pausedConfig.copy(enabled = true)
+        val (enabledSrc, enabledSecret) = ProfileSyncCoordinator.resolveThumbnailPrefetchAuth(
+            config = enabledConfig,
+            manual = false,
+            readSecret = reader,
+        )
+        assertEquals(gh, enabledSrc)
+        assertEquals(2, secretReads)
+        assertEquals("ghp_test", enabledSecret?.reveal())
+        enabledSecret?.wipe()
+
+        // Enabled without stored credential: returns source without reading SecretBox.
+        val unauthConfig = enabledConfig.copy(credential = StoredCredentialMeta.none())
+        val (unauthSrc, unauthSecret) = ProfileSyncCoordinator.resolveThumbnailPrefetchAuth(
+            config = unauthConfig,
+            manual = false,
+            readSecret = reader,
+        )
+        assertEquals(gh, unauthSrc)
+        assertNull(unauthSecret)
+        assertEquals(2, secretReads)
     }
 }

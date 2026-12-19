@@ -98,7 +98,7 @@ class AmbientRestRegressionTest {
         }
         if (store.undoSnapshot() != null) {
             val active = store.active()
-            assertEquals(LayoutStore.Result.SAVED, store.saveAmbient(active, active.ambient, null))
+            assertEquals(LayoutStore.Result.SAVED, store.saveAmbient(active, active.screenRest, null))
         }
     }
 
@@ -248,7 +248,7 @@ class AmbientRestRegressionTest {
     }
 
     @Test fun idleTimeoutMoveModeGuardAndPauseLifecycleUseFakeClockAndScheduler() {
-        resetStore(HomeProfile(order = listOf(fixtureKey), ambient = AmbientConfig(idleMinutes = 5)))
+        resetStore(HomeProfile(order = listOf(fixtureKey), screenRest = AmbientConfig(idleMinutes = 5)))
         val profileMonitor = instrumentation.addMonitor(ProfileScreen::class.java.name, null, false)
         var openedProfile: Activity? = null
         var home: HomeScreen? = null
@@ -325,7 +325,7 @@ class AmbientRestRegressionTest {
             HomeProfile(
                 order = listOf(fixtureKey),
                 appearance = HomeAppearance(theme = HomeTheme.HEARTH, colorMode = HomeColorMode.LIGHT),
-                ambient = AmbientConfig(idleMinutes = 5, showClock = true, showPanels = false),
+                screenRest = AmbientConfig(idleMinutes = 5, showClock = true, showPanels = false),
             ),
         )
         var home: HomeScreen? = null
@@ -421,7 +421,7 @@ class AmbientRestRegressionTest {
         resetStore(
             HomeProfile(
                 order = listOf(fixtureKey),
-                ambient = AmbientConfig(idleMinutes = 0, showClock = false, showPanels = false),
+                screenRest = AmbientConfig(idleMinutes = 0, showClock = false, showPanels = false),
             ),
         )
         var home: HomeScreen? = null

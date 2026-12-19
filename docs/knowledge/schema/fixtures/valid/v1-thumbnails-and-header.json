@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "home": {
+    "order": [
+      "com.example.alpha/com.example.alpha.MainActivity",
+      "pkg:org.jellyfin.androidtv",
+      "input:hdmi/1"
+    ],
+    "header": {
+      "showTitle": false,
+      "showSubtitle": false
+    },
+    "shown": [
+      "pkg:com.example.sideload"
+    ]
+  },
+  "items": {
+    "com.example.alpha/com.example.alpha.MainActivity": {
+      "label": "Alpha",
+      "showLabel": false,
+      "thumbnail": "http://192.168.1.50:8080/thumbs/alpha.jpg"
+    },
+    "pkg:org.jellyfin.androidtv": {
+      "thumbnail": {
+        "source": "local:0123456789abcdef0123456789abcdef",
+        "fit": "cover"
+      }
+    },
+    "input:hdmi/1": {
+      "label": "Console",
+      "showLabel": true,
+      "thumbnail": "assets/icons/console.PNG"
+    }
+  },
+  "appearance": {
+    "theme": "filament",
+    "colorMode": "light",
+    "layout": "grid",
+    "font": "literata",
+    "tiles": {
+      "radius": "large",
+      "shadow": "deep",
+      "showLabels": false
+    }
+  },
+  "schedule": [
+    {
+      "id": "weekday-focus",
+      "days": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri"
+      ],
+      "from": "08:00",
+      "to": "17:00",
+      "set": {
+        "theme": "glade",
+        "colorMode": "light"
+      }
+    }
+  ]
+}

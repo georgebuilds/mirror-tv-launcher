@@ -41,7 +41,7 @@ class EditorParityTest {
             val moved = list(visible)
             assertEquals(
                 list(expected),
-                ProfileImport(moved, null).mergeOrder(HomeProfile(order = list(order)), moved),
+                ProfileImport(order = moved).mergeOrder(HomeProfile(order = list(order)), moved),
                 row.toString(),
             )
         }
@@ -117,6 +117,106 @@ class EditorParityTest {
             assertEquals(row[3] == "1", policy.isDefault, row.toString())
             assertEquals(row[4] == "1", profile.defaultHidden(AppKind.LEANBACK), row.toString())
             assertEquals(row[5] == "1", profile.defaultHidden(AppKind.STANDARD), row.toString())
+        }
+    }
+
+    @Test
+    fun tileStyleOptionsMatchTheSharedTable() {
+        val options = HomeFont.entries.map { listOf("font", it.value, it.label, "0", "0") } +
+            TileCornerRadius.entries.map { listOf("radius", it.value, it.label, it.outerDp.toString(), it.innerDp.toString()) } +
+            TileShadow.entries.map { listOf("shadow", it.value, it.label, it.restDp.toString(), it.focusDp.toString()) }
+        assertEquals(rows("tiles.tsv"), options)
+    }
+
+    @Test
+    fun sectionRulesMatchTheSharedTable() {
+        val declared = listOf(
+            HomeSection("watch", "Watch", emptyList()),
+            HomeSection("inputs", "Inputs", emptyList()),
+        )
+        for (row in rows("sections.tsv")) {
+            val kind = row[0]
+            val input = unescape(row[1])
+            val expected = row[2]
+            when (kind) {
+                "id" -> assertEquals(expected == "1", HomeSections.isValidSectionId(input), row.toString())
+                "title" -> {
+                    val status = when {
+                        !ProfileLabels.isPlainUnicode(input) -> "char"
+                        input.trim().isEmpty() -> "empty"
+                        input.trim().length > HomeSections.MAX_TITLE_LENGTH -> "long"
+                        else -> "ok"
+                    }
+                    assertEquals(expected, status, row.toString())
+                }
+                "startFocus" -> assertEquals(expected == "1", HomeSections.isValidStartFocus(input, declared), row.toString())
+            }
+        }
+    }
+
+    @Test
+    fun scheduleRulesMatchTheSharedTable() {
+        for (row in rows("schedule.tsv")) {
+            when (row[0]) {
+                "time" -> assertEquals(row[2].toInt(), AppearanceSchedule.parseTime(row[1]) ?: -1, row.toString())
+                "overlap" -> {
+                    val windows = row[1].split(';').mapIndexed { idx, spec ->
+                        val (daysPart, rangePart) = spec.split('@')
+                        val (fromStr, toStr) = rangePart.split('-')
+                        val days = if (daysPart == "all") {
+                            ScheduleDay.ALL
+                        } else {
+                            daysPart.split(',').map { ScheduleDay.of(it)!! }.toSet()
+                        }
+                        ScheduleWindow(
+                            id = "w$idx",
+                            days = days,
+                            fromMinutes = AppearanceSchedule.parseTime(fromStr)!!,
+                            toMinutes = AppearanceSchedule.parseTime(toStr)!!,
+                            set = SchedulePatch(colorMode = HomeColorMode.LIGHT),
+                        )
+                    }
+                    assertEquals(row[2] == "1", AppearanceSchedule.hasOverlap(windows), row.toString())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun itemThumbnailRulesMatchTheSharedTable() {
+        for (row in rows("items.tsv")) {
+            when (row[0]) {
+                "source" -> {
+                    val kind = when (ThumbnailRules.parseSource(row[1])) {
+                        is ThumbnailSource.RepoAsset -> "repo"
+                        is ThumbnailSource.LanUrl -> "lan"
+                        is ThumbnailSource.LocalAsset -> "local"
+                        null -> "invalid"
+                    }
+                    assertEquals(row[2], kind, row.toString())
+                }
+                "bg" -> assertEquals(row[2] == "1", ThumbnailRules.isValidBackground(row[1]), row.toString())
+            }
+        }
+    }
+
+    @Test
+    fun headerRulesMatchTheSharedTable() {
+        for (row in rows("header.tsv")) {
+            val kind = row[0]
+            val raw = unescape(row[1])
+            val expectedStatus = row[2]
+            val expectedValue = if (row[3] == "-") null else unescape(row[3])
+            val maxLen = if (kind == "title") HomeHeader.MAX_TITLE_LENGTH else HomeHeader.MAX_SUBTITLE_LENGTH
+            val sanitized = if (kind == "title") HomeHeader.sanitizeTitle(raw) else HomeHeader.sanitizeSubtitle(raw)
+            val status = when {
+                !ProfileLabels.isPlainUnicode(raw) -> "char"
+                raw.trim().isEmpty() -> "empty"
+                raw.trim().length > maxLen -> "long"
+                else -> "ok"
+            }
+            assertEquals(expectedStatus, status, row.toString())
+            assertEquals(expectedValue, sanitized, row.toString())
         }
     }
 }

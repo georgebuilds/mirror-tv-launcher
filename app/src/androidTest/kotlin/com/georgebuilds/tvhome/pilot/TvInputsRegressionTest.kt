@@ -16,6 +16,7 @@ import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.ItemConfig
 import com.georgebuilds.tvhome.core.TvInputPort
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -176,54 +177,55 @@ class TvInputsRegressionTest {
         }
     }
 
-    @Test fun layoutProfileValidatesV3LabelsAndInputIdsAndOmitsEmptyLabels() = withIsolatedStore { isolated ->
-        // v1 and v2 reject input: IDs and labels with dedicated message
-        val v1v2Rejects = listOf(
-            """{"version":1,"order":["$hdmi1Key"]}""",
-            """{"version":2,"order":["$hdmi1Key"]}""",
-            """{"version":1,"order":[],"labels":{"$appA":"X"}}""",
-            """{"version":2,"order":[],"labels":{"$appA":"X"}}""",
+    @Test fun layoutProfileValidatesV1ItemLabelsAndInputIdsAndOmitsEmptyItems() = withIsolatedStore { isolated ->
+        // Non-1 versions and retired flat top-level labels are rejected in unified v1.
+        val versionRejects = listOf(
+            """{"version":2,"home":{"order":["$hdmi1Key"]}}""",
+            """{"version":3,"home":{"order":["$hdmi1Key"]}}""",
         )
-        for (json in v1v2Rejects) {
+        for (json in versionRejects) {
             val err = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
-            assertEquals(json, "TV inputs and custom labels require v3.", err?.message)
+            assertEquals(json, "Expected profile version 1.", err?.message)
         }
+        assertTrue(runCatching { LayoutProfile.read("""{"version":1,"labels":{"$appA":"X"}}""".byteInputStream()) }.isFailure)
 
-        // Malformed v3 labels and input IDs
+        // Malformed v1 items labels and input IDs
         val malformed = listOf(
-            """{"version":3,"order":[],"labels":null}""",
-            """{"version":3,"order":[],"labels":[]}""",
-            """{"version":3,"order":[],"labels":{"bad":"PS5"}}""",
-            """{"version":3,"order":[],"labels":{"input:":"PS5"}}""",
-            """{"version":3,"order":[],"labels":{"input:bad space":"PS5"}}""",
-            """{"version":3,"order":[],"labels":{"$hdmi1Key":"   "}}""",
-            """{"version":3,"order":[],"labels":{"$hdmi1Key":"${"A".repeat(33)}"}}""",
-            """{"version":3,"order":[],"labels":{"$hdmi1Key":"PS5\nX"}}""",
-            """{"version":3,"order":[],"labels":{"$hdmi1Key":"A","$hdmi1Key":"B"}}""",
-            """{"version":3,"order":[],"labels":{"$hdmi1Key":123}}""",
-            """{"version":3,"order":[],"labels":{"$hdmi1Key":"A"},"labels":{"$hdmi2Key":"B"}}""",
+            """{"version":1,"items":null}""",
+            """{"version":1,"items":[]}""",
+            """{"version":1,"items":{"bad":{"label":"PS5"}}}""",
+            """{"version":1,"items":{"input:":{"label":"PS5"}}}""",
+            """{"version":1,"items":{"input:bad space":{"label":"PS5"}}}""",
+            """{"version":1,"items":{"$hdmi1Key":{"label":"   "}}}""",
+            """{"version":1,"items":{"$hdmi1Key":{"label":"${"A".repeat(33)}"}}}""",
+            """{"version":1,"items":{"$hdmi1Key":{"label":"PS5\nX"}}}""",
+            """{"version":1,"items":{"$hdmi1Key":{"label":"A"},"$hdmi1Key":{"label":"B"}}}""",
+            """{"version":1,"items":{"$hdmi1Key":{"label":123}}}""",
+            """{"version":1,"items":{"$hdmi1Key":{"label":"A"}},"items":{"$hdmi2Key":{"label":"B"}}}""",
         )
         for (json in malformed) {
             assertTrue(json, runCatching { LayoutProfile.read(json.byteInputStream()) }.isFailure)
         }
 
-        // Trim canonicalization & empty labels omission on export
-        val trimmed = LayoutProfile.read("""{"version":3,"order":["$hdmi1Key"],"labels":{"$hdmi1Key":"  PS5  ","$absentInputKey":"Retro"}}""".byteInputStream())
+        // Trim canonicalization & empty items omission on export
+        val trimmed = LayoutProfile.read(
+            """{"version":1,"home":{"order":["$hdmi1Key"]},"items":{"$hdmi1Key":{"label":"  PS5  "},"$absentInputKey":{"label":"Retro"}}}""".byteInputStream(),
+        )
         val proposed = trimmed.propose(HomeProfile(), listOf(hdmi1Key, appA))
         assertEquals(mapOf(hdmi1Key to "PS5", absentInputKey to "Retro"), proposed.labels)
         assertEquals(LayoutStore.Result.SAVED, isolated.apply(HomeProfile(), proposed))
         assertEquals(proposed, isolated.active())
 
-        val exportedWithLabels = JSONObject(LayoutProfile.encode(proposed).toString(Charsets.UTF_8))
-        assertTrue(exportedWithLabels.has("labels"))
-        assertEquals("PS5", exportedWithLabels.getJSONObject("labels").getString(hdmi1Key))
-        assertEquals("Retro", exportedWithLabels.getJSONObject("labels").getString(absentInputKey))
+        val exportedWithItems = JSONObject(LayoutProfile.encode(proposed).toString(Charsets.UTF_8))
+        assertTrue(exportedWithItems.has("items"))
+        assertEquals("PS5", exportedWithItems.getJSONObject("items").getJSONObject(hdmi1Key).getString("label"))
+        assertEquals("Retro", exportedWithItems.getJSONObject("items").getJSONObject(absentInputKey).getString("label"))
 
-        val emptyLabels = LayoutProfile.read("""{"version":3,"order":[],"labels":{}}""".byteInputStream())
+        val emptyItems = LayoutProfile.read("""{"version":1,"home":{"order":[]},"items":{}}""".byteInputStream())
             .propose(proposed, listOf(hdmi1Key, appA))
-        assertEquals(emptyMap<String, String>(), emptyLabels.labels)
-        val exportedEmpty = JSONObject(LayoutProfile.encode(emptyLabels).toString(Charsets.UTF_8))
-        assertFalse("Empty labels must be omitted on canonical export", exportedEmpty.has("labels"))
+        assertEquals(emptyMap<String, String>(), emptyItems.labels)
+        val exportedEmpty = JSONObject(LayoutProfile.encode(emptyItems).toString(Charsets.UTF_8))
+        assertFalse("Empty items must be omitted on canonical export", exportedEmpty.has("items"))
     }
 
     @Test fun proposalDescriptionFormatsCustomLabelDiffsAndUnavailableInputs() {
@@ -250,12 +252,19 @@ class TvInputsRegressionTest {
         val current = HomeProfile(
             order = listOf(appA, hdmi1Key, tunerKey),
             hidden = setOf(absentInputKey),
-            labels = mapOf(tunerKey to "Old Tuner", "input:com.oem/.Old/HW9" to "Gone"),
+            items = mapOf(
+                tunerKey to ItemConfig(label = "Old Tuner"),
+                "input:com.oem/.Old/HW9" to ItemConfig(label = "Gone"),
+            ),
         )
         val proposed = HomeProfile(
             order = listOf(hdmi1Key, tunerKey, appA),
             hidden = setOf("input:com.oem/.NewHidden/HW7"),
-            labels = mapOf(hdmi1Key to "PS5", tunerKey to "Antenna TV", absentInputKey to "Retro"),
+            items = mapOf(
+                hdmi1Key to ItemConfig(label = "PS5"),
+                tunerKey to ItemConfig(label = "Antenna TV"),
+                absentInputKey to ItemConfig(label = "Retro"),
+            ),
         )
         val proposal = ProfileScreen.Proposal(
             current = current,
@@ -300,7 +309,7 @@ class TvInputsRegressionTest {
         val hdmi2 = fixtureInput(hdmi2Raw, TvInputPort.TYPE_HDMI, "HDMI 2", passthrough = true)
         val source = MutableInputSource(listOf(hdmi1, hdmi2))
 
-        resetStore(HomeProfile(order = listOf(hdmi1Key, hdmi2Key), labels = mapOf(hdmi1Key to "PS5")))
+        resetStore(HomeProfile(order = listOf(hdmi1Key, hdmi2Key), items = mapOf(hdmi1Key to ItemConfig(label = "PS5"))))
         val home = openHome()
         try {
             var refreshBefore = 0

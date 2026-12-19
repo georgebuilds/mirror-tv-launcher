@@ -330,9 +330,9 @@ class LanTransferRegressionTest {
 
             // 5. Malformed JSON payloads return 400 and keep the session open for retry.
             for (badJson in listOf(
-                """{"version":5,"order":[]}""",
-                """{"version":2,"order":["example.tv/example.tv.First","example.tv/example.tv.First"]}""",
-                """{"ver\sion":1,"order":[]}""",
+                """{"version":2,"home":{"order":[]}}""",
+                """{"version":1,"home":{"order":["example.tv/example.tv.First","example.tv/example.tv.First"]}}""",
+                """{"ver\sion":1,"home":{"order":[]}}""",
             )) {
                 val (errStatus, errPair) = httpPost(
                     "$base/profile.json",
@@ -347,8 +347,8 @@ class LanTransferRegressionTest {
                 assertNotNull(listener.validationError.get())
             }
 
-            // 6. Valid POST triggers handoff (preserving v3 hidden field) and closes the listening socket immediately.
-            val editedJson = """{"version":3,"theme":"hearth","colorMode":"light","layout":"list","order":["example.tv/example.tv.Second","example.tv/example.tv.First"],"hidden":["example.tv/example.tv.First"]}"""
+            // 6. Valid POST triggers handoff (preserving unified v1 home.hidden field) and closes the listening socket immediately.
+            val editedJson = """{"version":1,"home":{"order":["example.tv/example.tv.Second","example.tv/example.tv.First"],"hidden":["example.tv/example.tv.First"]},"appearance":{"theme":"hearth","colorMode":"light","layout":"list"}}"""
             val (okStatus, okPair) = httpPost(
                 "$base/t/${creds.token}/profile.json",
                 editedJson,
@@ -394,7 +394,7 @@ class LanTransferRegressionTest {
         val pool = Executors.newFixedThreadPool(2)
         try {
             val url = "http://127.0.0.1:${server.port}/t/${creds.token}/profile.json"
-            val payload = """{"version":3,"theme":"glade","colorMode":"dark","layout":"grid","order":[]}"""
+            val payload = """{"version":1,"home":{"order":[]},"appearance":{"theme":"glade","colorMode":"dark","layout":"grid"}}"""
             val f1 = pool.submit<Int> { httpPost(url, payload, "application/json").first }
             val f2 = pool.submit<Int> { httpPost(url, payload, "application/json").first }
 
@@ -477,7 +477,7 @@ class LanTransferRegressionTest {
             parsed
         }
         try {
-            val payload = """{"version":3,"theme":"hearth","colorMode":"light","layout":"list","order":[]}"""
+            val payload = """{"version":1,"home":{"order":[]},"appearance":{"theme":"hearth","colorMode":"light","layout":"list"}}"""
             val raw = "POST /t/${creds.token}/profile.json HTTP/1.1\r\n" +
                 "Host: 127.0.0.1:${handoffServer.port}\r\n" +
                 "Content-Type: application/json\r\n" +
@@ -620,7 +620,7 @@ class LanTransferRegressionTest {
             val raw = bytes.toString(Charsets.UTF_8)
             bothParsing.countDown()
             assertTrue(bothParsing.await(5, TimeUnit.SECONDS))
-            if ("\"version\":5" in raw) {
+            if ("\"version\":2" in raw) {
                 assertTrue(allowInvalidThrow.await(5, TimeUnit.SECONDS))
             }
             LayoutProfile.read(ByteArrayInputStream(bytes))
@@ -628,8 +628,8 @@ class LanTransferRegressionTest {
         val pool = Executors.newFixedThreadPool(2)
         try {
             val url = "http://127.0.0.1:${server.port}/t/${creds.token}/profile.json"
-            val validPayload = """{"version":3,"theme":"glade","colorMode":"dark","layout":"grid","order":[]}"""
-            val invalidPayload = """{"version":5,"order":[]}"""
+            val validPayload = """{"version":1,"home":{"order":[]},"appearance":{"theme":"glade","colorMode":"dark","layout":"grid"}}"""
+            val invalidPayload = """{"version":2,"home":{"order":[]}}"""
 
             val validFuture = pool.submit<Int> { httpPost(url, validPayload, "application/json").first }
             val invalidFuture = pool.submit<Int> { httpPost(url, invalidPayload, "application/json").first }
@@ -685,22 +685,29 @@ class LanTransferRegressionTest {
             // What the editor sends back goes through the unchanged upload route and validator. The
             // Look and Screen rest tabs add the two optional fields only when they leave the default.
             val plain = LayoutProfile.read(ByteArrayInputStream(draft.toString().toByteArray()))
-            assertEquals(PanelPlacement.TOP, plain.appearance?.panelPlacement)
-            assertEquals(AmbientConfig.DEFAULT, plain.ambient)
-            draft.put("theme", "hearth").put("colorMode", "light").put("layout", "list")
-                .put("railPosition", "right").put("panelPlacement", "rail")
-                .put("ambient", JSONObject().put("idleMinutes", 10).put("showClock", true).put("showPanels", false))
-            draft.put("labels", JSONObject().put("example.tv/example.tv.First", "Films"))
+            assertEquals(PanelPlacement.TOP, plain.appearance.panelPlacement)
+            assertEquals(AmbientConfig.DEFAULT, plain.screenRest)
+            draft.put(
+                "appearance",
+                JSONObject()
+                    .put("theme", "hearth")
+                    .put("colorMode", "light")
+                    .put("layout", "list")
+                    .put("railPosition", "right")
+                    .put("panelPlacement", "rail"),
+            )
+            draft.put("screenRest", JSONObject().put("idleMinutes", 10).put("showClock", true).put("showPanels", false))
+            draft.put("items", JSONObject().put("example.tv/example.tv.First", JSONObject().put("label", "Films")))
             val (sendStatus, _) = httpPost("$base/profile.json", draft.toString(), "application/json")
             assertEquals(200, sendStatus)
             assertTrue(listener.receivedLatch.await(5, TimeUnit.SECONDS))
             val received = checkNotNull(listener.received.get())
-            assertEquals("Films", received.labels["example.tv/example.tv.First"])
+            assertEquals("Films", received.items["example.tv/example.tv.First"]?.label)
             assertEquals(
                 HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT, HomeLayout.LIST, RailPosition.RIGHT, PanelPlacement.RAIL),
                 received.appearance,
             )
-            assertEquals(AmbientConfig(idleMinutes = 10, showClock = true, showPanels = false), received.ambient)
+            assertEquals(AmbientConfig(idleMinutes = 10, showClock = true, showPanels = false), received.screenRest)
         } finally {
             server.close()
         }
@@ -795,7 +802,7 @@ class LanTransferRegressionTest {
             waitUi("ProfileScreen did not finish initial load") { !screen.isBusy }
             instrumentation.runOnMainSync {
                 screen.handleLanProfileReceived(
-                    ProfileImport(emptyList(), HomeAppearance(HomeTheme.HEARTH)),
+                    ProfileImport(order = emptyList(), appearance = HomeAppearance(HomeTheme.HEARTH)),
                     fromEditor = true,
                 )
             }

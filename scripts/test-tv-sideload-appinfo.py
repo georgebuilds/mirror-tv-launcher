@@ -74,7 +74,7 @@ def run():
         layout.restart()
         layout.profiles_menu()
         layout.export()
-        seed = {"version": 3, "order": [layout.ID_A, layout.ID_B], "hidden": []}
+        seed = {"version": 1, "home": {"order": [layout.ID_A, layout.ID_B], "hidden": []}}
         layout.push_profile(json.dumps(seed))
         layout.preview("sideload-00-seed", lambda s: any(f"1. {layout.A}" in t and f"2. {layout.B}" in t for t in s["visible"]))
         layout.applies()
@@ -130,8 +130,9 @@ def run():
         # First seed it at slot 2 right after fixture A so one LEFT move deterministically puts it before fixture A.
         layout.profiles_menu()
         exported_promoted = layout.export()
-        assert exported_promoted.get("shown") == [SIDELOAD_ID], exported_promoted
-        reseed = dict(exported_promoted, order=[layout.ID_A, SIDELOAD_ID, layout.ID_B])
+        assert exported_promoted.get("home", {}).get("shown") == [SIDELOAD_ID], exported_promoted
+        reseed = json.loads(json.dumps(exported_promoted))
+        reseed.setdefault("home", {})["order"] = [layout.ID_A, SIDELOAD_ID, layout.ID_B]
         layout.push_profile(json.dumps(reseed, indent=2))
         layout.preview(
             "sideload-07-order-seed",
@@ -162,9 +163,10 @@ def run():
         # 6. Export v3 JSON -> verify shown array -> import JSON omitting shown -> verify diff Review -> Apply -> Undo restores slot!
         layout.profiles_menu()
         exported = layout.export()
-        assert exported.get("shown") == [SIDELOAD_ID], exported
-        assert exported["order"].index(SIDELOAD_ID) < exported["order"].index(layout.ID_A), exported
-        without_shown = {k: v for k, v in exported.items() if k != "shown"}
+        assert exported.get("home", {}).get("shown") == [SIDELOAD_ID], exported
+        assert exported["home"]["order"].index(SIDELOAD_ID) < exported["home"]["order"].index(layout.ID_A), exported
+        without_shown = json.loads(json.dumps(exported))
+        without_shown.get("home", {}).pop("shown", None)
         layout.push_profile(json.dumps(without_shown, indent=2))
         layout.preview(
             "sideload-13-omit-shown-preview",

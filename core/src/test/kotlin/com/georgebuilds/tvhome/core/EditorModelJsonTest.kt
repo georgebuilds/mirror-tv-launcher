@@ -31,32 +31,28 @@ class EditorModelJsonTest {
                 EditorEntry("c.d/.E", "Weather", "Weather", EditorEntryKind.STANDARD),
                 EditorEntry("input:hdmi/1", "HDMI 1", "HDMI 1", EditorEntryKind.INPUT, badge = "HDMI 1"),
             ),
-            baseJson = """{"version":3,"order":[]}""",
+            baseJson = """{"version":1,"home":{"order":[]}}""",
             palettes = mapOf("lumen-light" to tokens),
         )
-        assertEquals(
-            """{"entries":[""" +
-                """{"id":"a.b/.C","name":"Films \"HD\"","tvName":"Movies","kind":"app","badge":null},""" +
-                """{"id":"c.d/.E","name":"Weather","tvName":"Weather","kind":"standard","badge":null},""" +
-                """{"id":"input:hdmi/1","name":"HDMI 1","tvName":"HDMI 1","kind":"input","badge":"HDMI 1"}],""" +
-                """"base":{"version":3,"order":[]},""" +
-                """"palettes":{"lumen-light":{"isDark":false,"bg":"#1","surface":"#2","art":"#3","border":"#4",""" +
-                """"text":"#5","secondary":"#6","ring":"#7","accentDeep":"#8","accentText":"#9","success":"#a",""" +
-                """"warning":"#b","danger":"#b"}},""" +
-                """"limits":{"pageSize":6,"columns":{"grid":3,"list":1},"labelLength":32,"labelCount":256},""" +
-                """"carried":null,""" +
-                """"session":{"remainingMs":300000,"capMs":1200000,"devices":0}}""",
-            EditorModelJson.encode(model, session(), 0L),
-        )
+        val encoded = EditorModelJson.encode(model, session(), 0L)
+        assertTrue(encoded.contains(""""entries":[{"id":"a.b/.C","name":"Films \"HD\"","tvName":"Movies","kind":"app","badge":null},"""))
+        assertTrue(encoded.contains(""""base":{"version":1,"home":{"order":[]}}"""))
+        assertTrue(encoded.contains(""""palettes":{"lumen-light":{"isDark":false,"bg":"#1","surface":"#2","art":"#3","border":"#4","text":"#5","secondary":"#6","ring":"#7","accentDeep":"#8","accentText":"#9","success":"#a","warning":"#b","danger":"#b"}}"""))
+        assertTrue(encoded.contains(""""pageSize":6,"columns":{"grid":3,"list":1},"labelLength":32,"labelCount":256"""))
+        assertTrue(encoded.contains(""""maxSections":8,"sectionTitleLength":24,"maxScheduleWindows":6,"maxThumbnails":64,"thumbnailMaxBytes":524288,"thumbnailWidth":480,"thumbnailHeight":270"""))
+        assertTrue(encoded.contains(""""fonts":[{"value":"system","label":"System"}"""))
+        assertTrue(encoded.contains(""""tileRadii":[{"value":"sharp","label":"Sharp","outerDp":0,"innerDp":0}"""))
+        assertTrue(encoded.contains(""""tileShadows":[{"value":"none","label":"None","restDp":0,"focusDp":0}"""))
+        assertTrue(encoded.contains(""""carried":null,"session":{"remainingMs":300000,"capMs":1200000,"devices":0}"""))
     }
 
     @Test
     fun carriesADraftOrSaysThatTheTvChanged() {
         val model = EditorModel(emptyList(), "{}", emptyMap())
-        val draft = model.copy(carried = EditorCarried("""{"version":3}""", tvChanged = false))
+        val draft = model.copy(carried = EditorCarried("""{"version":1}""", tvChanged = false))
         assertTrue(
             EditorModelJson.encode(draft, session(), 0L)
-                .contains(""""carried":{"draft":{"version":3},"tvChanged":false}"""),
+                .contains(""""carried":{"draft":{"version":1},"tvChanged":false}"""),
         )
         val changed = model.copy(carried = EditorCarried(null, tvChanged = true))
         assertTrue(

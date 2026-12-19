@@ -308,4 +308,50 @@ class LanTransferEditorRoutesTest {
             assertFalse(serialized.contains(secretSentinel), "Response leaked secret sentinel: $serialized")
         }
     }
+
+    @Test
+    fun thumbnailRoutesEnforceAuthMethodContentTypeSizeAndHexId() {
+        val session = newSession()
+        val imgHeaders = mapOf(
+            "origin" to "http://$host",
+            "sec-fetch-site" to "same-origin",
+            "content-type" to "image/webp",
+            "content-length" to "1024",
+        )
+        val read = assertIs<RouteAction.ReadThumbnailBody>(
+            route(session, "POST", "/t/${creds.token}/thumbnail", nowMs = 50_000L, headers = imgHeaders),
+        )
+        assertEquals(BodyFraming.CONTENT_LENGTH, read.framing)
+        assertEquals(1024, read.contentLength)
+        assertFalse(read.expectContinue)
+        assertEquals(350_000L, session.expiresAtMs)
+
+        // Accepts image/png and image/jpeg too; rejects others, wrong methods, oversized, bad token.
+        assertIs<RouteAction.ReadThumbnailBody>(
+            route(session, "POST", "/t/${creds.token}/thumbnail", headers = imgHeaders + ("content-type" to "image/png")),
+        )
+        assertIs<RouteAction.ReadThumbnailBody>(
+            route(session, "POST", "/t/${creds.token}/thumbnail", headers = imgHeaders + ("content-type" to "image/jpeg")),
+        )
+        assertEquals(405, respond(route(session, "GET", "/t/${creds.token}/thumbnail")).response.status)
+        assertEquals(415, respond(route(session, "POST", "/t/${creds.token}/thumbnail", headers = imgHeaders + ("content-type" to "image/gif"))).response.status)
+        assertEquals(
+            413,
+            respond(route(session, "POST", "/t/${creds.token}/thumbnail", headers = imgHeaders + ("content-length" to (LanTransferHttp.MAX_THUMBNAIL_BODY_BYTES + 1).toString()))).response.status,
+        )
+        assertEquals(403, respond(route(session, "POST", "/t/wrong/thumbnail", headers = imgHeaders)).response.status)
+
+        val validId = "0123456789abcdef0123456789abcdef"
+        assertEquals(RouteAction.SendThumbnail(validId), route(session, "GET", "/t/${creds.token}/thumbnail/$validId"))
+        assertEquals(405, respond(route(session, "POST", "/t/${creds.token}/thumbnail/$validId")).response.status)
+        assertEquals(403, respond(route(session, "GET", "/t/wrong/thumbnail/$validId")).response.status)
+        // Invalid IDs fail as unknown token subpath (strike).
+        assertEquals(403, respond(route(session, "GET", "/t/${creds.token}/thumbnail/short")).response.status)
+        assertEquals(403, respond(route(session, "GET", "/t/${creds.token}/thumbnail/ZZZZZZZZZZZZZZZZ")).response.status)
+
+        val thumbResp = LanTransferHttp.thumbnailResponse(byteArrayOf(1, 2, 3))
+        assertEquals(200, thumbResp.status)
+        assertEquals("image/webp", thumbResp.contentType)
+        assertEquals(3, thumbResp.body.size)
+    }
 }

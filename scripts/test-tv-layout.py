@@ -58,6 +58,10 @@ PROFILE_ORDER = [
     "Edit on your phone",
     "Theme",
     "Mode",
+    "Font",
+    "Tile corners",
+    "Tile shadow",
+    "Tile labels",
     "Rest screen now",
     "Ambient timer",
     "Ambient display",
@@ -71,7 +75,7 @@ PROFILE_ORDER = [
 
 
 def seek_profile_action(label):
-    for _ in range(20):
+    for _ in range(25):
         rows, selected = tv.wait_for(
             profile_rows,
             lambda state: state[1] is not None and bool(state[0]),
@@ -146,7 +150,7 @@ def reorder():
     restart()
     profiles_menu()
     export()  # Create the transfer folder through the same action used on a TV.
-    push_profile(json.dumps({"version": 1, "order": [ID_A, ID_B]}))
+    push_profile(json.dumps({"version": 1, "home": {"order": [ID_A, ID_B]}}))
     preview("legacy-order-seed", lambda s: any(f"1. {A}" in line for line in s["visible"]))
     applies()
     tv.wait_for(tv.resumed_activity, lambda a: a == PILOT_ACTIVITY, "legacy file applied")
@@ -242,10 +246,14 @@ def profiles():
     before = export()
     (EVIDENCE / "layout-export.json").write_text(json.dumps(before, indent=2) + "\n")
     saved = pull("shared_prefs/layout.xml")
-    ids = before["order"]
+    ids = before["home"]["order"]
     assert ids.index(ID_B) < ids.index(ID_A)
     missing = "com.example.absent/com.example.absent.Entry"
-    edited = {"version": 3, "railPosition": "right", "order": [ID_A, ID_B, missing], "theme": "warm-paper", "layout": "list"}
+    edited = {
+        "version": 1,
+        "home": {"order": [ID_A, ID_B, missing]},
+        "appearance": {"theme": "hearth", "colorMode": "light", "layout": "list", "railPosition": "right"},
+    }
     content = json.dumps(edited, indent=2)
     (EVIDENCE / "layout-edited.json").write_text(content + "\n")
     push_profile(content)
@@ -286,14 +294,15 @@ def profiles():
     capture("mirror-hearth-light-list")
     profiles_menu(columns=1)
     after = export()
-    assert after["order"] == [ID_A, ID_B, missing] + [i for i in ids if i not in (ID_A, ID_B)]
-    assert (after["version"], after["theme"], after["colorMode"], after["layout"]) == (3, "hearth", "light", "list")
-    assert after["railPosition"] == "right"
+    assert after["home"]["order"] == [ID_A, ID_B, missing] + [i for i in ids if i not in (ID_A, ID_B)]
+    app_after = after["appearance"]
+    assert (after["version"], app_after["theme"], app_after["colorMode"], app_after["layout"]) == (1, "hearth", "light", "list")
+    assert app_after["railPosition"] == "right"
     applied = pull("shared_prefs/layout.xml")
-    for name, bad in [("truncated", '{"version":1,"order":['),
-                      ("version", '{"version":5,"order":[]}'),
-                      ("bad-escape", r'{"ver\sion":1,"order":[]}'),
-                      ("duplicate", json.dumps({"version": 1, "order": [ID_A, ID_A]}))]:
+    for name, bad in [("truncated", '{"version":1,"home":{"order":['),
+                      ("version", '{"version":5,"home":{"order":[]}}'),
+                      ("bad-escape", r'{"ver\sion":1,"home":{"order":[]}}'),
+                      ("duplicate", json.dumps({"version": 1, "home": {"order": [ID_A, ID_A]}}))]:
         push_profile(bad)
         choose("Preview transfer file")
         profile_case("invalid-" + name, lambda s: any(t.startswith("Profile error:") for t in s["visible"]))
@@ -349,9 +358,10 @@ def profiles():
     profile_case("23-mode-light", lambda s: "Mode set to Light." in s["visible"] and "Light" in s["visible"])
     capture("mirror-profile-hearth-light")
     quick_exported = export()
-    assert (quick_exported["theme"], quick_exported["colorMode"]) == ("hearth", "light"), quick_exported
+    assert (quick_exported["appearance"]["theme"], quick_exported["appearance"]["colorMode"]) == ("hearth", "light"), quick_exported
 
-    glade_dark = dict(quick_exported, theme="glade", colorMode="dark")
+    glade_dark = json.loads(json.dumps(quick_exported))
+    glade_dark["appearance"].update({"theme": "glade", "colorMode": "dark"})
     push_profile(json.dumps(glade_dark, indent=2))
     preview("24-diff-preview", lambda s: any(
         "Theme: Hearth -> Glade" in t and "Mode: Light -> Dark" in t and "Unchanged:" in t
@@ -365,7 +375,7 @@ def profiles():
     tv.wait_for(tv.resumed_activity, lambda a: a == PILOT_ACTIVITY, "undid glade dark to hearth light")
     profiles_menu()
     restored_quick = export()
-    assert (restored_quick["theme"], restored_quick["colorMode"]) == ("hearth", "light"), restored_quick
+    assert (restored_quick["appearance"]["theme"], restored_quick["appearance"]["colorMode"]) == ("hearth", "light"), restored_quick
     assert not has_profile_action("Undo last change")
 
     # Return to default Lumen Dark so subsequent test suites start cleanly.

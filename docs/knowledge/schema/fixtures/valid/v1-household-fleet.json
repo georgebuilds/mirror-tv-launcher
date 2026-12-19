@@ -1,0 +1,176 @@
+{
+  "$schema": "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json",
+  "version": 1,
+  "meta": {
+    "name": "fernandez-household",
+    "revision": "2026-12-19.1",
+    "source": "git:georgebuilds/home-config"
+  },
+  "home": {
+    "header": {
+      "title": "Mirror",
+      "showTitle": true,
+      "showSubtitle": true
+    },
+    "sections": [
+      {
+        "id": "watch",
+        "title": "Watch",
+        "showLabels": false,
+        "items": [
+          "pkg:org.jellyfin.androidtv",
+          "pkg:com.plexapp.android",
+          "pkg:com.google.android.youtube.tv",
+          "pkg:com.netflix.ninja"
+        ]
+      },
+      {
+        "id": "inputs",
+        "title": "Inputs",
+        "showLabels": true,
+        "items": [
+          "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW1",
+          "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW2"
+        ]
+      }
+    ],
+    "startFocus": "section:watch",
+    "hidden": [
+      "pkg:com.android.vending"
+    ],
+    "newApps": {
+      "tv": "hide",
+      "standard": "hide",
+      "position": "end"
+    }
+  },
+  "items": {
+    "pkg:org.jellyfin.androidtv": {
+      "label": "Jellyfin",
+      "thumbnail": "assets/jellyfin.webp"
+    },
+    "pkg:com.plexapp.android": {
+      "thumbnail": {
+        "source": "assets/plex-mark.png",
+        "fit": "contain",
+        "background": "#141A2A"
+      }
+    },
+    "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW1": {
+      "label": "HDMI 1"
+    }
+  },
+  "appearance": {
+    "theme": "lumen",
+    "colorMode": "dark",
+    "layout": "grid",
+    "railPosition": "left",
+    "panelPlacement": "top",
+    "font": "atkinson",
+    "tiles": {
+      "radius": "rounded",
+      "shadow": "subtle",
+      "showLabels": true
+    }
+  },
+  "screenRest": {
+    "idleMinutes": 15,
+    "showClock": true,
+    "showPanels": true
+  },
+  "schedule": [
+    {
+      "id": "daytime",
+      "from": "07:00",
+      "to": "18:30",
+      "set": {
+        "colorMode": "light"
+      }
+    },
+    {
+      "id": "overnight",
+      "from": "23:00",
+      "to": "06:00",
+      "set": {
+        "screenRest": {
+          "idleMinutes": 5,
+          "showClock": false,
+          "showPanels": false
+        }
+      }
+    }
+  ],
+  "devices": [
+    {
+      "id": "office",
+      "match": {
+        "tvName": "office",
+        "deviceCodename": "lushan"
+      },
+      "set": {
+        "home": {
+          "startFocus": "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW1",
+          "header": {
+            "title": "Office TV",
+            "showSubtitle": false
+          }
+        },
+        "items": {
+          "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW1": {
+            "label": "Desk Mac"
+          }
+        },
+        "appearance": {
+          "railPosition": "right",
+          "panelPlacement": "rail",
+          "font": "plex-mono"
+        },
+        "panels": [
+          {
+            "id": "office-agenda",
+            "title": "Today",
+            "template": "agenda",
+            "source": "http://192.168.50.20:8080/agenda.json",
+            "refreshSeconds": 60
+          }
+        ],
+        "screenRest": {
+          "idleMinutes": 10
+        }
+      }
+    },
+    {
+      "id": "jamie",
+      "match": {
+        "tvName": "jamie",
+        "deviceCodename": "keoneae"
+      },
+      "set": {
+        "home": {
+          "startFocus": null,
+          "header": {
+            "title": null,
+            "subtitle": null,
+            "showTitle": false
+          }
+        },
+        "items": {
+          "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW2": {
+            "label": "Switch"
+          },
+          "pkg:com.plexapp.android": {
+            "thumbnail": null
+          }
+        },
+        "appearance": {
+          "theme": "hearth",
+          "tiles": {
+            "radius": "soft",
+            "shadow": "medium"
+          }
+        },
+        "panels": []
+      }
+    }
+  ]
+}

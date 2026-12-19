@@ -5,7 +5,9 @@ import android.util.JsonToken
 import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelTemplate
+import com.georgebuilds.tvhome.core.ProfileLabels
 import com.georgebuilds.tvhome.core.RemoteUrlPolicy
+import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 
@@ -63,6 +65,24 @@ internal object PanelJson {
             panels += HookPanel(id, title, template, source(obj.getValue("source")), interval)
         }
         reader.endArray()
+        return panels
+    }
+
+    fun readStoredPanels(array: JSONArray): List<HookPanel> {
+        val panels = mutableListOf<HookPanel>()
+        for (i in 0 until array.length()) {
+            require(panels.size < 2) { "Use at most two panels." }
+            val obj = array.getJSONObject(i)
+            val id = obj.getString("id")
+            require(id.matches(idPattern) && panels.none { it.id == id })
+            val interval = obj.getInt("refreshSeconds")
+            require(interval in 30..900)
+            val title = obj.getString("title")
+            require(title.isNotBlank() && title.length <= 32 && ProfileLabels.isPlainUnicode(title))
+            val template = PanelTemplate.entries.firstOrNull { it.value == obj.getString("template") }
+                ?: throw IllegalArgumentException("Unknown panel template.")
+            panels += HookPanel(id, title, template, source(obj.getString("source")), interval)
+        }
         return panels
     }
 

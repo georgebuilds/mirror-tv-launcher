@@ -263,30 +263,23 @@ class AmbientDesignTest {
         assertEquals(KeyDisposition.PASS_TO_HOME, controller.onTouchWake(isDown = true, isUpOrCancel = false))
     }
 
-    @Test fun profileImportCarriesAmbientInV3AndResetsInV1AndV2() {
+    @Test fun profileImportCarriesScreenRestOrResetsToDefault() {
         val active = HomeProfile(
             order = listOf("a", "b"),
-            ambient = AmbientConfig(idleMinutes = 15, showClock = false, showPanels = false),
+            screenRest = AmbientConfig(idleMinutes = 15, showClock = false, showPanels = false),
         )
-        val v1 = ProfileImport(
-            order = listOf("b", "a"),
-            appearance = null,
-            ambient = AmbientConfig(idleMinutes = 10),
-        ).propose(active, listOf("a", "b"))
-        assertEquals(AmbientConfig.DEFAULT, v1.ambient)
-
-        val v2Default = ProfileImport(
+        val defaultImport = ProfileImport(
             order = listOf("a", "b"),
             appearance = HomeAppearance(HomeTheme.HEARTH),
         ).propose(active, listOf("a", "b"))
-        assertEquals(AmbientConfig.DEFAULT, v2Default.ambient)
+        assertEquals(AmbientConfig.DEFAULT, defaultImport.screenRest)
 
-        val customAmbient = AmbientConfig(idleMinutes = 10, showClock = true, showPanels = false)
-        val v3 = ProfileImport(
+        val customRest = AmbientConfig(idleMinutes = 10, showClock = true, showPanels = false)
+        val customImport = ProfileImport(
             order = listOf("a", "b"),
             appearance = HomeAppearance(HomeTheme.GLADE),
-            ambient = customAmbient,
+            screenRest = customRest,
         ).propose(active, listOf("a", "b"))
-        assertEquals(customAmbient, v3.ambient)
+        assertEquals(customRest, customImport.screenRest)
     }
 }

@@ -253,7 +253,7 @@ else{send.disabled=false;show(false,'TV rejected profile (HTTP '+r.status+'): '+
 <h2>Send a profile file</h2>
 <label class="drop" id="drop" for="file">
 <strong>Choose a JSON file or drop it here</strong>
-Up to 512 KiB · UTF-8 JSON (v1, v2, or v3)
+Up to 512 KiB · UTF-8 JSON (v1)
 <input id="file" type="file" accept=".json,application/json">
 </label>
 <textarea id="json" rows="7" spellcheck="false" aria-label="Layout JSON" placeholder="Or paste layout JSON here..."></textarea>

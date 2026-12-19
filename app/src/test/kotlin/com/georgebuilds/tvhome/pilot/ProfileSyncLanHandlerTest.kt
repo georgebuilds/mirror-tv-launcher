@@ -3,12 +3,14 @@ package com.georgebuilds.tvhome.pilot
 import com.georgebuilds.tvhome.core.DeviceIdentity
 import com.georgebuilds.tvhome.core.DeviceMatch
 import com.georgebuilds.tvhome.core.DeviceOverlay
+import com.georgebuilds.tvhome.core.FieldPatch
 import com.georgebuilds.tvhome.core.FleetDocument
 import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.ItemPatch
 import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.ProfileMeta
 import com.georgebuilds.tvhome.core.ProfilePatch
@@ -57,7 +59,7 @@ class ProfileSyncLanHandlerTest {
     private val officeIdentity = DeviceIdentity(tvName = "office", deviceCodename = "lushan")
     private val localOverride = ProfilePatch(
         theme = HomeTheme.HEARTH,
-        labels = mapOf("pkg:tv.example.movies" to "Cinema"),
+        items = mapOf("pkg:tv.example.movies" to ItemPatch(label = FieldPatch.Set("Cinema"))),
     )
     private val githubSource = GitHubSource("georgebuilds", "home-config", "main", "fleet.json")
 
@@ -132,7 +134,7 @@ class ProfileSyncLanHandlerTest {
         assertEquals("office", thisTv.getString("matchedOverlay"))
 
         val unsynced = obj.getJSONArray("unsyncedKeys")
-        assertEquals(listOf("Labels", "Theme"), List(unsynced.length()) { unsynced.getString(it) })
+        assertEquals(listOf("Item details", "Theme"), List(unsynced.length()) { unsynced.getString(it) })
         assertFalse(obj.isNull("overlaySnippet"))
     }
 
@@ -532,7 +534,8 @@ class ProfileSyncLanHandlerTest {
 
         val matchObj = snippetObj.getJSONObject("match")
         val setObj = snippetObj.getJSONObject("set")
-        val labelsObj = setObj.getJSONObject("labels")
+        val appearanceObj = setObj.getJSONObject("appearance")
+        val itemsObj = setObj.getJSONObject("items")
         val parsedOverlay = DeviceOverlay(
             id = snippetObj.getString("id"),
             match = DeviceMatch(
@@ -540,12 +543,13 @@ class ProfileSyncLanHandlerTest {
                 deviceCodename = matchObj.optString("deviceCodename").takeIf { it.isNotEmpty() },
             ),
             set = ProfilePatch(
-                theme = HomeTheme.entries.first { it.value == setObj.getString("theme") },
-                labels = buildMap {
-                    val keys = labelsObj.keys()
+                theme = HomeTheme.entries.first { it.value == appearanceObj.getString("theme") },
+                items = buildMap {
+                    val keys = itemsObj.keys()
                     while (keys.hasNext()) {
                         val k = keys.next()
-                        put(k, labelsObj.getString(k))
+                        val itemObj = itemsObj.getJSONObject(k)
+                        put(k, ItemPatch(label = FieldPatch.Set(itemObj.getString("label"))))
                     }
                 },
             ),

@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "meta": {},
+  "home": {
+    "order": [],
+    "hidden": [],
+    "shown": []
+  },
+  "appearance": {},
+  "panels": [],
+  "screenRest": {},
+  "schedule": [],
+  "devices": [
+    {
+      "id": "room-1",
+      "match": {
+        "tvName": "room-1"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-2",
+      "match": {
+        "tvName": "room-2"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-3",
+      "match": {
+        "tvName": "room-3"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-4",
+      "match": {
+        "tvName": "room-4"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-5",
+      "match": {
+        "tvName": "room-5"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-6",
+      "match": {
+        "tvName": "room-6"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-7",
+      "match": {
+        "tvName": "room-7"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-8",
+      "match": {
+        "tvName": "room-8"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    }
+  ]
+}

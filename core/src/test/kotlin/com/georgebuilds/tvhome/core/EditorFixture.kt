@@ -83,17 +83,20 @@ private fun headersOf(response: HttpResponse): Map<String, String> =
         // The fixture server frames its own responses.
         .filterKeys { it != "Content-Length" && it != "Connection" }
 
-/** The version 3 fields the TV writes for a profile without labels, panels or rest settings. */
+/** The unified v1 fields the TV writes for a profile without items, panels, sections, or rest settings. */
 private fun profileJson(profile: HomeProfile): String = JsonText.encode(
     mapOf(
-        "version" to 3,
-        "order" to profile.order,
-        "hidden" to profile.hidden.sorted(),
-        "shown" to profile.shown.sorted(),
-        "theme" to profile.appearance.theme.value,
-        "colorMode" to profile.appearance.colorMode.value,
-        "layout" to profile.appearance.layout.value,
-        "railPosition" to profile.appearance.railPosition.value,
-        "panels" to emptyList<Any>(),
+        "version" to CANONICAL_PROFILE_VERSION,
+        "home" to mapOf(
+            "order" to profile.order,
+            "hidden" to profile.hidden.sorted(),
+            "shown" to profile.shown.sorted(),
+        ),
+        "appearance" to mapOf(
+            "theme" to profile.appearance.theme.value,
+            "colorMode" to profile.appearance.colorMode.value,
+            "layout" to profile.appearance.layout.value,
+            "railPosition" to profile.appearance.railPosition.value,
+        ),
     ),
 )

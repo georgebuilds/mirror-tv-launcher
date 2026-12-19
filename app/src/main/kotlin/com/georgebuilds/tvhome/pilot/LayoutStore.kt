@@ -8,9 +8,10 @@ import com.georgebuilds.tvhome.core.FleetDocument
 import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.HomeSection
 import com.georgebuilds.tvhome.core.ProfileKey
 import com.georgebuilds.tvhome.core.ProfilePatch
-import com.georgebuilds.tvhome.core.ProfileVersion
+import com.georgebuilds.tvhome.core.ScreenRestPatch
 import com.georgebuilds.tvhome.core.profilesync.StageReason
 import com.georgebuilds.tvhome.core.profilesync.SyncLedger
 import com.georgebuilds.tvhome.core.profilesync.Validators
@@ -78,7 +79,7 @@ internal data class StagedRemote(
     val fetchedAt: Long,
     val reason: StageReason,
     val conflicts: Set<ProfileKey>,
-    val conflictingLabelKeys: Set<String> = emptySet(),
+    val conflictingItemKeys: Set<String> = emptySet(),
     val sourceIdentity: String,
 )
 
@@ -108,7 +109,7 @@ internal class LayoutStore(
         }
     }
 
-    private data class Snapshot(val active: StoredSlot, val undo: UndoEntry?)
+    internal data class Snapshot(val active: StoredSlot, val undo: UndoEntry?)
 
     private data class SyncCommitPatch(
         val applied: AppliedRemote? = null,
@@ -131,6 +132,7 @@ internal class LayoutStore(
     internal companion object {
         const val PROFILE_V2 = "profiles_v2"
         const val PROFILE_V3 = "profiles_v3"
+        const val PROFILE_V4 = "profiles_v4"
         const val KEY_SYNC_APPLIED = "sync/applied"
         const val KEY_SYNC_VALIDATORS = "sync/validators"
         const val KEY_SYNC_DISMISSED = "sync/dismissed"
@@ -144,6 +146,91 @@ internal class LayoutStore(
             KEY_SYNC_STAGED,
         )
         private val lock = Any()
+
+        internal fun slotJson(slot: StoredSlot): JSONObject = JSONObject()
+            .put("document", LayoutProfile.document(slot.document))
+            .put("override", LayoutProfile.patchDocument(slot.override))
+
+        internal fun readSlot(obj: JSONObject): StoredSlot = StoredSlot(
+            document = LayoutProfile.readStoredDocument(obj.getJSONObject("document")),
+            override = obj.optJSONObject("override")?.let(LayoutProfile::readStoredPatch) ?: ProfilePatch.EMPTY,
+        )
+
+        internal fun undoJson(undo: UndoEntry): JSONObject = slotJson(undo.slot).apply {
+            if (undo.restoreTvName) {
+                put("restoreTvName", true)
+                undo.previousTvName?.let { put("tvName", it) }
+            }
+        }
+
+        internal fun readUndo(obj: JSONObject): UndoEntry {
+            val restoreTvName = obj.optBoolean("restoreTvName", false)
+            val previousTvName = if (restoreTvName && obj.has("tvName") && !obj.isNull("tvName")) {
+                obj.getString("tvName").takeIf(FleetProfile::isValidDeviceId)
+            } else {
+                null
+            }
+            return UndoEntry(
+                slot = readSlot(obj),
+                restoreTvName = restoreTvName,
+                previousTvName = previousTvName,
+            )
+        }
+
+        internal fun decodeStoredRoot(doc: JSONObject): Snapshot? {
+            val activeObj = doc.optJSONObject("active") ?: return null
+            val activeSlot = runCatching { readSlot(activeObj) }.getOrNull() ?: return null
+            val undoEntry = doc.optJSONObject("undo")?.let { undoObj ->
+                runCatching { readUndo(undoObj) }.getOrNull()
+            }
+            return Snapshot(active = activeSlot, undo = undoEntry)
+        }
+
+        internal fun encodeSnapshot(snapshot: Snapshot): String =
+            JSONObject().put("active", slotJson(snapshot.active)).apply {
+                snapshot.undo?.let { put("undo", undoJson(it)) }
+            }.toString()
+
+        internal fun readOrMigrate(
+            readKey: (String) -> String?,
+            commitV4: (String) -> Boolean,
+            removeLegacyKeys: () -> Boolean,
+        ): Snapshot {
+            val rawV4 = readKey(PROFILE_V4)
+            if (rawV4 != null) {
+                val parsed = runCatching { JSONObject(rawV4) }.getOrNull()
+                val snapshot = parsed?.let(::decodeStoredRoot)
+                if (snapshot != null) return snapshot
+            }
+            val rawV3 = readKey(PROFILE_V3)
+            if (rawV3 != null) {
+                val migrated = runCatching { LegacyV3StorageMigrator.migrateV3Root(rawV3) }.getOrNull()
+                val snapshot = migrated?.let(::decodeStoredRoot)
+                if (snapshot != null) {
+                    val committed = runCatching { commitV4(encodeSnapshot(snapshot)) }.getOrDefault(false)
+                    if (committed) {
+                        runCatching { removeLegacyKeys() }
+                    }
+                    return snapshot
+                }
+            }
+            val rawV2 = readKey(PROFILE_V2)
+            if (rawV2 != null) {
+                val migrated = runCatching { LegacyV3StorageMigrator.migrateV2Root(rawV2) }.getOrNull()
+                val snapshot = migrated?.let(::decodeStoredRoot)
+                if (snapshot != null) {
+                    val committed = runCatching { commitV4(encodeSnapshot(snapshot)) }.getOrDefault(false)
+                    if (committed) {
+                        runCatching { removeLegacyKeys() }
+                    }
+                    return snapshot
+                }
+            }
+            return Snapshot(
+                active = StoredSlot(FleetDocument(base = HomeProfile())),
+                undo = null,
+            )
+        }
     }
 
     private fun <T> transaction(block: () -> T): T {
@@ -151,79 +238,26 @@ internal class LayoutStore(
         return synchronized(lock, block)
     }
 
-    private fun legacyOrder(key: String): List<String> {
-        val array = JSONArray(prefs.getString(key, "[]"))
-        return List(array.length(), array::getString)
-    }
-
-    private fun slotJson(slot: StoredSlot): JSONObject = JSONObject()
-        .put("document", LayoutProfile.document(slot.document))
-        .put("override", LayoutProfile.patchDocument(slot.override))
-
-    private fun readSlot(obj: JSONObject): StoredSlot = StoredSlot(
-        document = LayoutProfile.readStoredDocument(obj.getJSONObject("document")),
-        override = obj.optJSONObject("override")?.let(LayoutProfile::readStoredPatch) ?: ProfilePatch.EMPTY,
+    private fun read(): Snapshot = readOrMigrate(
+        readKey = { key -> prefs.getString(key, null) },
+        commitV4 = { payload ->
+            prefs.edit()
+                .putString(PROFILE_V4, payload)
+                .remove(KEY_SYNC_STAGED)
+                .remove(KEY_SYNC_VALIDATORS)
+                .commit()
+        },
+        removeLegacyKeys = {
+            prefs.edit()
+                .remove(PROFILE_V3)
+                .remove(PROFILE_V2)
+                .commit()
+        },
     )
-
-    private fun undoJson(undo: UndoEntry): JSONObject = slotJson(undo.slot).apply {
-        if (undo.restoreTvName) {
-            put("restoreTvName", true)
-            undo.previousTvName?.let { put("tvName", it) }
-        }
-    }
-
-    private fun readUndo(obj: JSONObject): UndoEntry {
-        val restoreTvName = obj.optBoolean("restoreTvName", false)
-        val previousTvName = if (restoreTvName && obj.has("tvName") && !obj.isNull("tvName")) {
-            obj.getString("tvName").takeIf(FleetProfile::isValidDeviceId)
-        } else {
-            null
-        }
-        return UndoEntry(
-            slot = readSlot(obj),
-            restoreTvName = restoreTvName,
-            previousTvName = previousTvName,
-        )
-    }
-
-    private fun read(): Snapshot {
-        val rawV3 = prefs.getString(PROFILE_V3, null)
-        if (rawV3 != null) {
-            val doc = JSONObject(rawV3)
-            return Snapshot(
-                active = readSlot(doc.getJSONObject("active")),
-                undo = doc.optJSONObject("undo")?.let(::readUndo),
-            )
-        }
-        val rawV2 = prefs.getString(PROFILE_V2, null)
-        if (rawV2 != null) {
-            val doc = JSONObject(rawV2)
-            val migrated = Snapshot(
-                active = StoredSlot(FleetDocument(base = LayoutProfile.readStored(doc.getJSONObject("active")))),
-                undo = doc.optJSONObject("undo")?.let {
-                    UndoEntry(StoredSlot(FleetDocument(base = LayoutProfile.readStored(it))))
-                },
-            )
-            // One-way migration from profiles_v2 when profiles_v3 is absent.
-            val payload = JSONObject().put("active", slotJson(migrated.active))
-            migrated.undo?.let { payload.put("undo", undoJson(it)) }
-            runCatching { prefs.edit().putString(PROFILE_V3, payload.toString()).commit() }
-            return migrated
-        }
-        return Snapshot(
-            active = StoredSlot(FleetDocument(base = HomeProfile(legacyOrder("order")))),
-            undo = if (prefs.contains("undo")) {
-                UndoEntry(StoredSlot(FleetDocument(base = HomeProfile(legacyOrder("undo")))))
-            } else {
-                null
-            },
-        )
-    }
 
     data class PanelScope(
         val profile: HomeProfile,
         val revision: String,
-        val documentVersion: Int = ProfileVersion.V3,
     )
     data class CachedFeed(val saved: Long, val json: String)
 
@@ -233,7 +267,6 @@ internal class LayoutStore(
         PanelScope(
             profile = slot.effective(identity),
             revision = prefs.getString("revision", "").orEmpty(),
-            documentVersion = ProfileVersion.lowest(slot.document),
         )
     }
 
@@ -254,24 +287,19 @@ internal class LayoutStore(
 
     private fun write(
         next: Snapshot,
-        identity: DeviceIdentity,
+        @Suppress("UNUSED_PARAMETER") identity: DeviceIdentity,
         syncPatch: SyncCommitPatch = SyncCommitPatch(),
     ): Boolean {
         val old = prefs.all.filterKeys {
-            it == PROFILE_V3 ||
-                it == PROFILE_V2 ||
+            it == PROFILE_V4 ||
                 it == "revision" ||
                 it.startsWith("panel/") ||
                 it.startsWith("sync/")
         }
-        val v3Doc = JSONObject().put("active", slotJson(next.active))
-        next.undo?.let { v3Doc.put("undo", undoJson(it)) }
-        // Keep mirroring the resolved effective profile to profiles_v2 during Beta for safe rollback.
-        val v2Doc = JSONObject().put("active", LayoutProfile.document(next.active.effective(identity)))
-        next.undo?.let { v2Doc.put("undo", LayoutProfile.document(it.effective(identity))) }
+        val v4Doc = JSONObject().put("active", slotJson(next.active))
+        next.undo?.let { v4Doc.put("undo", undoJson(it)) }
         val editor = prefs.edit()
-            .putString(PROFILE_V3, v3Doc.toString())
-            .putString(PROFILE_V2, v2Doc.toString())
+            .putString(PROFILE_V4, v4Doc.toString())
             .putString("revision", java.util.UUID.randomUUID().toString())
         old.keys.filter { it.startsWith("panel/") }.forEach(editor::remove)
         if (syncPatch.clearAllSync) {
@@ -287,7 +315,7 @@ internal class LayoutStore(
         }
         // SharedPreferences changes the process copy even if the disk write fails.
         runCatching {
-            val rollback = prefs.edit().remove(PROFILE_V3).remove(PROFILE_V2).remove("revision")
+            val rollback = prefs.edit().remove(PROFILE_V4).remove("revision")
             ALL_SYNC_KEYS.forEach(rollback::remove)
             old.forEach { (key, value) ->
                 if (value is String) rollback.putString(key, value)
@@ -563,8 +591,8 @@ internal class LayoutStore(
         put("fetchedAt", staged.fetchedAt)
         put("reason", staged.reason.value)
         put("conflicts", JSONArray(ProfileKey.entries.filter { it in staged.conflicts }.map { it.name }))
-        if (staged.conflictingLabelKeys.isNotEmpty()) {
-            put("conflictingLabelKeys", JSONArray(staged.conflictingLabelKeys.sorted()))
+        if (staged.conflictingItemKeys.isNotEmpty()) {
+            put("conflictingItemKeys", JSONArray(staged.conflictingItemKeys.sorted()))
         }
         put("sourceIdentity", staged.sourceIdentity)
     }.toString()
@@ -586,12 +614,12 @@ internal class LayoutStore(
                 ProfileKey.entries.firstOrNull { it.name == name }?.let(conflicts::add)
             }
         }
-        val labelKeys = linkedSetOf<String>()
-        val labelArr = obj.optJSONArray("conflictingLabelKeys")
-        if (labelArr != null) {
-            for (i in 0 until labelArr.length()) {
-                val key = labelArr.optString(i, "")
-                if (key.isNotEmpty()) labelKeys.add(key)
+        val itemKeys = linkedSetOf<String>()
+        val itemArr = obj.optJSONArray("conflictingItemKeys") ?: obj.optJSONArray("conflictingLabelKeys")
+        if (itemArr != null) {
+            for (i in 0 until itemArr.length()) {
+                val key = itemArr.optString(i, "")
+                if (key.isNotEmpty()) itemKeys.add(key)
             }
         }
         return StagedRemote(
@@ -599,7 +627,7 @@ internal class LayoutStore(
             fetchedAt = obj.optLong("fetchedAt", 0L).coerceAtLeast(0L),
             reason = reason,
             conflicts = conflicts,
-            conflictingLabelKeys = labelKeys,
+            conflictingItemKeys = itemKeys,
             sourceIdentity = sourceIdentity,
         )
     }
@@ -677,9 +705,23 @@ internal class LayoutStore(
         val currentEffective = current.active.effective(identity)
         when {
             expected != currentEffective -> Result.CHANGED
-            order == currentEffective.order -> Result.SAVED
+            order == currentEffective.order && currentEffective.sections.isEmpty() -> Result.SAVED
             else -> {
                 val nextSlot = applyCouchEdit(current.active, identity, ProfilePatch(order = order))
+                if (write(Snapshot(nextSlot, null), identity)) Result.SAVED else Result.FAILED
+            }
+        }
+    }
+
+    fun saveSections(expected: HomeProfile, sections: List<HomeSection>): Result = transaction {
+        val current = read()
+        val identity = identityPrefs.identity()
+        val currentEffective = current.active.effective(identity)
+        when {
+            expected != currentEffective -> Result.CHANGED
+            sections == currentEffective.sections -> Result.SAVED
+            else -> {
+                val nextSlot = applyCouchEdit(current.active, identity, ProfilePatch(sections = sections))
                 if (write(Snapshot(nextSlot, null), identity)) Result.SAVED else Result.FAILED
             }
         }
@@ -723,6 +765,10 @@ internal class LayoutStore(
             layout = appearance.layout.takeIf { it != currentEffective.appearance.layout },
             railPosition = appearance.railPosition.takeIf { it != currentEffective.appearance.railPosition },
             panelPlacement = appearance.panelPlacement.takeIf { it != currentEffective.appearance.panelPlacement },
+            font = appearance.font.takeIf { it != currentEffective.appearance.font },
+            tileRadius = appearance.tiles.radius.takeIf { it != currentEffective.appearance.tiles.radius },
+            tileShadow = appearance.tiles.shadow.takeIf { it != currentEffective.appearance.tiles.shadow },
+            tileLabels = appearance.tiles.showLabels.takeIf { it != currentEffective.appearance.tiles.showLabels },
         )
         val nextSlot = if (patch.isEmpty) current.active else applyCouchEdit(current.active, identity, patch)
         return when {
@@ -817,10 +863,15 @@ internal class LayoutStore(
         ambient: AmbientConfig,
         undoEntry: UndoEntry?,
     ): Result {
-        val nextSlot = if (ambient == currentEffective.ambient) {
+        val restPatch = ScreenRestPatch(
+            idleMinutes = ambient.idleMinutes.takeIf { it != currentEffective.screenRest.idleMinutes },
+            showClock = ambient.showClock.takeIf { it != currentEffective.screenRest.showClock },
+            showPanels = ambient.showPanels.takeIf { it != currentEffective.screenRest.showPanels },
+        )
+        val nextSlot = if (restPatch.isEmpty) {
             current.active
         } else {
-            applyCouchEdit(current.active, identity, ProfilePatch(ambient = ambient))
+            applyCouchEdit(current.active, identity, ProfilePatch(screenRest = restPatch))
         }
         return when {
             nextSlot == current.active && undoEntry == current.undo -> Result.SAVED

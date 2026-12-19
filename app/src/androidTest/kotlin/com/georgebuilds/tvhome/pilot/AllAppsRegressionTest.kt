@@ -34,8 +34,10 @@ class AllAppsRegressionTest {
     private val store get() = LayoutStore(context)
     private val fixtureA = "com.georgebuilds.tvhome.fixture/com.georgebuilds.tvhome.fixture.FixtureScreen"
     private val fixtureB = "com.georgebuilds.tvhome.fixture/com.georgebuilds.tvhome.fixture.SecondFixture"
+    private val fixturePkg = "pkg:com.georgebuilds.tvhome.fixture"
     private val hybridAlias = "com.georgebuilds.tvhome.fixture/com.georgebuilds.tvhome.fixture.HybridLauncherFixture"
     private val sideloadFixture = "com.georgebuilds.tvhome.sideloadfixture/com.georgebuilds.tvhome.sideloadfixture.SideloadFixtureScreen"
+    private val sideloadPkg = "pkg:com.georgebuilds.tvhome.sideloadfixture"
 
     private fun openHome(): HomeScreen = instrumentation.startActivitySync(
         Intent(context, HomeScreen::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -156,7 +158,8 @@ class AllAppsRegressionTest {
             waitOnUi("Hide announcement did not appear") {
                 screen.findViewById<TextView>(R.id.all_apps_status).text.toString().contains("hidden from Home.")
             }
-            assertTrue(fixtureA in store.active().hidden)
+            assertTrue(fixturePkg in store.active().hidden)
+            assertFalse(fixtureA in store.active().hidden)
 
             var refreshesBeforeReturn = 0
             instrumentation.runOnMainSync {
@@ -393,7 +396,7 @@ class AllAppsRegressionTest {
             }
             pressKey(allApps, KeyEvent.KEYCODE_DPAD_CENTER)
             waitOffUi("Sideload fixture was not promoted into shown") {
-                sideloadFixture in store.active().shown
+                sideloadPkg in store.active().shown && sideloadFixture !in store.active().shown
             }
             waitOnUi("Shown announcement did not appear") {
                 !allApps.isBusy && allApps.findViewById<TextView>(R.id.all_apps_status).text.toString().contains("shown on Home.")
@@ -407,7 +410,7 @@ class AllAppsRegressionTest {
             }
             pressKey(allApps, KeyEvent.KEYCODE_DPAD_CENTER)
             waitOffUi("Fixture A was not hidden in same visit") {
-                fixtureA in store.active().hidden && sideloadFixture in store.active().shown
+                fixtureA in store.active().hidden && sideloadPkg in store.active().shown
             }
             waitOnUi("All apps still busy after hiding fixtureA") { !allApps.isBusy }
             assertEquals(sessionStart, store.undoSnapshot())
@@ -537,11 +540,10 @@ class AllAppsRegressionTest {
         assertEquals("com.georgebuilds.tvhome.fixture", entryB.owningPackageName)
 
         // Deterministic alphabetical resolution against the dual-activity fixture package.
-        val fixturePkg = "pkg:com.georgebuilds.tvhome.fixture"
         val resolved = HomeProfile(order = listOf(fixturePkg)).resolvedKeys(catalog)
         assertEquals(fixtureA, resolved.canonical(fixturePkg))
-        assertEquals(fixturePkg, TargetResolver.preferredKey(fixtureA, resolved, 4))
-        assertEquals(fixtureB, TargetResolver.preferredKey(fixtureB, resolved, 4))
+        assertEquals(fixturePkg, TargetResolver.preferredKey(fixtureA, resolved))
+        assertEquals(fixtureB, TargetResolver.preferredKey(fixtureB, resolved))
 
         val newAppsHideTv = HomeProfile(
             order = listOf(fixtureB),

@@ -209,4 +209,15 @@
     <string name="profile_sync_connect_saved_offline">Profile Sync saved for %1$s. Current Home layout kept until a valid profile is fetched.</string>
     <string name="profile_sync_connect_fetch_failed">Could not fetch profile yet: %1$s Current Home layout will remain unchanged until a valid profile is fetched.</string>
     <string name="profile_sync_token_keystore_failed">This TV could not protect a token. Use a public repo or an unauthenticated LAN source.</string>
+    <string name="profile_sync_stage_thumbnails">External LAN thumbnail URLs changed in this update. Review before applying.</string>
+    <string name="profile_font">Font</string>
+    <string name="profile_tile_corners">Tile corners</string>
+    <string name="profile_tile_shadow">Tile shadow</string>
+    <string name="profile_tile_labels">Tile labels</string>
+    <string name="profile_tile_labels_show">Show</string>
+    <string name="profile_tile_labels_hide">Hide</string>
+    <string name="profile_scheduled_suffix">%1$s · scheduled until %2$s</string>
+    <string name="profile_schedule_paused_clock">Schedule paused · clock unset</string>
+    <string name="profile_schedule_override_notice">Saved as base. Active schedule overrides until %1$s.</string>
+    <string name="home_focused_tile_readout">%1$s · OK opens · Hold OK to move</string>
 </resources>

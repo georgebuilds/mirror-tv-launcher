@@ -1,0 +1,1555 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Config Reference · Mirror TV Launcher · George Builds</title>
+  <meta name="description" content="Complete schema-verified configuration reference for Mirror TV Launcher unified v1 profiles: sections, home.header, tile styling, fonts, custom thumbnails, schedules, and household device overlays.">
+  <meta name="author" content="George Fernandez">
+  <meta name="theme-color" content="#f8f5ed">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://georgebuilds.github.io/mirror-tv-launcher/docs/">
+
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="../favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="../favicon-16.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="../apple-touch-icon.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Geist:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;700&family=Literata:wght@400;700&display=swap">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="docs.css">
+  <script defer src="https://analytics.georgebuilds.com/b.js" data-site="rm7mk7"></script>
+</head>
+<body>
+  <a class="skip-link" href="#docs-main">Skip to reference content</a>
+
+  <header class="product-header">
+    <div class="header-row wrap">
+      <div class="lockup">
+        <a class="publisher" href="https://georgebuilds.com/" aria-label="George Builds">
+          <span class="compact" aria-hidden="true">gb</span><span class="expanded" aria-hidden="true">georgebuilds</span>
+        </a>
+        <span class="slash" aria-hidden="true">/</span>
+        <a class="product-word" href="../">mirror<span class="period">.</span></a>
+      </div>
+      <nav class="product-nav" aria-label="Mirror documentation navigation">
+        <a href="../">Overview</a>
+        <a class="nav-primary" href="./" aria-current="page">Config Docs</a>
+        <a href="../schema/mirror-profile.v1.json">v1 Schema JSON</a>
+        <a href="../llms.txt">llms.txt</a>
+        <a href="https://github.com/georgebuilds/mirror-tv-launcher">GitHub&nbsp;<span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="docs-shell">
+    <aside class="docs-sidebar" aria-label="Documentation table of contents">
+      <div class="search-box">
+        <label for="key-search" class="sr-only">Jump to config key</label>
+        <input id="key-search" class="search-input" type="search" placeholder="Jump to key (e.g. tiles.radius)" autocomplete="off">
+        <span class="search-kbd" aria-hidden="true">/</span>
+      </div>
+      <p class="search-status" id="search-status" aria-live="polite"></p>
+      <ul class="search-results" id="search-results"></ul>
+
+      <details class="mobile-toc">
+        <summary>On this page</summary>
+        <div class="toc-group" style="margin-top:10px">
+          <div class="toc-title">Guides</div>
+          <ul class="toc-list">
+            <li><a href="#quickstart">Quickstart &amp; $schema</a></li>
+            <li><a href="#examples">Progressive examples</a></li>
+            <li><a href="#key-reference">Complete key reference</a></li>
+            <li><a href="#styling-specimens">Visual styling specimens</a></li>
+            <li><a href="#custom-thumbnails">Custom thumbnails</a></li>
+            <li><a href="#schedules">Local-time schedules</a></li>
+            <li><a href="#overlays-sync">Overlays &amp; Profile Sync</a></li>
+            <li><a href="#migration-v4">Migration from v4</a></li>
+          </ul>
+        </div>
+      </details>
+
+      <nav class="desktop-toc-nav" aria-label="Section links">
+        <div class="toc-group">
+          <div class="toc-title">Guides</div>
+          <ul class="toc-list">
+            <li><a href="#quickstart">1. Quickstart &amp; $schema</a></li>
+            <li><a href="#examples">2. Progressive examples</a></li>
+            <li><a href="#key-reference">3. Complete key reference</a></li>
+            <li><a href="#styling-specimens">4. Visual styling specimens</a></li>
+            <li><a href="#custom-thumbnails">5. Custom thumbnails</a></li>
+            <li><a href="#schedules">6. Local-time schedules</a></li>
+            <li><a href="#overlays-sync">7. Overlays &amp; Profile Sync</a></li>
+            <li><a href="#migration-v4">8. Migration from v4</a></li>
+          </ul>
+        </div>
+        <div class="toc-group">
+          <div class="toc-title">Schema groups</div>
+          <ul class="toc-list">
+            <li><a href="#ref-top">Top-level &amp; Meta</a></li>
+            <li><a href="#ref-home">home</a></li>
+            <li><a href="#ref-items">items</a></li>
+            <li><a href="#ref-appearance">appearance</a></li>
+            <li><a href="#ref-panels">panels</a></li>
+            <li><a href="#ref-screenRest">screenRest</a></li>
+            <li><a href="#ref-schedule">schedule</a></li>
+            <li><a href="#ref-devices">devices</a></li>
+          </ul>
+        </div>
+      </nav>
+    </aside>
+
+    <main id="docs-main" class="docs-main">
+      <header class="docs-hero">
+        <p class="overline">Mirror TV Launcher <span class="pilot-pill">Schema v1</span></p>
+        <h1>Unified Configuration Reference<span class="period">.</span></h1>
+        <p class="lede">
+          Every property below is synchronized directly from <code>docs/knowledge/schema/mirror-profile.v1.json</code> in CI. Press <code>/</code> at any time to filter and jump to a key.
+        </p>
+      </header>
+
+      <section class="docs-section" id="quickstart">
+        <h2>1. Quickstart &amp; <code>$schema</code> IDE Setup</h2>
+        <p>
+          Add Mirror's published Draft 2020-12 <code>$schema</code> URL at the top of any JSON profile to get live autocomplete, enum hints, and inline validation in VS Code, Cursor, or CI. Mirror preserves <code>$schema</code> on export and never fetches it from the TV.
+        </p>
+        <div class="example-panel">
+          <div class="code-bar">
+            <span>Minimal valid v1 profile</span>
+            <a href="../schema/mirror-profile.v1.json" style="color:#e8b36a">mirror-profile.v1.json</a>
+          </div>
+          <pre class="code-block" data-validate-profile><code>{
+  "$schema": "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json",
+  "version": 1,
+  "home": {
+    "header": {
+      "title": "Living Room",
+      "showSubtitle": false
+    },
+    "order": [
+      "pkg:org.jellyfin.androidtv",
+      "pkg:com.google.android.youtube.tv"
+    ]
+  },
+  "appearance": {
+    "theme": "lumen",
+    "font": "atkinson",
+    "tiles": {
+      "radius": "rounded",
+      "shadow": "none",
+      "showLabels": true
+    }
+  }
+}</code></pre>
+        </div>
+        <div class="docs-callout">
+          <strong>Strict parser guardrails:</strong> Profile files are capped at <code>512 KiB</code> UTF-8. Duplicate keys, unknown fields, and credential-like key names (<code>token</code>, <code>pat</code>, <code>secret</code>, <code>password</code>, <code>apiKey</code>, <code>api_key</code>, <code>authorization</code>, <code>bearer</code>) are rejected everywhere.
+        </div>
+      </section>
+
+      <section class="docs-section" id="examples">
+        <h2>2. Progressive Examples</h2>
+        <p>
+          The overview page includes three interactive, CI-validated configurations you can copy as starting points:
+        </p>
+        <ul>
+          <li><strong>Minimal starter (~10 lines):</strong> <code>version: 1</code>, <code>home.order</code>, and <code>appearance.theme</code>. <a href="../#examples">View on overview</a>.</li>
+          <li><strong>Tailored single TV:</strong> <code>home.header</code>, titled <code>home.sections</code>, <code>startFocus</code>, bundled font, tile styling, custom thumbnails, and a daytime light-mode window.</li>
+          <li><strong>Two-TV household fleet:</strong> Shared base layout plus conditional <code>devices[]</code> overlays for <code>lushan</code> and <code>keoneae</code> with LAN panels and per-TV <code>items</code> merges.</li>
+        </ul>
+      </section>
+
+      <section class="docs-section" id="key-reference">
+        <h2>3. Complete Key Reference</h2>
+        <p>
+          All 68 schema keys grouped by domain. Each card records the JSON type, default value, overlay merge behavior, and whether it can be edited on the TV, phone LAN editor, or JSON file.
+        </p>
+        <div id="schema-reference-root">
+          <!-- BEGIN:SCHEMA_REFERENCE -->
+          <section class="ref-group" id="ref-top" data-ref-group="top">
+            <header class="ref-group-head">
+              <h3>Top-level &amp; Metadata</h3>
+              <p>File format marker, optional JSON Schema hint, and human-readable profile metadata.</p>
+            </header>
+            <div class="ref-cards">
+              <article class="ref-card" id="key-schema" data-key-path="$schema" data-search="$schema string  optional https:// url pointing editors such as vs code or cursor to mirror&#x27;s draft 2020-12 json schema. mirror preserves it on export and never fetches it over the network. document-level">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-schema"><code>$schema</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Document-level</span>
+                    <span class="badge badge-edit">JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Optional https:// URL pointing editors such as VS Code or Cursor to Mirror&#x27;s Draft 2020-12 JSON Schema. Mirror preserves it on export and never fetches it over the network.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>none</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>9..256 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;$schema&quot;: &quot;https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-version" data-key-path="version" data-search="version integer (1) 1 canonical unified profile format version. must be the exact integer 1. document-level">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-version"><code>version</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">integer (1)</span>
+                    <span class="badge badge-merge">Document-level</span>
+                    <span class="badge badge-edit">JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Canonical unified profile format version. Must be the exact integer 1.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>1 (required)</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>1</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>exact integer 1</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;version&quot;: 1</code></pre>
+              </article>
+              <article class="ref-card" id="key-meta" data-key-path="meta" data-search="meta object  optional human-readable profile identity displayed in preview diff headers and profile sync status. document-level">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-meta"><code>meta</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Document-level</span>
+                    <span class="badge badge-edit">JSON / Sync</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Optional human-readable profile identity displayed in Preview diff headers and Profile Sync status.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>omitted</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;meta&quot;: { &quot;name&quot;: &quot;household&quot;, &quot;revision&quot;: &quot;2026-12-19.1&quot; }</code></pre>
+              </article>
+              <article class="ref-card" id="key-meta-name" data-key-path="meta.name" data-search="meta.name string  short display name for this profile or household fleet (1 to 64 plain unicode characters). document-level">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-meta-name"><code>meta.name</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Document-level</span>
+                    <span class="badge badge-edit">JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Short display name for this profile or household fleet (1 to 64 plain Unicode characters).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>omitted</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..64 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;name&quot;: &quot;fernandez-household&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-meta-revision" data-key-path="meta.revision" data-search="meta.revision string  optional version tag or date revision string shown in sync status (1 to 64 plain unicode characters). document-level">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-meta-revision"><code>meta.revision</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Document-level</span>
+                    <span class="badge badge-edit">JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Optional version tag or date revision string shown in sync status (1 to 64 plain Unicode characters).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>omitted</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..64 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;revision&quot;: &quot;2026-12-19.1&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-meta-source" data-key-path="meta.source" data-search="meta.source string  optional provenance note or repository label (1 to 64 characters; embedded url credentials are rejected). document-level">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-meta-source"><code>meta.source</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Document-level</span>
+                    <span class="badge badge-edit">JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Optional provenance note or repository label (1 to 64 characters; embedded URL credentials are rejected).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>omitted</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..64 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;source&quot;: &quot;git:georgebuilds/home-config&quot;</code></pre>
+              </article>
+            </div>
+          </section>
+          <section class="ref-group" id="ref-home" data-ref-group="home">
+            <header class="ref-group-head">
+              <h3>Home Content &amp; Layout</h3>
+              <p>App order or titled sections, initial focus target, configurable header text, visibility lists, and new-app policy.</p>
+            </header>
+            <div class="ref-cards">
+              <article class="ref-card" id="key-home" data-key-path="home" data-search="home object  groups everything about what appears on home: flat order or titled sections, initial focus, top header text, hidden/shown overrides, and new-app policy. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home"><code>home</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Groups everything about what appears on Home: flat order or titled sections, initial focus, top header text, hidden/shown overrides, and new-app policy.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>empty object</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;home&quot;: { &quot;order&quot;: [&quot;pkg:org.jellyfin.androidtv&quot;] }</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-order" data-key-path="home.order" data-search="home.order array  ordered list of unique target ids (pkg:, component, or input:) for a flat home layout. mutually exclusive with home.sections; setting home.order in a device overlay clears inherited sections. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-order"><code>home.order</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">array</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Ordered list of unique target IDs (pkg:, component, or input:) for a flat Home layout. Mutually exclusive with home.sections; setting home.order in a device overlay clears inherited sections.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>[]</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>unique</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;order&quot;: [&quot;pkg:org.jellyfin.androidtv&quot;, &quot;input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW1&quot;]</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-sections" data-key-path="home.sections" data-search="home.sections array  up to 8 titled groups with explicit 6-tile page boundaries. mutually exclusive with home.order. empty sections are skipped on tvs without matching apps, and remaining visible apps appear under an implicit more section. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-sections"><code>home.sections</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">array</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Up to 8 titled groups with explicit 6-tile page boundaries. Mutually exclusive with home.order. Empty sections are skipped on TVs without matching apps, and remaining visible apps appear under an implicit More section.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>omitted</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..8 items</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;sections&quot;: [{ &quot;id&quot;: &quot;watch&quot;, &quot;title&quot;: &quot;Watch&quot;, &quot;items&quot;: [&quot;pkg:org.jellyfin.androidtv&quot;] }]</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-sections-id" data-key-path="home.sections[].id" data-search="home.sections[].id string  unique lowercase slug id for the section (1 to 32 characters). used by home.startfocus via section:&lt;id&gt;. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-sections-id"><code>home.sections[].id</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Unique lowercase slug ID for the section (1 to 32 characters). Used by home.startFocus via section:&lt;id&gt;.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..32 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;id&quot;: &quot;watch&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-sections-title" data-key-path="home.sections[].title" data-search="home.sections[].title string  heading rendered above the section tiles on home (1 to 24 plain unicode characters). multi-page sections automatically append a counter such as watch 1/2. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-sections-title"><code>home.sections[].title</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Heading rendered above the section tiles on Home (1 to 24 plain Unicode characters). Multi-page sections automatically append a counter such as Watch 1/2.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..24 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;title&quot;: &quot;Watch&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-sections-showlabels" data-key-path="home.sections[].showLabels" data-search="home.sections[].showlabels boolean  optional section-level override for grid tile label visibility. overrides appearance.tiles.showlabels and can be overridden per tile by items.&lt;id&gt;.showlabel. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-sections-showlabels"><code>home.sections[].showLabels</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">boolean</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Optional section-level override for Grid tile label visibility. Overrides appearance.tiles.showLabels and can be overridden per tile by items.&lt;id&gt;.showLabel.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>inherits appearance.tiles.showLabels</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;showLabels&quot;: false</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-sections-items" data-key-path="home.sections[].items" data-search="home.sections[].items array  ordered list of unique target ids inside this section. holding ok on a tv lets you drag tiles within or across sections. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-sections-items"><code>home.sections[].items</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">array</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Ordered list of unique target IDs inside this section. Holding OK on a TV lets you drag tiles within or across sections.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>unique</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;items&quot;: [&quot;pkg:org.jellyfin.androidtv&quot;, &quot;pkg:com.plexapp.android&quot;]</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-startfocus" data-key-path="home.startFocus" data-search="home.startfocus string  initial focused tile or section (section:&lt;id&gt;) on cold start and home button press. returning from an app with back preserves the app you launched. set to null in a device overlay to clear. replaces base (null clears)">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-startfocus"><code>home.startFocus</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Replaces base (null clears)</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Initial focused tile or section (section:&lt;id&gt;) on cold start and Home button press. Returning from an app with Back preserves the app you launched. Set to null in a device overlay to clear.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>first visible tile</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;startFocus&quot;: &quot;section:watch&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-header" data-key-path="home.header" data-search="home.header object  optional top header text and visibility on home. merged field-by-field in device overlays so a room tv can set a custom title without changing visibility flags. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-header"><code>home.header</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Optional top header text and visibility on Home. Merged field-by-field in device overlays so a room TV can set a custom title without changing visibility flags.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>Mirror + remote hint</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;header&quot;: { &quot;title&quot;: &quot;Living Room&quot;, &quot;showSubtitle&quot;: false }</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-header-title" data-key-path="home.header.title" data-search="home.header.title string  custom headline text rendered at the top of home (1 to 40 plain unicode characters). omit or set to null in a device overlay to restore &quot;mirror&quot;. field merge (null clears)">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-header-title"><code>home.header.title</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Field merge (null clears)</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Custom headline text rendered at the top of Home (1 to 40 plain Unicode characters). Omit or set to null in a device overlay to restore &quot;Mirror&quot;.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;Mirror&quot;</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..40 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;title&quot;: &quot;Living Room&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-header-showtitle" data-key-path="home.header.showTitle" data-search="home.header.showtitle boolean  shows or hides the top headline text on home. when both showtitle and showsubtitle are false, the header collapses cleanly while idle. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-header-showtitle"><code>home.header.showTitle</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">boolean</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Shows or hides the top headline text on Home. When both showTitle and showSubtitle are false, the header collapses cleanly while idle.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>true</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;showTitle&quot;: false</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-header-subtitle" data-key-path="home.header.subtitle" data-search="home.header.subtitle string  custom resting subtitle line below the title (1 to 96 plain unicode characters). omit or set to null in a device overlay to restore the default remote hint. field merge (null clears)">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-header-subtitle"><code>home.header.subtitle</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Field merge (null clears)</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Custom resting subtitle line below the title (1 to 96 plain Unicode characters). Omit or set to null in a device overlay to restore the default remote hint.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>stock remote instructions</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..96 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;subtitle&quot;: &quot;Press OK to open · Hold OK to reorder&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-header-showsubtitle" data-key-path="home.header.showSubtitle" data-search="home.header.showsubtitle boolean  shows or hides the resting subtitle line on home. transient interaction status (moving, saving, errors) and the focused-tile readout when tile labels are hidden still display whenever active. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-header-showsubtitle"><code>home.header.showSubtitle</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">boolean</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Shows or hides the resting subtitle line on Home. Transient interaction status (Moving, Saving, errors) and the focused-tile readout when tile labels are hidden still display whenever active.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>true</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;showSubtitle&quot;: false</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-hidden" data-key-path="home.hidden" data-search="home.hidden array  unique target ids explicitly hidden from home (still reachable from all apps). cannot overlap with home.shown or conflict across pkg: and component targets for the same package. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-hidden"><code>home.hidden</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">array</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Unique target IDs explicitly hidden from Home (still reachable from All Apps). Cannot overlap with home.shown or conflict across pkg: and component targets for the same package.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>[]</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>unique</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;hidden&quot;: [&quot;pkg:com.android.vending&quot;]</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-shown" data-key-path="home.shown" data-search="home.shown array  unique app target ids (pkg: or component) explicitly shown on home even when home.newapps hides that category by default. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-shown"><code>home.shown</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">array</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Unique app target IDs (pkg: or component) explicitly shown on Home even when home.newApps hides that category by default.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>[]</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>unique</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;shown&quot;: [&quot;pkg:com.sideloaded.tool&quot;]</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-newapps" data-key-path="home.newApps" data-search="home.newapps object  controls visibility and placement of installed apps not explicitly listed in home.order, home.sections, home.hidden, or home.shown. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-newapps"><code>home.newApps</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Controls visibility and placement of installed apps not explicitly listed in home.order, home.sections, home.hidden, or home.shown.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>{ tv: &quot;show&quot;, standard: &quot;hide&quot;, position: &quot;end&quot; }</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;newApps&quot;: { &quot;tv&quot;: &quot;hide&quot;, &quot;standard&quot;: &quot;hide&quot;, &quot;position&quot;: &quot;end&quot; }</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-newapps-tv" data-key-path="home.newApps.tv" data-search="home.newapps.tv string enum show hide default visibility for newly installed android tv (leanback) apps not named elsewhere in the profile. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-newapps-tv"><code>home.newApps.tv</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Default visibility for newly installed Android TV (leanback) apps not named elsewhere in the profile.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;show&quot;</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>show</code> <code>hide</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;tv&quot;: &quot;hide&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-newapps-standard" data-key-path="home.newApps.standard" data-search="home.newapps.standard string enum show hide default visibility for newly installed standard/sideloaded apps not named elsewhere in the profile. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-newapps-standard"><code>home.newApps.standard</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Default visibility for newly installed standard/sideloaded apps not named elsewhere in the profile.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;hide&quot;</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>show</code> <code>hide</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;standard&quot;: &quot;hide&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-home-newapps-position" data-key-path="home.newApps.position" data-search="home.newapps.position string enum end start places unlisted visible apps (or the implicit more section when home.sections is used) at the start or end of home. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-home-newapps-position"><code>home.newApps.position</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Places unlisted visible apps (or the implicit More section when home.sections is used) at the start or end of Home.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;end&quot;</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>end</code> <code>start</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;position&quot;: &quot;end&quot;</code></pre>
+              </article>
+            </div>
+          </section>
+          <section class="ref-group" id="ref-items" data-ref-group="items">
+            <header class="ref-group-head">
+              <h3>Per-Item Customizations</h3>
+              <p>Custom labels, custom thumbnails, and per-tile Grid label visibility keyed by target ID.</p>
+            </header>
+            <div class="ref-cards">
+              <article class="ref-card" id="key-items" data-key-path="items" data-search="items object  map of target id to per-item customizations (at most 256 entries, at most 64 thumbnails). device overlays merge by target key and by individual field; setting an entry or field to null clears the inherited value. key + field merge (null clears)">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-items"><code>items</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Key + field merge (null clears)</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Map of target ID to per-item customizations (at most 256 entries, at most 64 thumbnails). Device overlays merge by target key and by individual field; setting an entry or field to null clears the inherited value.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>{}</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>max 256 keys</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;items&quot;: { &quot;pkg:org.jellyfin.androidtv&quot;: { &quot;label&quot;: &quot;Jellyfin&quot;, &quot;thumbnail&quot;: &quot;assets/jellyfin.webp&quot; } }</code></pre>
+              </article>
+              <article class="ref-card" id="key-items-targetid-label" data-key-path="items.&lt;targetId&gt;.label" data-search="items.&lt;targetid&gt;.label string  custom display label for a single app or hardware input (1 to 32 plain unicode characters). exact component keys take precedence over pkg: keys. field merge (null clears)">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-items-targetid-label"><code>items.&lt;targetId&gt;.label</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Field merge (null clears)</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Custom display label for a single app or hardware input (1 to 32 plain Unicode characters). Exact component keys take precedence over pkg: keys.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>app or input default name</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..32 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;label&quot;: &quot;Apple TV&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-items-targetid-thumbnail" data-key-path="items.&lt;targetId&gt;.thumbnail" data-search="items.&lt;targetid&gt;.thumbnail object  custom 16:9 tile artwork as a shorthand source string or object with fit and background. supports repo-relative sync assets (assets/...), unauthenticated rfc 1918 lan image urls, and phone-uploaded local:&lt;sha256&gt; webp files. public https:// urls and data: uris are rejected. field merge (null clears)">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-items-targetid-thumbnail"><code>items.&lt;targetId&gt;.thumbnail</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Field merge (null clears)</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Custom 16:9 tile artwork as a shorthand source string or object with fit and background. Supports repo-relative sync assets (assets/...), unauthenticated RFC 1918 LAN image URLs, and phone-uploaded local:&lt;sha256&gt; WebP files. Public https:// URLs and data: URIs are rejected.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>stock app banner/icon</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;thumbnail&quot;: &quot;assets/jellyfin.webp&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-items-targetid-thumbnail-source" data-key-path="items.&lt;targetId&gt;.thumbnail.source" data-search="items.&lt;targetid&gt;.thumbnail.source string  asset path or reference (max 256 characters, static png/jpeg/webp up to 512 kib and 1920x1080, normalized on tv to &lt;=480x270 webp). field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-items-targetid-thumbnail-source"><code>items.&lt;targetId&gt;.thumbnail.source</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Asset path or reference (max 256 characters, static PNG/JPEG/WebP up to 512 KiB and 1920x1080, normalized on TV to &lt;=480x270 WebP).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required in object form</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;source&quot;: &quot;assets/plex-mark.png&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-items-targetid-thumbnail-fit" data-key-path="items.&lt;targetId&gt;.thumbnail.fit" data-search="items.&lt;targetid&gt;.thumbnail.fit string enum cover contain controls how custom art scales inside the tile frame: cover fills edge-to-edge (center crop) and contain centers transparent logos with 8dp inner padding. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-items-targetid-thumbnail-fit"><code>items.&lt;targetId&gt;.thumbnail.fit</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Controls how custom art scales inside the tile frame: cover fills edge-to-edge (center crop) and contain centers transparent logos with 8dp inner padding.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;cover&quot;</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>cover</code> <code>contain</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;fit&quot;: &quot;contain&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-items-targetid-thumbnail-background" data-key-path="items.&lt;targetId&gt;.thumbnail.background" data-search="items.&lt;targetid&gt;.thumbnail.background string  optional #rrggbb hex backdrop rendered behind transparent or contain custom thumbnails. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-items-targetid-thumbnail-background"><code>items.&lt;targetId&gt;.thumbnail.background</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Optional #RRGGBB hex backdrop rendered behind transparent or contain custom thumbnails.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>active theme art plate</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;background&quot;: &quot;#1F2640&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-items-targetid-showlabel" data-key-path="items.&lt;targetId&gt;.showLabel" data-search="items.&lt;targetid&gt;.showlabel boolean  highest-precedence grid label visibility override for one specific tile. always ignored in list layout where labels stay visible for legibility. field merge (null clears)">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-items-targetid-showlabel"><code>items.&lt;targetId&gt;.showLabel</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">boolean</span>
+                    <span class="badge badge-merge">Field merge (null clears)</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Highest-precedence Grid label visibility override for one specific tile. Always ignored in List layout where labels stay visible for legibility.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>inherits section or appearance.tiles.showLabels</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;showLabel&quot;: false</code></pre>
+              </article>
+            </div>
+          </section>
+          <section class="ref-group" id="ref-appearance" data-ref-group="appearance">
+            <header class="ref-group-head">
+              <h3>Appearance &amp; Tile Styling</h3>
+              <p>Color theme, dark/light polarity, Grid/List layout, rail/panel placement, typography, and tile corners, shadows, and labels.</p>
+            </header>
+            <div class="ref-cards">
+              <article class="ref-card" id="key-appearance" data-key-path="appearance" data-search="appearance object  groups visual theme, color polarity, layout, rail/panel placement, typography, and tile geometry. device overlays merge individual fields. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-appearance"><code>appearance</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Groups visual theme, color polarity, layout, rail/panel placement, typography, and tile geometry. Device overlays merge individual fields.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>Lumen Dark Grid</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;appearance&quot;: { &quot;theme&quot;: &quot;hearth&quot;, &quot;font&quot;: &quot;atkinson&quot; }</code></pre>
+              </article>
+              <article class="ref-card" id="key-appearance-theme" data-key-path="appearance.theme" data-search="appearance.theme string enum lumen hearth glade filament color palette applied across home, profile, and screen rest: lumen (cool slate-blue), hearth (warm terracotta-charcoal), glade (calm spruce-sage), or filament (utilitarian amber-ink). field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-appearance-theme"><code>appearance.theme</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Color palette applied across Home, Profile, and Screen Rest: lumen (cool slate-blue), hearth (warm terracotta-charcoal), glade (calm spruce-sage), or filament (utilitarian amber-ink).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;lumen&quot;</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>lumen</code> <code>hearth</code> <code>glade</code> <code>filament</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;theme&quot;: &quot;hearth&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-appearance-colormode" data-key-path="appearance.colorMode" data-search="appearance.colormode string enum dark light dark or light surface polarity. can also be switched automatically by local-time schedule windows. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-appearance-colormode"><code>appearance.colorMode</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Dark or light surface polarity. Can also be switched automatically by local-time schedule windows.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;dark&quot;</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>dark</code> <code>light</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;colorMode&quot;: &quot;light&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-appearance-layout" data-key-path="appearance.layout" data-search="appearance.layout string enum grid list home tile arrangement: 3x2 grid (6 tiles per page) or 1-column list (6 rows per page, always showing labels). field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-appearance-layout"><code>appearance.layout</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Home tile arrangement: 3x2 grid (6 tiles per page) or 1-column list (6 rows per page, always showing labels).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;grid&quot;</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>grid</code> <code>list</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;layout&quot;: &quot;grid&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-appearance-railposition" data-key-path="appearance.railPosition" data-search="appearance.railposition string enum left right places the utility rail (all apps, profile, settings) on the left or right edge of home. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-appearance-railposition"><code>appearance.railPosition</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Places the utility rail (All Apps, Profile, Settings) on the left or right edge of Home.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;left&quot;</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>left</code> <code>right</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;railPosition&quot;: &quot;right&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-appearance-panelplacement" data-key-path="appearance.panelPlacement" data-search="appearance.panelplacement string enum top rail renders configured read-only lan panels in a compact horizontal strip at the top or stacked inside the utility rail. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-appearance-panelplacement"><code>appearance.panelPlacement</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Renders configured read-only LAN panels in a compact horizontal strip at the top or stacked inside the utility rail.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;top&quot;</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>top</code> <code>rail</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;panelPlacement&quot;: &quot;rail&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-appearance-font" data-key-path="appearance.font" data-search="appearance.font string enum system atkinson inter literata plex-mono typography family applied to home, profile, and the screen rest clock: system (android roboto), atkinson (atkinson hyperlegible next), inter (inter), literata (literata), or plex-mono (ibm plex mono). bundled fonts use sil ofl 1.1 with tabular numerals. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-appearance-font"><code>appearance.font</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Typography family applied to Home, Profile, and the Screen Rest clock: system (Android Roboto), atkinson (Atkinson Hyperlegible Next), inter (Inter), literata (Literata), or plex-mono (IBM Plex Mono). Bundled fonts use SIL OFL 1.1 with tabular numerals.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;system&quot;</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>system</code> <code>atkinson</code> <code>inter</code> <code>literata</code> <code>plex-mono</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;font&quot;: &quot;atkinson&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-appearance-tiles" data-key-path="appearance.tiles" data-search="appearance.tiles object  visual styling for home app tiles. merged field-by-field in device overlays. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-appearance-tiles"><code>appearance.tiles</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Visual styling for Home app tiles. Merged field-by-field in device overlays.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>{ radius: &quot;rounded&quot;, shadow: &quot;none&quot;, showLabels: true }</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;tiles&quot;: { &quot;radius&quot;: &quot;soft&quot;, &quot;shadow&quot;: &quot;subtle&quot;, &quot;showLabels&quot;: true }</code></pre>
+              </article>
+              <article class="ref-card" id="key-appearance-tiles-radius" data-key-path="appearance.tiles.radius" data-search="appearance.tiles.radius string enum sharp subtle rounded soft large concentric outer/inner corner radius token for tiles: sharp (0/0dp), subtle (4/2dp), rounded (8/5dp), soft (14/10dp), or large (20/15dp). field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-appearance-tiles-radius"><code>appearance.tiles.radius</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Concentric outer/inner corner radius token for tiles: sharp (0/0dp), subtle (4/2dp), rounded (8/5dp), soft (14/10dp), or large (20/15dp).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;rounded&quot;</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>sharp</code> <code>subtle</code> <code>rounded</code> <code>soft</code> <code>large</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;radius&quot;: &quot;soft&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-appearance-tiles-shadow" data-key-path="appearance.tiles.shadow" data-search="appearance.tiles.shadow string enum none subtle medium deep hardware-accelerated gpu elevation shadow on tiles (rest/focused): none (0/0dp), subtle (2/6dp), medium (4/10dp), or deep (8/16dp), tinted on android 9+. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-appearance-tiles-shadow"><code>appearance.tiles.shadow</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Hardware-accelerated GPU elevation shadow on tiles (rest/focused): none (0/0dp), subtle (2/6dp), medium (4/10dp), or deep (8/16dp), tinted on Android 9+.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>&quot;none&quot;</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>none</code> <code>subtle</code> <code>medium</code> <code>deep</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;shadow&quot;: &quot;subtle&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-appearance-tiles-showlabels" data-key-path="appearance.tiles.showLabels" data-search="appearance.tiles.showlabels boolean  global default for showing text names below grid tiles. when hidden, artwork fills the tile and the focused item name appears in the top status bar. overridden by section showlabels and item showlabel. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-appearance-tiles-showlabels"><code>appearance.tiles.showLabels</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">boolean</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Global default for showing text names below Grid tiles. When hidden, artwork fills the tile and the focused item name appears in the top status bar. Overridden by section showLabels and item showLabel.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>true</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;showLabels&quot;: false</code></pre>
+              </article>
+            </div>
+          </section>
+          <section class="ref-group" id="ref-panels" data-ref-group="panels">
+            <header class="ref-group-head">
+              <h3>LAN Panels</h3>
+              <p>Up to two read-only local-network information panels polled over RFC 1918 IPv4.</p>
+            </header>
+            <div class="ref-cards">
+              <article class="ref-card" id="key-panels" data-key-path="panels" data-search="panels array  up to 2 opt-in read-only lan panels fetched directly over rfc 1918 ipv4 with zero redirects and proxy.no_proxy. changing panel urls via profile sync always stages a preview. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-panels"><code>panels</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">array</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Up to 2 opt-in read-only LAN panels fetched directly over RFC 1918 IPv4 with zero redirects and Proxy.NO_PROXY. Changing panel URLs via Profile Sync always stages a Preview.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>[]</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>0..2 items, unique</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;panels&quot;: [{ &quot;id&quot;: &quot;agenda&quot;, &quot;title&quot;: &quot;Today&quot;, &quot;template&quot;: &quot;agenda&quot;, &quot;source&quot;: &quot;http://192.168.50.20:8080/agenda.json&quot;, &quot;refreshSeconds&quot;: 60 }]</code></pre>
+              </article>
+              <article class="ref-card" id="key-panels-id" data-key-path="panels[].id" data-search="panels[].id string  unique lowercase slug identifier for the panel (1 to 32 characters). replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-panels-id"><code>panels[].id</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Unique lowercase slug identifier for the panel (1 to 32 characters).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..32 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;id&quot;: &quot;office-agenda&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-panels-title" data-key-path="panels[].title" data-search="panels[].title string  panel heading shown above its items (1 to 32 plain unicode characters). replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-panels-title"><code>panels[].title</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Panel heading shown above its items (1 to 32 plain Unicode characters).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..32 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;title&quot;: &quot;Today&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-panels-template" data-key-path="panels[].template" data-search="panels[].template string enum agenda chips rendering template for the json payload: agenda (timed schedule rows) or chips (compact status pills). replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-panels-template"><code>panels[].template</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Rendering template for the JSON payload: agenda (timed schedule rows) or chips (compact status pills).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>agenda</code> <code>chips</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;template&quot;: &quot;agenda&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-panels-source" data-key-path="panels[].source" data-search="panels[].source string  canonical rfc 1918 private ipv4 http(s) url (10.x, 172.16-31.x, 192.168.x) without userinfo, query string, or fragment. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-panels-source"><code>panels[].source</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Canonical RFC 1918 private IPv4 HTTP(S) URL (10.x, 172.16-31.x, 192.168.x) without userinfo, query string, or fragment.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>15..180 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;source&quot;: &quot;http://192.168.50.20:8080/agenda.json&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-panels-refreshseconds" data-key-path="panels[].refreshSeconds" data-search="panels[].refreshseconds integer  polling cadence in exact integer seconds between 30 and 900 while home or screen rest displays panels. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-panels-refreshseconds"><code>panels[].refreshSeconds</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">integer</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Polling cadence in exact integer seconds between 30 and 900 while Home or Screen Rest displays panels.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>30..900</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;refreshSeconds&quot;: 60</code></pre>
+              </article>
+            </div>
+          </section>
+          <section class="ref-group" id="ref-screenRest" data-ref-group="screenRest">
+            <header class="ref-group-head">
+              <h3>Screen Rest</h3>
+              <p>OLED-safe idle screen rest timer, drifting clock, and panel visibility.</p>
+            </header>
+            <div class="ref-cards">
+              <article class="ref-card" id="key-screenrest" data-key-path="screenRest" data-search="screenrest object  oled-safe screen rest configuration (renamed from ambient). merged field-by-field in device overlays and overridable by schedule windows. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-screenrest"><code>screenRest</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">OLED-safe Screen Rest configuration (renamed from ambient). Merged field-by-field in device overlays and overridable by schedule windows.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>{ idleMinutes: 0, showClock: true, showPanels: true }</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;screenRest&quot;: { &quot;idleMinutes&quot;: 15, &quot;showClock&quot;: true, &quot;showPanels&quot;: true }</code></pre>
+              </article>
+              <article class="ref-card" id="key-screenrest-idleminutes" data-key-path="screenRest.idleMinutes" data-search="screenrest.idleminutes integer enum 0 5 10 15 30 minutes of home inactivity before screen rest enters automatically: 0 (off), 5, 10, 15, or 30. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-screenrest-idleminutes"><code>screenRest.idleMinutes</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">integer enum</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Minutes of Home inactivity before Screen Rest enters automatically: 0 (Off), 5, 10, 15, or 30.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>0 (Off)</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>0</code> <code>5</code> <code>10</code> <code>15</code> <code>30</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;idleMinutes&quot;: 15</code></pre>
+              </article>
+              <article class="ref-card" id="key-screenrest-showclock" data-key-path="screenRest.showClock" data-search="screenrest.showclock boolean  shows a drifting oled-safe clock in screen rest. when both showclock and showpanels are false (or no panels are configured), screen rest renders a pure black blackout. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-screenrest-showclock"><code>screenRest.showClock</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">boolean</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Shows a drifting OLED-safe clock in Screen Rest. When both showClock and showPanels are false (or no panels are configured), Screen Rest renders a pure black blackout.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>true</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;showClock&quot;: true</code></pre>
+              </article>
+              <article class="ref-card" id="key-screenrest-showpanels" data-key-path="screenRest.showPanels" data-search="screenrest.showpanels boolean  shows configured lan panels during screen rest. setting false pauses panel polling while resting. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-screenrest-showpanels"><code>screenRest.showPanels</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">boolean</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Shows configured LAN panels during Screen Rest. Setting false pauses panel polling while resting.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>true</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;showPanels&quot;: true</code></pre>
+              </article>
+            </div>
+          </section>
+          <section class="ref-group" id="ref-schedule" data-ref-group="schedule">
+            <header class="ref-group-head">
+              <h3>Local-Time Schedule</h3>
+              <p>Non-overlapping local wall-clock windows that automatically adjust theme, color mode, or screen rest.</p>
+            </header>
+            <div class="ref-cards">
+              <article class="ref-card" id="key-schedule" data-key-path="schedule" data-search="schedule array  up to 6 non-overlapping local-time windows evaluated offline against the tv clock. pauses gracefully if the tv clock is unset (year &lt; 2026) and defers visual transitions during hold-ok reordering. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-schedule"><code>schedule</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">array</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Up to 6 non-overlapping local-time windows evaluated offline against the TV clock. Pauses gracefully if the TV clock is unset (year &lt; 2026) and defers visual transitions during Hold-OK reordering.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>[]</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>0..6 items</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;schedule&quot;: [{ &quot;id&quot;: &quot;daytime&quot;, &quot;from&quot;: &quot;07:00&quot;, &quot;to&quot;: &quot;18:30&quot;, &quot;set&quot;: { &quot;colorMode&quot;: &quot;light&quot; } }]</code></pre>
+              </article>
+              <article class="ref-card" id="key-schedule-id" data-key-path="schedule[].id" data-search="schedule[].id string  unique lowercase slug id for the schedule window (1 to 32 characters). replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-schedule-id"><code>schedule[].id</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Unique lowercase slug ID for the schedule window (1 to 32 characters).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..32 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;id&quot;: &quot;overnight&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-schedule-days" data-key-path="schedule[].days" data-search="schedule[].days array  optional non-empty list of unique weekdays (mon..sun) on which this window starts. overnight windows (from &gt; to) wrap past midnight into the next day. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-schedule-days"><code>schedule[].days</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">array</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Optional non-empty list of unique weekdays (mon..sun) on which this window starts. Overnight windows (from &gt; to) wrap past midnight into the next day.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>all 7 days</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..7 items, unique</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;days&quot;: [&quot;mon&quot;, &quot;tue&quot;, &quot;wed&quot;, &quot;thu&quot;, &quot;fri&quot;]</code></pre>
+              </article>
+              <article class="ref-card" id="key-schedule-from" data-key-path="schedule[].from" data-search="schedule[].from string  inclusive start time in 24-hour local tv wall-clock hh:mm format (00:00 to 23:59). replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-schedule-from"><code>schedule[].from</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Inclusive start time in 24-hour local TV wall-clock HH:MM format (00:00 to 23:59).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;from&quot;: &quot;23:00&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-schedule-to" data-key-path="schedule[].to" data-search="schedule[].to string  exclusive end time in 24-hour local tv wall-clock hh:mm format. must differ from from; if to &lt; from, the window wraps across midnight. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-schedule-to"><code>schedule[].to</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Exclusive end time in 24-hour local TV wall-clock HH:MM format. Must differ from from; if to &lt; from, the window wraps across midnight.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;to&quot;: &quot;06:00&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-schedule-set" data-key-path="schedule[].set" data-search="schedule[].set object  temporary overrides active during this window: theme, colormode, and/or screenrest fields. base values apply outside scheduled windows. replaces base">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-schedule-set"><code>schedule[].set</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Replaces base</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Temporary overrides active during this window: theme, colorMode, and/or screenRest fields. Base values apply outside scheduled windows.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required (min 1 field)</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;set&quot;: { &quot;colorMode&quot;: &quot;light&quot; }</code></pre>
+              </article>
+              <article class="ref-card" id="key-schedule-set-theme" data-key-path="schedule[].set.theme" data-search="schedule[].set.theme string enum lumen hearth glade filament temporary theme active during this schedule window. window override">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-schedule-set-theme"><code>schedule[].set.theme</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Window override</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Temporary theme active during this schedule window.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>inherits base appearance.theme</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>lumen</code> <code>hearth</code> <code>glade</code> <code>filament</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;theme&quot;: &quot;hearth&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-schedule-set-colormode" data-key-path="schedule[].set.colorMode" data-search="schedule[].set.colormode string enum dark light temporary dark or light mode active during this schedule window. window override">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-schedule-set-colormode"><code>schedule[].set.colorMode</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string enum</span>
+                    <span class="badge badge-merge">Window override</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Temporary dark or light mode active during this schedule window.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>inherits base appearance.colorMode</code></dd></div>
+                  <div><dt>Allowed values</dt><dd class="ref-enum"><code>dark</code> <code>light</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;colorMode&quot;: &quot;light&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-schedule-set-screenrest" data-key-path="schedule[].set.screenRest" data-search="schedule[].set.screenrest object  partial or complete screen rest override active during this schedule window (for example blackout after 23:00). window field override">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-schedule-set-screenrest"><code>schedule[].set.screenRest</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Window field override</span>
+                    <span class="badge badge-edit">Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Partial or complete Screen Rest override active during this schedule window (for example blackout after 23:00).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>inherits base screenRest</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;screenRest&quot;: { &quot;idleMinutes&quot;: 5, &quot;showClock&quot;: false, &quot;showPanels&quot;: false }</code></pre>
+              </article>
+            </div>
+          </section>
+          <section class="ref-group" id="ref-devices" data-ref-group="devices">
+            <header class="ref-group-head">
+              <h3>Household Device Overlays</h3>
+              <p>Per-TV overrides matched locally by tvName and Android Build.DEVICE codename.</p>
+            </header>
+            <div class="ref-cards">
+              <article class="ref-card" id="key-devices" data-key-path="devices" data-search="devices array  up to 8 conditional per-tv overlays evaluated in order on each tv so one git repository manifest can configure an entire household. evaluated in order">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-devices"><code>devices</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">array</span>
+                    <span class="badge badge-merge">Evaluated in order</span>
+                    <span class="badge badge-edit">JSON / Copy as overlay</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Up to 8 conditional per-TV overlays evaluated in order on each TV so one Git repository manifest can configure an entire household.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>[]</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>0..8 items</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;devices&quot;: [{ &quot;id&quot;: &quot;office&quot;, &quot;match&quot;: { &quot;tvName&quot;: &quot;office&quot; }, &quot;set&quot;: { &quot;appearance&quot;: { &quot;railPosition&quot;: &quot;right&quot; } } }]</code></pre>
+              </article>
+              <article class="ref-card" id="key-devices-id" data-key-path="devices[].id" data-search="devices[].id string  unique lowercase slug identifying this device overlay in preview diffs and profile status. overlay identity">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-devices-id"><code>devices[].id</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Overlay identity</span>
+                    <span class="badge badge-edit">JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Unique lowercase slug identifying this device overlay in Preview diffs and Profile status.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..32 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;id&quot;: &quot;office&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-devices-match" data-key-path="devices[].match" data-search="devices[].match object  matches this tv locally without identifiers leaving the device. requires tvname, devicecodename, or both (anded). local matcher">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-devices-match"><code>devices[].match</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Local matcher</span>
+                    <span class="badge badge-edit">JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Matches this TV locally without identifiers leaving the device. Requires tvName, deviceCodename, or both (ANDed).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required (min 1 field)</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;match&quot;: { &quot;tvName&quot;: &quot;office&quot;, &quot;deviceCodename&quot;: &quot;lushan&quot; }</code></pre>
+              </article>
+              <article class="ref-card" id="key-devices-match-tvname" data-key-path="devices[].match.tvName" data-search="devices[].match.tvname string  matches the local tv name configured in profile -&gt; this tv name. local matcher">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-devices-match-tvname"><code>devices[].match.tvName</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Local matcher</span>
+                    <span class="badge badge-edit">TV / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Matches the local TV name configured in Profile -&gt; This TV name.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>omitted</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..32 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;tvName&quot;: &quot;office&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-devices-match-devicecodename" data-key-path="devices[].match.deviceCodename" data-search="devices[].match.devicecodename string  matches android&#x27;s build.device hardware codename (for example lushan or keoneae). local matcher">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-devices-match-devicecodename"><code>devices[].match.deviceCodename</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">string</span>
+                    <span class="badge badge-merge">Local matcher</span>
+                    <span class="badge badge-edit">JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Matches Android&#x27;s Build.DEVICE hardware codename (for example lushan or keoneae).</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>omitted</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>1..64 chars</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;deviceCodename&quot;: &quot;lushan&quot;</code></pre>
+              </article>
+              <article class="ref-card" id="key-devices-set" data-key-path="devices[].set" data-search="devices[].set object  grouped override object with the same structure as top-level home, items, appearance, panels, screenrest, and schedule, plus null clearing for startfocus, home.header.title/subtitle, and items entries or fields. grouped patch">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-devices-set"><code>devices[].set</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">object</span>
+                    <span class="badge badge-merge">Grouped patch</span>
+                    <span class="badge badge-edit">JSON / Copy as overlay</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Grouped override object with the same structure as top-level home, items, appearance, panels, screenRest, and schedule, plus null clearing for startFocus, home.header.title/subtitle, and items entries or fields.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>required</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;set&quot;: { &quot;appearance&quot;: { &quot;theme&quot;: &quot;hearth&quot;, &quot;tiles&quot;: { &quot;radius&quot;: &quot;soft&quot; } } }</code></pre>
+              </article>
+            </div>
+          </section>
+          <!-- END:SCHEMA_REFERENCE -->
+        </div>
+      </section>
+
+      <section class="docs-section" id="styling-specimens">
+        <h2>4. Visual Styling Specimens</h2>
+        <p>
+          Every specimen below uses Mirror's exact <code>HomePalette.kt</code> Lumen Dark tokens (<code>#0B0F1A</code> background, <code>#141A2A</code> tile surface, <code>#1F2640</code> art plate, <code>#9DB2DC</code> focus ring).
+        </p>
+
+        <div class="specimen-board">
+          <div class="specimen-title">appearance.tiles.radius (outer / inner concentric dp)</div>
+          <div class="specimen-strip">
+            <div class="spec-tile" style="border-radius:0px">
+              <div class="spec-art" style="border-radius:0px">JF</div>
+              <div class="spec-cap">sharp</div>
+              <div class="spec-sub">0dp / 0dp</div>
+            </div>
+            <div class="spec-tile" style="border-radius:4px">
+              <div class="spec-art" style="border-radius:2px">JF</div>
+              <div class="spec-cap">subtle</div>
+              <div class="spec-sub">4dp / 2dp</div>
+            </div>
+            <div class="spec-tile" style="border-radius:8px">
+              <div class="spec-art" style="border-radius:5px">JF</div>
+              <div class="spec-cap">rounded (default)</div>
+              <div class="spec-sub">8dp / 5dp</div>
+            </div>
+            <div class="spec-tile" style="border-radius:14px">
+              <div class="spec-art" style="border-radius:10px">JF</div>
+              <div class="spec-cap">soft</div>
+              <div class="spec-sub">14dp / 10dp</div>
+            </div>
+            <div class="spec-tile" style="border-radius:20px">
+              <div class="spec-art" style="border-radius:15px">JF</div>
+              <div class="spec-cap">large</div>
+              <div class="spec-sub">20dp / 15dp</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="specimen-board">
+          <div class="specimen-title">appearance.tiles.shadow (rest / focused GPU elevation dp)</div>
+          <div class="specimen-strip">
+            <div class="spec-tile" style="border-radius:8px;box-shadow:none">
+              <div class="spec-art" style="border-radius:5px">JF</div>
+              <div class="spec-cap">none (default)</div>
+              <div class="spec-sub">0dp / 0dp</div>
+            </div>
+            <div class="spec-tile" style="border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.34)">
+              <div class="spec-art" style="border-radius:5px">JF</div>
+              <div class="spec-cap">subtle</div>
+              <div class="spec-sub">2dp / 6dp</div>
+            </div>
+            <div class="spec-tile" style="border-radius:8px;box-shadow:0 4px 10px rgba(0,0,0,0.46)">
+              <div class="spec-art" style="border-radius:5px">JF</div>
+              <div class="spec-cap">medium</div>
+              <div class="spec-sub">4dp / 10dp</div>
+            </div>
+            <div class="spec-tile" style="border-radius:8px;box-shadow:0 8px 16px rgba(0,0,0,0.62)">
+              <div class="spec-art" style="border-radius:5px">JF</div>
+              <div class="spec-cap">deep</div>
+              <div class="spec-sub">8dp / 16dp</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="specimen-board">
+          <div class="specimen-title">appearance.font (SIL OFL 1.1 bundled pairs + system default, tabular clock numerals)</div>
+          <div class="font-grid">
+            <div class="font-card">
+              <div class="font-sample" style="font-family:Roboto,sans-serif">19:45 Watch</div>
+              <div class="spec-cap">system (default)</div>
+              <div class="spec-sub">Android Roboto</div>
+            </div>
+            <div class="font-card">
+              <div class="font-sample" style="font-family:'Atkinson Hyperlegible Next',sans-serif">19:45 Watch</div>
+              <div class="spec-cap">atkinson</div>
+              <div class="spec-sub">Atkinson Hyperlegible Next</div>
+            </div>
+            <div class="font-card">
+              <div class="font-sample" style="font-family:'Inter',sans-serif">19:45 Watch</div>
+              <div class="spec-cap">inter</div>
+              <div class="spec-sub">Inter Static</div>
+            </div>
+            <div class="font-card">
+              <div class="font-sample" style="font-family:'Literata',Georgia,serif">19:45 Watch</div>
+              <div class="spec-cap">literata</div>
+              <div class="spec-sub">Literata Editorial</div>
+            </div>
+            <div class="font-card">
+              <div class="font-sample" style="font-family:'IBM Plex Mono',monospace">19:45 Watch</div>
+              <div class="spec-cap">plex-mono</div>
+              <div class="spec-sub">IBM Plex Mono</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="specimen-board">
+          <div class="specimen-title">showLabels &amp; thumbnail.fit (cover vs contain)</div>
+          <div class="specimen-strip">
+            <div class="spec-tile" style="border-radius:12px">
+              <div class="spec-art" style="border-radius:8px;background:linear-gradient(135deg,#2b4e8f,#583188)">COVER</div>
+              <div class="spec-cap">Jellyfin</div>
+              <div class="spec-sub">showLabels: true · cover</div>
+            </div>
+            <div class="spec-tile" style="border-radius:12px">
+              <div class="spec-art" style="border-radius:8px;height:78px;background:linear-gradient(135deg,#2b4e8f,#583188)">COVER</div>
+              <div class="spec-sub">showLabels: false (readout in bar)</div>
+            </div>
+            <div class="spec-tile" style="border-radius:12px">
+              <div class="spec-art" style="border-radius:8px;background:#1F2640;padding:8px">
+                <span style="padding:4px 9px;border-radius:5px;background:rgba(255,255,255,0.14);color:#f7c547">PLEX</span>
+              </div>
+              <div class="spec-cap">Plex</div>
+              <div class="spec-sub">fit: contain · #1F2640</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="docs-section" id="custom-thumbnails">
+        <h2>5. Custom Thumbnails Guide</h2>
+        <p>
+          Configure custom 16:9 tile artwork under <code>items.&lt;targetId&gt;.thumbnail</code>. Three privacy-preserving sources are supported, and arbitrary public <code>https://</code> image URLs and inline <code>data:</code> URIs are rejected:
+        </p>
+        <div class="table-wrap">
+          <table class="docs-table">
+            <thead>
+              <tr>
+                <th>Source form</th>
+                <th>Example</th>
+                <th>Transport &amp; Credential Scope</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Repo-relative asset</td>
+                <td><code>assets/jellyfin.webp</code></td>
+                <td>Fetched strictly from the active Profile Sync repo/origin using its existing Keystore credential, with zero redirects.</td>
+              </tr>
+              <tr>
+                <td>RFC 1918 LAN URL</td>
+                <td><code>http://192.168.50.20:8080/thumbs/jf.webp</code></td>
+                <td>Fetched strictly unauthenticated with <code>Proxy.NO_PROXY</code> and zero redirects. Changing LAN thumbnail URLs stages a Preview.</td>
+              </tr>
+              <tr>
+                <td>Phone local upload</td>
+                <td><code>local:0123456789abcdef...</code></td>
+                <td>Uploaded offline over the session LAN phone editor, normalized on the TV, and never sent over the internet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <ul>
+          <li><strong>Recommended asset size:</strong> <code>480x270</code> (16:9). Hard decoder limits reject inputs over <code>512 KiB</code>, over <code>1920x1080</code> dimensions, or non-static formats (APNG, animated WebP, GIF, SVG, BMP, HEIF).</li>
+          <li><strong>Storage &amp; memory budgets:</strong> Cached images are normalized to WebP q85 inside <code>noBackupFilesDir/thumbnails/</code> (excluded from cloud backup) under a <code>12 MiB</code> / <code>128</code>-file disk LRU that pins both active and Undo profiles, plus a <code>6 MiB</code> (<code>lowram</code>) or <code>10 MiB</code> in-memory bitmap LRU trimmed on <code>onTrimMemory</code>.</li>
+          <li><strong>Zero-jank fallback:</strong> Missing, offline, or invalid thumbnails fall back immediately to stock Android TV banners, icons, monograms, or input badges.</li>
+        </ul>
+      </section>
+
+      <section class="docs-section" id="schedules">
+        <h2>6. Local-Time Schedules &amp; Android 14 Energy Mode</h2>
+        <p>
+          Up to 6 non-overlapping windows in <code>schedule</code> evaluate purely offline against the TV's local wall clock. Overnight windows where <code>from &gt; to</code> (for example <code>23:00</code> to <code>06:00</code>) wrap cleanly across midnight and across Sunday to Monday.
+        </p>
+        <ul>
+          <li><strong>Unset clock guard:</strong> If the TV boots without synced time (year before 2026), Mirror pauses schedules and displays a notice under Profile instead of flipping themes erroneously.</li>
+          <li><strong>Safe transitions:</strong> Mirror schedules an exact timer to the next boundary, listens for <code>TIME_CHANGED</code> and <code>TIMEZONE_CHANGED</code>, and defers visual updates while a Hold-OK tile move is in progress.</li>
+          <li><strong>Manual edits during a window:</strong> Editing Theme, Mode, or Screen Rest on the TV updates the base profile and displays an inline reminder that the active window overrides it until <code>to</code>.</li>
+        </ul>
+      </section>
+
+      <section class="docs-section" id="overlays-sync">
+        <h2>7. Household Overlays &amp; Profile Sync</h2>
+        <p>
+          Each TV evaluates <code>devices[]</code> overlays locally in array order against its local <code>tvName</code> and Android <code>Build.DEVICE</code> codename.
+        </p>
+        <div class="table-wrap">
+          <table class="docs-table">
+            <thead>
+              <tr>
+                <th>Field group</th>
+                <th>Overlay merge behavior</th>
+                <th>Explicit reset</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>appearance</code>, <code>appearance.tiles</code>, <code>screenRest</code>, <code>home.header</code></td>
+                <td>Field-level merge onto base values</td>
+                <td><code>home.header.title: null</code> / <code>subtitle: null</code></td>
+              </tr>
+              <tr>
+                <td><code>items</code></td>
+                <td>Merged by target key and by field (<code>label</code>, <code>thumbnail</code>, <code>showLabel</code>)</td>
+                <td><code>items.&lt;id&gt;: null</code> or individual field <code>null</code></td>
+              </tr>
+              <tr>
+                <td><code>home.order</code> / <code>home.sections</code></td>
+                <td>Mutually exclusive; setting one replaces and clears the other</td>
+                <td><code>home.startFocus: null</code></td>
+              </tr>
+              <tr>
+                <td><code>home.hidden</code>, <code>home.shown</code>, <code>home.newApps</code>, <code>panels</code>, <code>schedule</code></td>
+                <td>Replaces base array or object wholesale when present</td>
+                <td>Empty array <code>[]</code> clears base list</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="docs-section" id="migration-v4">
+        <h2>8. Migration from Pre-Launch v4</h2>
+        <p>
+          Existing devices running pre-launch builds migrate their local storage automatically on first launch into <code>profiles_v4</code> without losing local state, <code>tvName</code>, or Keystore sync tokens. Update Git-hosted JSON files using this mapping:
+        </p>
+        <div class="table-wrap">
+          <table class="docs-table">
+            <thead>
+              <tr>
+                <th>Pre-launch v4 key</th>
+                <th>Unified v1 key</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>"version": 4</code></td><td><code>"version": 1</code></td></tr>
+              <tr><td><code>"$schema": ".../mirror-profile.v4.json"</code></td><td><code>"$schema": ".../mirror-profile.v1.json"</code></td></tr>
+              <tr><td><code>order</code>, <code>hidden</code>, <code>shown</code>, <code>newApps</code></td><td><code>home.order</code>, <code>home.hidden</code>, <code>home.shown</code>, <code>home.newApps</code></td></tr>
+              <tr><td><code>labels["&lt;id&gt;"] = "Name"</code></td><td><code>items["&lt;id&gt;"] = { "label": "Name" }</code></td></tr>
+              <tr><td><code>theme</code>, <code>colorMode</code>, <code>layout</code>, <code>railPosition</code>, <code>panelPlacement</code></td><td><code>appearance.*</code></td></tr>
+              <tr><td><code>ambient</code></td><td><code>screenRest</code></td></tr>
+              <tr><td><code>spruce-night</code> / <code>warm-paper</code></td><td><code>glade</code> / <code>hearth</code> (with <code>colorMode: "light"</code>)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <span>Mirror TV Launcher Config Docs · Schema-verified in CI</span>
+      <div class="footer-links">
+        <a href="../">Overview</a>
+        <a href="../schema/mirror-profile.v1.json">v1 Schema JSON</a>
+        <a href="../llms.txt">llms.txt</a>
+        <a href="https://github.com/georgebuilds/mirror-tv-launcher">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="docs.js" defer></script>
+</body>
+</html>
