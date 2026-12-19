@@ -1,0 +1,24 @@
+# kind (source|bg), input, expected (repo|lan|local|invalid for source; 1|0 for bg).
+source	assets/jellyfin.webp	repo
+source	img/sub_1/plex-mark.PNG	repo
+source	tile.jpg	repo
+source	tile.jpeg	repo
+source	http://192.168.50.20:8080/thumbs/jf.webp	lan
+source	https://10.0.0.5/art/plex.png	lan
+source	local:0123456789abcdef	local
+source	local:0123456789abcdef0123456789abcdef	local
+source	https://cdn.example.com/art.webp	invalid
+source	http://192.168.50.20/thumbs/anim.gif	invalid
+source	http://192.168.50.20/thumbs/a.webp?q=1	invalid
+source	data:image/png;base64,AAAA	invalid
+source	../escape.png	invalid
+source	assets/../escape.png	invalid
+source	/leading/slash.png	invalid
+source	assets/bad.svg	invalid
+source	local:short	invalid
+source	local:UPPERCASE12345678	invalid
+bg	#141414	1
+bg	#aAbBcC	1
+bg	#123	0
+bg	141414	0
+bg	#GGGGGG	0

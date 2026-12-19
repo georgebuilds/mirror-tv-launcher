@@ -2,6 +2,7 @@ package com.georgebuilds.tvhome.core
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import com.georgebuilds.tvhome.core.HomeDirection.*
 
 class HomeDesignTest {
@@ -62,6 +63,19 @@ class HomeDesignTest {
         assertEquals(7, grid.move(7, DOWN))
         assertEquals(-1, grid.move(-1, DOWN))
         assertEquals(8, grid.move(8, UP))
+
+        // Crosses section page boundaries cleanly when a page has fewer than 6 items.
+        val pages = listOf(
+            HomePage("watch", "Watch", 0, 1, startIndex = 0, itemCount = 2),
+            HomePage("inputs", "Inputs", 0, 1, startIndex = 2, itemCount = 4),
+        )
+        val sectioned = HomeNavigation(pages, HomeLayout.GRID)
+        assertEquals(3, sectioned.move(1, DOWN))
+        assertEquals(1, sectioned.move(4, UP))
+        assertEquals(2, sectioned.move(5, UP))
+        assertEquals(5, sectioned.move(2, DOWN))
+        assertEquals(5, sectioned.move(4, DOWN))
+        assertEquals(0, sectioned.move(2, UP))
     }
 
     @Test fun listUsesTheSameRailWithoutWrapping() {
@@ -72,10 +86,10 @@ class HomeDesignTest {
         assertEquals(5, list.move(6, UP))
     }
 
-    @Test fun v3CarriesPanelContractAndLegacyImportClearsIt() {
+    @Test fun importCarriesPanelsAppearanceAndRejectsCombinedOrderAndSections() {
         val panel = HookPanel("office", "Office", PanelTemplate.AGENDA, "http://10.1.2.3/agenda", 90)
         val appearance = HomeAppearance(railPosition = RailPosition.RIGHT)
-        val proposed = ProfileImport(emptyList(), appearance, listOf(panel)).propose(HomeProfile(), listOf("app"))
+        val proposed = ProfileImport(appearance = appearance, panels = listOf(panel)).propose(HomeProfile(), listOf("app"))
         val stored = proposed.panels.single()
         assertEquals("right", proposed.appearance.railPosition.value)
         assertEquals("office", stored.id)
@@ -84,22 +98,24 @@ class HomeDesignTest {
         assertEquals("http://10.1.2.3/agenda", stored.source)
         assertEquals(90, stored.refreshSeconds)
         assertEquals("chips", PanelTemplate.CHIPS.value)
-        val legacy = ProfileImport(emptyList(), null).propose(proposed, listOf("app"))
-        assertEquals("left", legacy.appearance.railPosition.value)
-        assertEquals(emptyList(), legacy.panels)
+        val cleared = ProfileImport().propose(proposed, listOf("app"))
+        assertEquals("left", cleared.appearance.railPosition.value)
+        assertEquals(emptyList(), cleared.panels)
+
+        assertFailsWith<IllegalArgumentException> {
+            HomeProfile(
+                order = listOf("a/A"),
+                sections = listOf(HomeSection("watch", "Watch", listOf("a/A"))),
+            )
+        }
     }
 
-    @Test fun versionOneReordersWithoutChangingAppearanceOrAddingUnavailableIds() {
-        val appearance = HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT, HomeLayout.LIST)
-        val active = HomeProfile(listOf("a", "temporarily-unavailable", "b"), appearance)
-        val result = ProfileImport(listOf("missing", "b"), null).propose(active, listOf("a", "b", "new"))
-        assertEquals(HomeProfile(listOf("b", "temporarily-unavailable", "a", "new"), appearance), result)
-    }
-
-    @Test fun versionTwoChangesAppearanceAndKeepsRequestedUnavailableIds() {
+    @Test fun importChangesAppearanceAndKeepsRequestedUnavailableIds() {
         val active = HomeProfile(listOf("a", "dormant", "restore"))
-        val result = ProfileImport(listOf("restore", "future", "b"), HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT))
-            .propose(active, listOf("a", "b", "c"))
+        val result = ProfileImport(
+            order = listOf("restore", "future", "b"),
+            appearance = HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT),
+        ).propose(active, listOf("a", "b", "c"))
         assertEquals(listOf("restore", "dormant", "future", "b", "a", "c"), result.order)
         assertEquals("hearth", result.appearance.theme.value)
         assertEquals("light", result.appearance.colorMode.value)
@@ -107,6 +123,8 @@ class HomeDesignTest {
         assertEquals("lumen", active.appearance.theme.value)
         assertEquals("dark", active.appearance.colorMode.value)
         assertEquals("list", HomeLayout.LIST.value)
+        assertEquals(true, HomeAppearance.DEFAULT.isDefault)
+        assertEquals(false, result.appearance.isDefault)
     }
 
     @Test fun shippedThemesCycleInBothDirectionsAndModesToggle() {
@@ -122,26 +140,21 @@ class HomeDesignTest {
 
     @Test fun setupCardNavigationEntersAndRestoresOriginAcrossLayouts() {
         val grid = HomeNavigation(8, HomeLayout.GRID)
-        // Up from Device settings or top app row enters SETUP_PRIMARY only when card is visible.
         assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(HomeNavigation.SETTINGS, 0, UP, hasSetupCard = true))
         assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.ALL_APPS, 0, UP, hasSetupCard = true))
         assertEquals(HomeNavigation.ALL_APPS, grid.step(HomeNavigation.PROFILE, 0, UP, hasSetupCard = true))
         assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(0, 0, UP, hasSetupCard = true))
         assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(2, 2, UP, hasSetupCard = true))
-        // Second row and page 2 still move up within apps instead of jumping to card.
         assertEquals(0, grid.step(3, 3, UP, hasSetupCard = true))
         assertEquals(3, grid.step(6, 6, UP, hasSetupCard = true))
-        // Without a setup card, Settings and top app row stay put on Up.
         assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.SETTINGS, 0, UP, hasSetupCard = false))
         assertEquals(0, grid.step(0, 0, UP, hasSetupCard = false))
-        // Within the setup card: Right -> Skip, Left -> Primary, Up stays put.
         assertEquals(HomeNavigation.SETUP_SKIP, grid.step(HomeNavigation.SETUP_PRIMARY, 0, RIGHT, hasSetupCard = true))
         assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(HomeNavigation.SETUP_PRIMARY, 0, LEFT, hasSetupCard = true))
         assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(HomeNavigation.SETUP_PRIMARY, 0, UP, hasSetupCard = true))
         assertEquals(HomeNavigation.SETUP_PRIMARY, grid.step(HomeNavigation.SETUP_SKIP, 0, LEFT, hasSetupCard = true))
         assertEquals(HomeNavigation.SETUP_SKIP, grid.step(HomeNavigation.SETUP_SKIP, 0, RIGHT, hasSetupCard = true))
         assertEquals(HomeNavigation.SETUP_SKIP, grid.step(HomeNavigation.SETUP_SKIP, 0, UP, hasSetupCard = true))
-        // Down restores originating anchor or falls back to Device settings if app vanished.
         assertEquals(2, grid.step(HomeNavigation.SETUP_PRIMARY, 0, DOWN, hasSetupCard = true, cardOrigin = 2))
         assertEquals(2, grid.step(HomeNavigation.SETUP_SKIP, 0, DOWN, hasSetupCard = true, cardOrigin = 2))
         assertEquals(HomeNavigation.ALL_APPS, grid.step(HomeNavigation.SETUP_PRIMARY, 0, DOWN, hasSetupCard = true, cardOrigin = HomeNavigation.ALL_APPS))
@@ -151,7 +164,7 @@ class HomeDesignTest {
         assertEquals(HomeNavigation.SETTINGS, grid.step(HomeNavigation.SETUP_PRIMARY, 0, DOWN, hasSetupCard = true, cardOrigin = -10))
     }
 
-    @Test fun hiddenMaskFiltersVisibleAppsTogglesAndMergesAcrossVersions() {
+    @Test fun hiddenMaskFiltersVisibleAppsTogglesAndMerges() {
         val profile = HomeProfile(
             order = listOf("a", "b", "c", "absent"),
             hidden = setOf("b", "absent"),
@@ -160,39 +173,26 @@ class HomeDesignTest {
         assertEquals(setOf("b", "absent", "c"), profile.toggleHidden("c"))
         assertEquals(setOf("absent"), profile.toggleHidden("b"))
 
-        // Reordering visible Home apps via mergeOrder preserves hidden and unavailable slots in order.
-        val reordered = ProfileImport(listOf("c", "a"), null).mergeOrder(profile, listOf("c", "a"))
+        val reordered = ProfileImport(order = listOf("c", "a")).mergeOrder(profile, listOf("c", "a"))
         assertEquals(listOf("c", "b", "a", "absent"), reordered)
 
-        // v1 import clears hidden even if caller passed a non-empty hidden list.
-        val v1 = ProfileImport(listOf("c", "a"), null, hidden = listOf("a")).propose(profile, listOf("a", "b", "c"))
-        assertEquals(emptySet(), v1.hidden)
+        val noHidden = ProfileImport(order = listOf("a", "b", "c")).propose(profile, listOf("a", "b", "c"))
+        assertEquals(emptySet(), noHidden.hidden)
 
-        // v2 import clears hidden (v2 has no hidden entries).
-        val v2 = ProfileImport(listOf("a", "b"), HomeAppearance(HomeTheme.HEARTH)).propose(profile, listOf("a", "b", "c"))
-        assertEquals(emptySet(), v2.hidden)
-
-        // v3 without hidden clears hidden; v3 with hidden overlapping order and unavailable IDs preserves both.
-        val v3NoHidden = ProfileImport(listOf("a", "b", "c"), HomeAppearance()).propose(profile, listOf("a", "b", "c"))
-        assertEquals(emptySet(), v3NoHidden.hidden)
-
-        val v3WithHidden = ProfileImport(
+        val withHidden = ProfileImport(
             order = listOf("a", "b", "c"),
-            appearance = HomeAppearance(),
             hidden = listOf("b", "missing"),
         ).propose(HomeProfile(), listOf("a", "b", "c"))
-        assertEquals(listOf("a", "b", "c"), v3WithHidden.order)
-        assertEquals(setOf("b", "missing"), v3WithHidden.hidden)
-        assertEquals(listOf("a", "c"), v3WithHidden.visibleIds(listOf("a", "b", "c")))
+        assertEquals(listOf("a", "b", "c"), withHidden.order)
+        assertEquals(setOf("b", "missing"), withHidden.hidden)
+        assertEquals(listOf("a", "c"), withHidden.visibleIds(listOf("a", "b", "c")))
 
-        // Empty-Home state distinction.
         assertEquals(HomeEmptyState.NO_APPS_INSTALLED, HomeEmptyState.of(installedCount = 0, visibleCount = 0))
         assertEquals(HomeEmptyState.ALL_APPS_HIDDEN, HomeEmptyState.of(installedCount = 3, visibleCount = 0))
         assertEquals(HomeEmptyState.NONE, HomeEmptyState.of(installedCount = 3, visibleCount = 2))
     }
 
-    @Test fun shownPromotionsAsymmetricDefaultsToggleAndMergeAcrossVersions() {
-        // isVisible covers all 6 combinations (including default argument and defensive hidden precedence over shown)
+    @Test fun shownPromotionsAsymmetricDefaultsToggleAndMerge() {
         val mixed = HomeProfile(
             order = listOf("tvA", "tvB", "stdA", "stdB", "overlap", "absent"),
             hidden = setOf("tvB", "overlap"),
@@ -205,7 +205,6 @@ class HomeDesignTest {
         assertEquals(true, mixed.isVisible("stdA", defaultHidden = true))
         assertEquals(false, mixed.isVisible("stdB", defaultHidden = true))
 
-        // visibleIds with defaultHiddenIds
         assertEquals(
             listOf("tvA", "stdA"),
             mixed.visibleIds(
@@ -214,7 +213,6 @@ class HomeDesignTest {
             ),
         )
 
-        // toggleVisibility for standard apps adds/removes from shown and cleans hidden
         val promoted = mixed.toggleVisibility("stdB", defaultHidden = true)
         assertEquals(setOf("stdA", "overlap", "stdB"), promoted.shown)
         assertEquals(mixed.hidden, promoted.hidden)
@@ -223,12 +221,10 @@ class HomeDesignTest {
         assertEquals(setOf("overlap", "stdB"), unpromoted.shown)
         assertEquals(mixed.hidden, unpromoted.hidden)
 
-        // Toggling an overlapped standard entry promotes cleanly and clears hidden
         val fixedOverlapStd = mixed.toggleVisibility("overlap", defaultHidden = true)
         assertEquals(setOf("tvB"), fixedOverlapStd.hidden)
         assertEquals(setOf("stdA", "overlap"), fixedOverlapStd.shown)
 
-        // toggleVisibility for native TV apps adds/removes from hidden and cleans shown
         val hiddenTv = mixed.toggleVisibility("tvA", defaultHidden = false)
         assertEquals(setOf("tvB", "overlap", "tvA"), hiddenTv.hidden)
         assertEquals(mixed.shown, hiddenTv.shown)
@@ -241,57 +237,35 @@ class HomeDesignTest {
         assertEquals(setOf("tvB"), fixedOverlapTv.hidden)
         assertEquals(setOf("stdA"), fixedOverlapTv.shown)
 
-        // Hold-OK mergeOrder preserves promoted standard app, hidden TV app, and unavailable slots
-        val reordered = ProfileImport(listOf("stdA", "tvA"), null).mergeOrder(mixed, listOf("stdA", "tvA"))
+        val reordered = ProfileImport(order = listOf("stdA", "tvA")).mergeOrder(mixed, listOf("stdA", "tvA"))
         assertEquals(listOf("stdA", "tvB", "tvA", "stdB", "overlap", "absent"), reordered)
 
-        // v1 import clears shown even if caller passed a non-empty shown list
-        val v1 = ProfileImport(listOf("tvA", "stdA"), null, shown = listOf("stdA")).propose(mixed, listOf("tvA", "stdA"))
-        assertEquals(emptySet(), v1.shown)
-
-        // v2 import clears shown
-        val v2 = ProfileImport(listOf("tvA", "stdA"), HomeAppearance(HomeTheme.HEARTH)).propose(mixed, listOf("tvA", "stdA"))
-        assertEquals(emptySet(), v2.shown)
-
-        // v3 with shown preserves both installed and unavailable promoted IDs
-        val v3WithShown = ProfileImport(
+        val withShown = ProfileImport(
             order = listOf("tvA", "stdA"),
-            appearance = HomeAppearance(),
             shown = listOf("stdA", "missingStd"),
         ).propose(HomeProfile(), listOf("tvA", "stdA"))
-        assertEquals(setOf("stdA", "missingStd"), v3WithShown.shown)
-        assertEquals(listOf("tvA", "stdA"), v3WithShown.visibleIds(listOf("tvA", "stdA"), defaultHiddenIds = setOf("stdA")))
+        assertEquals(setOf("stdA", "missingStd"), withShown.shown)
+        assertEquals(listOf("tvA", "stdA"), withShown.visibleIds(listOf("tvA", "stdA"), defaultHiddenIds = setOf("stdA")))
     }
 
-    @Test fun labelsResolveDisplayNamesAndRespectVersionedImportsAndSessionUndo() {
+    @Test fun itemsResolveDisplayNamesAndRespectSessionUndo() {
         val hdmi1 = "input:com.oem/.Hdmi1/HW1"
         val hdmi2 = "input:com.oem/.Hdmi2/HW2"
         val absent = "input:com.oem/.Hdmi4/HW4"
         val labeled = HomeProfile(
             order = listOf(hdmi1, hdmi2),
-            labels = mapOf(hdmi1 to "PS5", absent to "Retro"),
+            items = mapOf(hdmi1 to ItemConfig(label = "PS5"), absent to ItemConfig(label = "Retro")),
         )
         assertEquals("PS5", labeled.displayLabel(hdmi1, "HDMI 1"))
         assertEquals("HDMI 2", labeled.displayLabel(hdmi2, "HDMI 2"))
 
-        // v1 import clears labels even if non-empty labels were supplied.
-        val v1 = ProfileImport(
-            order = listOf(hdmi2, hdmi1),
-            appearance = null,
-            labels = mapOf(hdmi1 to "ShouldClear"),
-        ).propose(labeled, listOf(hdmi1, hdmi2))
-        assertEquals(emptyMap(), v1.labels)
-
-        // v3 import preserves available and unavailable labels.
-        val v3 = ProfileImport(
+        val imported = ProfileImport(
             order = listOf(hdmi1, hdmi2),
-            appearance = HomeAppearance(),
-            labels = mapOf(hdmi1 to "PS5", absent to "Retro"),
+            items = mapOf(hdmi1 to ItemConfig(label = "PS5"), absent to ItemConfig(label = "Retro")),
         ).propose(HomeProfile(), listOf(hdmi1, hdmi2))
-        assertEquals(mapOf(hdmi1 to "PS5", absent to "Retro"), v3.labels)
+        assertEquals(mapOf(hdmi1 to "PS5", absent to "Retro"), imported.labels)
 
-        // SessionUndo equality includes labels.
-        val modified = labeled.copy(labels = mapOf(hdmi1 to "Console", absent to "Retro"))
+        val modified = labeled.copy(items = mapOf(hdmi1 to ItemConfig(label = "Console"), absent to ItemConfig(label = "Retro")))
         assertEquals(labeled, SessionUndo.undoTarget(labeled, null, modified))
         assertEquals(null, SessionUndo.undoTarget(labeled, null, labeled))
     }

@@ -37,7 +37,7 @@ data class ResolvedKeys(
         component in keys || packageKeyFor(component)?.let(keys::contains) == true
 
     companion object {
-        /** No catalog: every key stands for itself, which is exactly the v3 behavior. */
+        /** No catalog: every key stands for itself. */
         val NONE = ResolvedKeys(emptyMap(), emptyList(), emptyMap())
     }
 }
@@ -87,14 +87,11 @@ object TargetResolver {
 
     /**
      * The key a couch edit writes for [component]: the existing profile key if one maps to it,
-     * else the exact component in v3 documents, else `pkg:<package>` in v4 documents when that
-     * package target resolves to [component] on this TV.
+     * else `pkg:<package>` when that package target resolves to [component] on this TV, else
+     * [component] itself.
      */
-    fun preferredKey(component: String, existing: ResolvedKeys, version: Int): String {
-        existing.componentToKey[component]?.let { return it }
-        if (version < ProfileVersion.V4) return component
-        return existing.packageKeyFor(component) ?: component
-    }
+    fun preferredKey(component: String, existing: ResolvedKeys): String =
+        existing.componentToKey[component] ?: existing.packageKeyFor(component) ?: component
 
     /**
      * Whether a `pkg:` target in one of [hidden] and [shown] names the same package as any entry

@@ -3,6 +3,7 @@ package com.georgebuilds.tvhome.core
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TargetIdTest {
@@ -20,7 +21,7 @@ class TargetIdTest {
         for (id in valid) {
             assertTrue(TargetId.isInputId(id), id)
             assertFalse(TargetId.isComponent(id), id)
-            assertTrue(TargetId.isValidV3(id), id)
+            assertTrue(TargetId.isValidTarget(id), id)
         }
 
         val invalid = listOf(
@@ -40,7 +41,7 @@ class TargetIdTest {
         }
     }
 
-    @Test fun validatesAndroidComponentIdsAndRejectsMalformedValues() {
+    @Test fun validatesAndroidComponentIdsAndSectionRefs() {
         val valid = listOf(
             "com.example/com.example.Main",
             "com.example/com.example.Écran\$Entry",
@@ -49,7 +50,7 @@ class TargetIdTest {
         for (id in valid) {
             assertTrue(TargetId.isComponent(id), id)
             assertFalse(TargetId.isInputId(id), id)
-            assertTrue(TargetId.isValidV3(id), id)
+            assertTrue(TargetId.isValidTarget(id), id)
         }
 
         val invalid = listOf(
@@ -68,7 +69,15 @@ class TargetIdTest {
         )
         for (id in invalid) {
             assertFalse(TargetId.isComponent(id), id)
-            assertFalse(TargetId.isValidV3(id), id)
+            assertFalse(TargetId.isValidTarget(id), id)
         }
+
+        assertEquals("section:watch", TargetId.sectionRef("watch"))
+        assertEquals("watch", TargetId.sectionIdOf("section:watch"))
+        assertTrue(TargetId.isSectionRef("section:watch-2"))
+        assertNull(TargetId.sectionIdOf("watch"))
+        assertNull(TargetId.sectionIdOf("section:"))
+        assertNull(TargetId.sectionIdOf("section:Watch"))
+        assertFalse(TargetId.isSectionRef("section:Bad_Id"))
     }
 }

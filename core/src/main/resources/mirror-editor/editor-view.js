@@ -45,7 +45,22 @@
     layoutNote: 'Grid is three across. List is one column.',
     railNote: 'The column with Device settings and All apps.',
     panelNote: 'Edit them in the profile file.',
-    restNote: 'After the remote has been idle on Home, Mirror dims to a resting screen.'
+    restNote: 'After the remote has been idle on Home, Mirror dims to a resting screen.',
+    scheduleNote: 'Switch theme, mode, or screen rest automatically by time of day.',
+    sectionLong: 'Use 24 characters or fewer.',
+    sectionChar: 'This has a character the TV can\u2019t show.',
+    sectionEmpty: 'Enter a section name.',
+    maxSections: 'You can add up to 8 sections.',
+    thumbFailed: 'Could not upload that image. Use a PNG, WebP, or JPEG image.',
+    thumbCount: 'You can set up to 64 custom thumbnails.',
+    thumbBg: 'Use a 6-digit hex color like #111827.',
+    schedOverlap: 'That window overlaps another schedule window.',
+    schedTime: 'Use valid 24-hour times (HH:MM) with different start and end times.',
+    schedId: 'Use 1 to 32 lowercase letters, numbers, or hyphens starting with a letter.',
+    schedEmpty: 'Choose at least one override (theme, mode, or screen rest).',
+    schedMax: 'You can add up to 6 schedule windows.',
+    headerTitleLong: 'Use 40 characters or fewer.',
+    headerSubtitleLong: 'Use 96 characters or fewer.'
   };
 
   function sessionStore(win) {
@@ -210,7 +225,7 @@
     }
 
     function columns() {
-      return state.model.limits.columns[state.draft.layout || 'grid'] || 3;
+      return state.model.limits.columns[Model.look(state.draft, 'layout')] || 3;
     }
 
     function changes() {
@@ -385,8 +400,54 @@
       sheetLayer.hidden = false;
     }
 
+    function resizeImageBlob(file) {
+      return new Promise(function (resolve, reject) {
+        var url = win.URL.createObjectURL(file);
+        var img = new win.Image();
+        img.onload = function () {
+          win.URL.revokeObjectURL(url);
+          var maxW = 480;
+          var maxH = 270;
+          var w = img.naturalWidth || img.width;
+          var h = img.naturalHeight || img.height;
+          if (!w || !h) return reject(new Error('invalid'));
+          var scale = Math.min(1, maxW / w, maxH / h);
+          var tw = Math.max(1, Math.round(w * scale));
+          var th = Math.max(1, Math.round(h * scale));
+          var canvas = doc.createElement('canvas');
+          canvas.width = tw;
+          canvas.height = th;
+          var ctx = canvas.getContext('2d');
+          if (!ctx) return reject(new Error('canvas'));
+          ctx.drawImage(img, 0, 0, tw, th);
+          canvas.toBlob(function (blob) {
+            if (blob && blob.size > 0 && blob.size <= 512 * 1024) {
+              resolve(blob);
+            } else {
+              canvas.toBlob(function (pngBlob) {
+                if (pngBlob && pngBlob.size > 0 && pngBlob.size <= 512 * 1024) resolve(pngBlob);
+                else reject(new Error('size'));
+              }, 'image/png');
+            }
+          }, 'image/webp', 0.85);
+        };
+        img.onerror = function () {
+          win.URL.revokeObjectURL(url);
+          reject(new Error('decode'));
+        };
+        img.src = url;
+      });
+    }
+
     function openRename(id) {
       var entry = entryById(id);
+      var itemCfg = Model.effectiveItem(state.draft, entry, entries());
+      var thumbState = itemCfg.thumbnail ? {
+        source: itemCfg.thumbnail.source,
+        fit: itemCfg.thumbnail.fit || 'cover',
+        background: itemCfg.thumbnail.background || ''
+      } : null;
+      var showLabelVal = itemCfg.showLabel === true ? 'show' : itemCfg.showLabel === false ? 'hide' : 'default';
       sheetOpener = 'tile:' + id;
       var input = el('input', {
         'class': 'field', id: 'rename', type: 'text', value: nameOf(entry), autocomplete: 'off',
@@ -394,7 +455,104 @@
       });
       var counter = el('span', { 'class': 'counter' });
       var message = el('p', { 'class': 'message', id: 'rename-message', role: 'alert' });
+      var thumbStatus = el('p', { 'class': 'message', id: 'thumb-message', role: 'alert' });
+      var thumbPreview = el('div', { 'class': 'thumb-box' });
+      var fitSelect = el('div', { 'class': 'seg' });
+      var bgInput = el('input', {
+        'class': 'field', id: 'thumb-bg', type: 'text', value: thumbState ? thumbState.background : '',
+        placeholder: '#111827 (optional)', autocomplete: 'off', 'data-focus': 'thumb-bg'
+      });
+      var fileInput = el('input', {
+        type: 'file', id: 'thumb-file', accept: 'image/png,image/webp,image/jpeg',
+        'class': 'sr', 'data-focus': 'thumb-file'
+      });
+      var removeThumbBtn = button('Remove image', 'thumb-remove', function () {
+        thumbState = null;
+        bgInput.value = '';
+        thumbStatus.textContent = '';
+        thumbStatus.className = 'message';
+        renderThumbUi();
+      }, 'btn quiet');
       var save = button('Save name', 'rename-save', function () { commit(input.value); }, 'btn wide');
+
+      function renderThumbUi() {
+        thumbPreview.textContent = '';
+        fitSelect.textContent = '';
+        if (thumbState) {
+          var localId = thumbState.source.indexOf('local:') === 0 ? thumbState.source.slice(6) : null;
+          if (localId) {
+            thumbPreview.append(el('img', {
+              src: base + 'thumbnail/' + localId,
+              alt: 'Custom thumbnail preview',
+              'class': 'thumb-img ' + (thumbState.fit === 'contain' ? 'contain' : 'cover')
+            }));
+          } else {
+            thumbPreview.append(el('span', { 'class': 'hint', text: 'Source: ' + thumbState.source }));
+          }
+          ['cover', 'contain'].forEach(function (fit) {
+            fitSelect.append(button(fit === 'cover' ? 'Fill (cover)' : 'Fit (contain)', 'thumb-fit:' + fit, function () {
+              thumbState.fit = fit;
+              renderThumbUi();
+            }, 'segment', { 'aria-pressed': thumbState.fit === fit ? 'true' : 'false' }));
+          });
+          fitSelect.hidden = false;
+          bgInput.hidden = false;
+          removeThumbBtn.hidden = false;
+        } else {
+          thumbPreview.append(el('span', { 'class': 'hint', text: 'Uses app icon on the TV.' }));
+          fitSelect.hidden = true;
+          bgInput.hidden = true;
+          removeThumbBtn.hidden = true;
+        }
+      }
+
+      fileInput.addEventListener('change', function () {
+        var file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+        thumbStatus.textContent = 'Preparing image\u2026';
+        thumbStatus.className = 'message';
+        resizeImageBlob(file).then(function (blob) {
+          return request(base + 'thumbnail', {
+            method: 'POST',
+            headers: { 'Content-Type': blob.type || 'image/webp' },
+            body: blob
+          });
+        }).then(function (response) {
+          if (response.status === 409) return finish('conflict');
+          if (ENDED_STATUSES.indexOf(response.status) >= 0) return finish('ended');
+          return response.json().catch(function () { return {}; }).then(function (data) {
+            if (!response.ok || !data.source) {
+              thumbStatus.textContent = data.error || TEXT.thumbFailed;
+              thumbStatus.className = 'message err';
+              return;
+            }
+            thumbState = {
+              source: data.source,
+              fit: thumbState ? thumbState.fit : 'cover',
+              background: thumbState ? thumbState.background : ''
+            };
+            thumbStatus.textContent = 'Image ready. Choose Save name to keep it.';
+            thumbStatus.className = 'message';
+            renderThumbUi();
+          });
+        }).catch(function () {
+          thumbStatus.textContent = TEXT.thumbFailed;
+          thumbStatus.className = 'message err';
+        });
+      });
+
+      var showLabelRow = el('div', { 'class': 'seg', role: 'group', 'aria-label': 'Tile label override' });
+      function renderShowLabelRow() {
+        showLabelRow.textContent = '';
+        [['default', 'Default'], ['show', 'Show'], ['hide', 'Hide']].forEach(function (pair) {
+          showLabelRow.append(button(pair[1], 'item-label:' + pair[0], function () {
+            showLabelVal = pair[0];
+            renderShowLabelRow();
+          }, 'segment', { 'aria-pressed': showLabelVal === pair[0] ? 'true' : 'false' }));
+        });
+      }
+      renderShowLabelRow();
+      renderThumbUi();
 
       function check() {
         var result = Model.rename(state.draft, entry, input.value, entries());
@@ -410,7 +568,33 @@
       function commit(value) {
         var result = Model.rename(state.draft, entry, value, entries());
         if (result.error) return check();
-        apply(result.draft);
+        var nextDraft = result.draft;
+        var labelOverride = showLabelVal === 'show' ? true : showLabelVal === 'hide' ? false : null;
+        var lblRes = Model.setItemShowLabel(nextDraft, entry, labelOverride, entries());
+        if (lblRes.error) {
+          thumbStatus.textContent = TEXT[lblRes.error] || TEXT.count;
+          thumbStatus.className = 'message err';
+          return;
+        }
+        nextDraft = lblRes.draft;
+        var spec = null;
+        if (thumbState) {
+          var bgTrim = bgInput.value.trim();
+          if (bgTrim && !Model.isValidBackground(bgTrim)) {
+            thumbStatus.textContent = TEXT.thumbBg;
+            thumbStatus.className = 'message err';
+            return;
+          }
+          spec = { source: thumbState.source, fit: thumbState.fit || 'cover', background: bgTrim || null };
+        }
+        var thumbRes = Model.setItemThumbnail(nextDraft, entry, spec, entries());
+        if (thumbRes.error) {
+          thumbStatus.textContent = TEXT[thumbRes.error] || TEXT.thumbFailed;
+          thumbStatus.className = 'message err';
+          return;
+        }
+        nextDraft = thumbRes.draft;
+        apply(nextDraft);
         state.snapshot = state.draft;
         closeSheet();
         render('tile:' + id);
@@ -430,6 +614,19 @@
         el('p', { 'class': 'hint row' }, el('span', { text: 'TV name: ' + entry.tvName }), counter),
         message,
         el('p', { 'class': 'hint', text: TEXT.renameHint }),
+        el('div', { 'class': 'group' },
+          el('p', { 'class': 'label', text: 'Tile label on Home' }),
+          showLabelRow),
+        el('div', { 'class': 'group' },
+          el('p', { 'class': 'label', text: 'Custom thumbnail' }),
+          thumbPreview,
+          el('div', { 'class': 'row2' },
+            button('Upload image', 'thumb-upload', function () { fileInput.click(); }, 'btn quiet'),
+            removeThumbBtn),
+          fileInput,
+          fitSelect,
+          bgInput,
+          thumbStatus),
         el('div', { 'class': 'stack' },
           save,
           el('div', { 'class': 'row2' },
@@ -601,6 +798,135 @@
           { 'aria-label': 'Add ' + name + ' to Home' }));
     }
 
+    function openAddSection() {
+      sheetOpener = 'add-section';
+      var input = el('input', {
+        'class': 'field', id: 'section-title', type: 'text', placeholder: 'Watch', autocomplete: 'off',
+        'data-focus': 'section-title-input'
+      });
+      var msg = el('p', { 'class': 'message', role: 'alert' });
+      var saveBtn = button('Add section', 'section-save', function () {
+        var res = Model.addSection(state.draft, input.value, entries());
+        if (res.error) {
+          msg.textContent = res.error === 'long' ? TEXT.sectionLong
+            : res.error === 'char' ? TEXT.sectionChar
+            : res.error === 'maxSections' ? TEXT.maxSections
+            : TEXT.sectionEmpty;
+          msg.className = 'message err';
+          return;
+        }
+        apply(res.draft);
+        closeSheet();
+        render('add-section');
+        announce('Section added.');
+      }, 'btn wide');
+      openSheet('section', 'Add section', el('div', {},
+        el('label', { 'class': 'big', 'for': 'section-title', text: 'New section name' }),
+        input,
+        msg,
+        el('p', { 'class': 'hint', text: 'Each section starts on its own TV page.' }),
+        el('div', { 'class': 'stack' },
+          saveBtn,
+          button('Cancel', 'section-cancel', closeSheet, 'btn quiet wide'))));
+      input.focus();
+    }
+
+    function openStartFocus() {
+      sheetOpener = 'start-focus';
+      var current = (state.draft.home && state.draft.home.startFocus) || '';
+      var list = el('div', { 'class': 'stack' });
+      function choose(value) {
+        apply(Model.setStartFocus(state.draft, value || null));
+        closeSheet();
+        render('start-focus');
+      }
+      list.append(button('First tile (default)', 'focus-opt:default', function () { choose(''); },
+        current === '' ? 'btn wide' : 'btn quiet wide'));
+      var secs = (state.draft.home && state.draft.home.sections) || [];
+      secs.forEach(function (sec) {
+        var ref = 'section:' + sec.id;
+        list.append(button('Section: ' + sec.title, 'focus-opt:' + ref, function () { choose(ref); },
+          current === ref ? 'btn wide' : 'btn quiet wide'));
+      });
+      visible().forEach(function (entry) {
+        var ref = entry.id;
+        list.append(button(nameOf(entry), 'focus-opt:' + ref, function () { choose(ref); },
+          current === ref ? 'btn wide' : 'btn quiet wide'));
+      });
+      openSheet('start-focus', 'Start focus', el('div', {},
+        el('p', { 'class': 'big', text: 'Start focus on Home' }),
+        el('p', { 'class': 'hint', text: 'Selects which tile or section opens focused when you press Home.' }),
+        list,
+        button('Cancel', 'focus-cancel', closeSheet, 'btn quiet wide')));
+      focusKey('focus-opt:' + (current || 'default'));
+    }
+
+    function openHeaderSheet() {
+      sheetOpener = 'home-header';
+      var cur = Model.headerOf(state.draft);
+      var showTitle = cur.showTitle;
+      var showSubtitle = cur.showSubtitle;
+      var titleInput = el('input', {
+        'class': 'field', id: 'hdr-title', type: 'text', value: cur.title || '', placeholder: 'Mirror (default)',
+        autocomplete: 'off', 'data-focus': 'hdr-title'
+      });
+      var subInput = el('input', {
+        'class': 'field', id: 'hdr-sub', type: 'text', value: cur.subtitle || '', placeholder: 'Stock remote instructions',
+        autocomplete: 'off', 'data-focus': 'hdr-sub'
+      });
+      var showTitleRow = el('div', { 'class': 'seg', role: 'group', 'aria-label': 'Show Home title' });
+      var showSubRow = el('div', { 'class': 'seg', role: 'group', 'aria-label': 'Show Home subtitle' });
+      var msg = el('p', { 'class': 'message', role: 'alert' });
+
+      function renderToggles() {
+        showTitleRow.textContent = '';
+        showSubRow.textContent = '';
+        [[true, 'Show'], [false, 'Hide']].forEach(function (pair) {
+          showTitleRow.append(button(pair[1], 'hdr-show-title:' + (pair[0] ? 'show' : 'hide'), function () {
+            showTitle = pair[0];
+            renderToggles();
+          }, 'segment', { 'aria-pressed': showTitle === pair[0] ? 'true' : 'false' }));
+          showSubRow.append(button(pair[1], 'hdr-show-sub:' + (pair[0] ? 'show' : 'hide'), function () {
+            showSubtitle = pair[0];
+            renderToggles();
+          }, 'segment', { 'aria-pressed': showSubtitle === pair[0] ? 'true' : 'false' }));
+        });
+      }
+      renderToggles();
+
+      var saveBtn = button('Save header', 'hdr-save', function () {
+        var r1 = Model.setHeader(state.draft, {
+          title: titleInput.value,
+          showTitle: showTitle,
+          subtitle: subInput.value,
+          showSubtitle: showSubtitle
+        });
+        if (r1.error) {
+          msg.textContent = r1.error === 'char' ? TEXT.char
+            : (titleInput.value.trim().length > Model.HEADER_TITLE_LENGTH ? TEXT.headerTitleLong : TEXT.headerSubtitleLong);
+          msg.className = 'message err';
+          return;
+        }
+        apply(r1.draft);
+        closeSheet();
+        render('home-header');
+      }, 'btn wide');
+
+      openSheet('header', 'Home header', el('div', {},
+        el('p', { 'class': 'big', text: 'Home header' }),
+        el('label', { 'class': 'label', 'for': 'hdr-title', text: 'Title (leave empty for Mirror)' }),
+        titleInput,
+        el('div', { 'class': 'group' }, el('p', { 'class': 'label', text: 'Title visibility' }), showTitleRow),
+        el('label', { 'class': 'label', 'for': 'hdr-sub', text: 'Subtitle (leave empty for remote hint)' }),
+        subInput,
+        el('div', { 'class': 'group' }, el('p', { 'class': 'label', text: 'Subtitle visibility' }), showSubRow),
+        msg,
+        el('div', { 'class': 'stack' },
+          saveBtn,
+          button('Cancel', 'hdr-cancel', closeSheet, 'btn quiet wide'))));
+      titleInput.focus();
+    }
+
     function renderBoards() {
       var draft = state.draft;
       var pages = Model.boards(draft, entries(), state.model.limits.pageSize);
@@ -612,6 +938,27 @@
         page.items.forEach(function (item) { grid.append(tile(item, total)); });
         main.append(el('section', { 'class': 'board' }, el('h2', { text: page.title }), grid));
       });
+
+      var sections = (draft.home && Array.isArray(draft.home.sections)) ? draft.home.sections : [];
+      var startFocus = (draft.home && draft.home.startFocus) || null;
+      var orgCard = el('section', { 'class': 'sync-card' },
+        el('h2', { text: 'Sections & start focus' }));
+      if (sections.length) {
+        sections.forEach(function (sec) {
+          orgCard.append(el('div', { 'class': 'listrow' },
+            el('span', { 'class': 'txt' }, el('b', { text: sec.title }), el('small', { text: 'section:' + sec.id })),
+            button('Remove', 'rm-section:' + sec.id, function () {
+              apply(Model.removeSection(state.draft, sec.id));
+              render('add-section');
+            }, 'btn quiet')));
+        });
+      }
+      orgCard.append(el('div', { 'class': 'row2' },
+        button('Add section', 'add-section', openAddSection, 'btn quiet', { disabled: sections.length >= Model.MAX_SECTIONS }),
+        button(startFocus ? 'Focus: ' + startFocus : 'Start focus', 'start-focus', openStartFocus, 'btn quiet')),
+        button('Home header', 'home-header', openHeaderSheet, 'btn quiet wide'));
+      main.append(orgCard);
+
       var off = Model.offHomeEntries(draft, entries());
       if (off.length) {
         var list = el('section', { 'class': 'board' }, el('h2', { text: 'Not on Home (' + off.length + ')' }));
@@ -663,24 +1010,26 @@
         set);
     }
 
-    function segments(key, title, note, options) {
+    function segments(key, title, note, options, style) {
       var buttons = options.map(function (option) {
         return button(option.text, key + ':' + option.value, option.choose, 'segment',
           { 'aria-pressed': option.pressed ? 'true' : 'false', 'aria-label': option.label });
       });
-      return group(key, title, note, buttons.length > 3 && key === 'display' ? 'seg pairs' : 'seg', buttons);
+      var layout = style || (buttons.length > 3 && key === 'display' ? 'seg pairs' : 'seg');
+      return group(key, title, note, layout, buttons);
     }
 
-    function lookSegments(field, title, note) {
+    function lookSegments(field, title, note, style) {
       var current = Model.look(state.draft, field);
-      return segments(field, title, note, Object.keys(Model.NAMES[field]).map(function (value) {
+      var table = Model.NAMES[field] || Model.STYLE_NAMES[field];
+      return segments(field, title, note, Object.keys(table).map(function (value) {
         return {
           value: value,
-          text: Model.NAMES[field][value],
+          text: table[value],
           pressed: value === current,
           choose: function () { change(Model.setLook(state.draft, field, value), field + ':' + value); }
         };
-      }));
+      }), style);
     }
 
     function themeSwatches() {
@@ -708,11 +1057,15 @@
       return (state.draft.panels || []).map(function (panel) { return panel.title; });
     }
 
-    /** A small sketch of the first screen: where the rail and panels sit, and grid or list. */
     function roughPreview() {
       var draft = state.draft;
       var titles = panelTitles();
       var inRail = titles.length > 0 && Model.look(draft, 'panelPlacement') === 'rail';
+      var radiusKey = Model.look(draft, 'tileRadius');
+      var shadowKey = Model.look(draft, 'tileShadow');
+      var labelsHidden = Model.look(draft, 'tileLabels') === 'hide';
+      var radPx = Math.round((Model.TILE_RADIUS_SPECS[radiusKey] || [8])[0] / 2);
+      var shd = Model.TILE_SHADOW_SPECS[shadowKey] || [0, 0];
       var rail = el('div', { 'class': 'mini-rail' });
       PREVIEW_RAIL.forEach(function (title) { rail.append(el('b', { text: title })); });
       var apps = el('div', { 'class': 'mini-apps' });
@@ -724,7 +1077,13 @@
       var tiles = el('div', { 'class': columns() === 1 ? 'mini-list' : 'mini-grid' });
       var first = Model.boards(draft, entries(), state.model.limits.pageSize)[0];
       (first ? first.items : []).forEach(function (item) {
-        tiles.append(el('span', { 'class': 'mini-tile', text: nameOf(item.entry) }));
+        var node = el('span', {
+          'class': 'mini-tile',
+          text: labelsHidden ? Model.initials(nameOf(item.entry)) : nameOf(item.entry)
+        });
+        node.style.borderRadius = radPx + 'px';
+        if (shd[0] > 0) node.style.boxShadow = '0 ' + Math.max(1, Math.round(shd[0] / 2)) + 'px ' + Math.max(2, Math.round(shd[1] / 2)) + 'px rgba(0,0,0,0.45)';
+        tiles.append(node);
       });
       apps.append(tiles);
       var right = Model.look(draft, 'railPosition') === 'right';
@@ -739,7 +1098,11 @@
         themeSwatches(),
         lookSegments('colorMode', 'Mode'),
         lookSegments('layout', 'Layout', TEXT.layoutNote),
-        lookSegments('railPosition', 'Rail side', TEXT.railNote));
+        lookSegments('railPosition', 'Rail side', TEXT.railNote),
+        lookSegments('font', 'Font', null, 'seg wrap3'),
+        lookSegments('tileRadius', 'Tile corners', null, 'seg wrap3'),
+        lookSegments('tileShadow', 'Tile shadow', null, 'seg pairs'),
+        lookSegments('tileLabels', 'Tile labels'));
       if (titles.length) {
         var names = el('ul', { 'class': 'panel-names' });
         titles.forEach(function (title) { names.append(el('li', { text: title })); });
@@ -753,6 +1116,117 @@
         controls));
     }
 
+    function openScheduleSheet(existing) {
+      sheetOpener = existing ? 'edit-sched:' + existing.id : 'add-schedule';
+      var form = {
+        id: existing ? existing.id : 'night',
+        from: existing ? existing.from : '21:00',
+        to: existing ? existing.to : '07:00',
+        days: existing && Array.isArray(existing.days) ? existing.days.slice() : [],
+        theme: existing && existing.set && existing.set.theme ? existing.set.theme : '',
+        colorMode: existing && existing.set && existing.set.colorMode ? existing.set.colorMode : 'dark',
+        idleMinutes: existing && existing.set && existing.set.screenRest && existing.set.screenRest.idleMinutes !== undefined
+          ? String(existing.set.screenRest.idleMinutes) : ''
+      };
+      var idInput = el('input', {
+        'class': 'field', id: 'sched-id', type: 'text', value: form.id, autocomplete: 'off', 'data-focus': 'sched-id'
+      });
+      var fromInput = el('input', {
+        'class': 'field', id: 'sched-from', type: 'text', value: form.from, placeholder: '21:00', autocomplete: 'off', 'data-focus': 'sched-from'
+      });
+      var toInput = el('input', {
+        'class': 'field', id: 'sched-to', type: 'text', value: form.to, placeholder: '07:00', autocomplete: 'off', 'data-focus': 'sched-to'
+      });
+      var dayRow = el('div', { 'class': 'seg wrap4' });
+      var themeRow = el('div', { 'class': 'seg wrap3' });
+      var modeRow = el('div', { 'class': 'seg' });
+      var msg = el('p', { 'class': 'message', role: 'alert' });
+
+      function renderDayRow() {
+        dayRow.textContent = '';
+        Model.SCHEDULE_DAYS.forEach(function (d) {
+          var on = form.days.indexOf(d) >= 0;
+          dayRow.append(button(d.slice(0, 1).toUpperCase() + d.slice(1), 'sched-day:' + d, function () {
+            var idx = form.days.indexOf(d);
+            if (idx >= 0) form.days.splice(idx, 1);
+            else form.days.push(d);
+            renderDayRow();
+          }, 'segment', { 'aria-pressed': on ? 'true' : 'false' }));
+        });
+      }
+
+      function renderThemeRow() {
+        themeRow.textContent = '';
+        [['', 'Keep']].concat(Object.keys(Model.NAMES.theme).map(function (k) { return [k, Model.NAMES.theme[k]]; })).forEach(function (pair) {
+          themeRow.append(button(pair[1], 'sched-theme:' + (pair[0] || 'keep'), function () {
+            form.theme = pair[0];
+            renderThemeRow();
+          }, 'segment', { 'aria-pressed': form.theme === pair[0] ? 'true' : 'false' }));
+        });
+      }
+
+      function renderModeRow() {
+        modeRow.textContent = '';
+        [['', 'Keep'], ['dark', 'Dark'], ['light', 'Light']].forEach(function (pair) {
+          modeRow.append(button(pair[1], 'sched-mode:' + (pair[0] || 'keep'), function () {
+            form.colorMode = pair[0];
+            renderModeRow();
+          }, 'segment', { 'aria-pressed': form.colorMode === pair[0] ? 'true' : 'false' }));
+        });
+      }
+
+      renderDayRow();
+      renderThemeRow();
+      renderModeRow();
+
+      var saveBtn = button('Save window', 'sched-save', function () {
+        var setObj = {};
+        if (form.theme) setObj.theme = form.theme;
+        if (form.colorMode) setObj.colorMode = form.colorMode;
+        if (form.idleMinutes !== '') setObj.screenRest = { idleMinutes: Number(form.idleMinutes) };
+        var winObj = {
+          id: idInput.value.trim(),
+          from: fromInput.value.trim(),
+          to: toInput.value.trim(),
+          set: setObj
+        };
+        if (form.days.length > 0 && form.days.length < 7) {
+          winObj.days = Model.SCHEDULE_DAYS.filter(function (d) { return form.days.indexOf(d) >= 0; });
+        }
+        var res = Model.saveScheduleWindow(state.draft, winObj);
+        if (res.error) {
+          msg.textContent = res.error === 'overlap' ? TEXT.schedOverlap
+            : res.error === 'time' ? TEXT.schedTime
+            : res.error === 'id' ? TEXT.schedId
+            : res.error === 'maxWindows' ? TEXT.schedMax
+            : TEXT.schedEmpty;
+          msg.className = 'message err';
+          return;
+        }
+        apply(res.draft);
+        closeSheet();
+        render('add-schedule');
+      }, 'btn wide');
+
+      openSheet('schedule', existing ? 'Edit schedule window' : 'Add schedule window', el('div', {},
+        el('p', { 'class': 'big', text: existing ? 'Edit schedule window' : 'Add schedule window' }),
+        el('label', { 'class': 'label', 'for': 'sched-id', text: 'Window ID' }),
+        idInput,
+        el('div', { 'class': 'row2' },
+          el('div', {}, el('label', { 'class': 'label', 'for': 'sched-from', text: 'From (HH:MM)' }), fromInput),
+          el('div', {}, el('label', { 'class': 'label', 'for': 'sched-to', text: 'To (HH:MM)' }), toInput)),
+        el('div', { 'class': 'group' },
+          el('p', { 'class': 'label', text: 'Days (leave all off for every day)' }),
+          dayRow),
+        el('div', { 'class': 'group' }, el('p', { 'class': 'label', text: 'Theme override' }), themeRow),
+        el('div', { 'class': 'group' }, el('p', { 'class': 'label', text: 'Mode override' }), modeRow),
+        msg,
+        el('div', { 'class': 'stack' },
+          saveBtn,
+          button('Cancel', 'sched-cancel', closeSheet, 'btn quiet wide'))));
+      idInput.focus();
+    }
+
     function renderRest() {
       var rest = Model.restOf(state.draft);
       var shown = Model.restDisplay(rest);
@@ -761,6 +1235,25 @@
       if (shown === 'panelsOnly' || Model.restDisplay(Model.restOf(state.model.base)) === 'panelsOnly') {
         displays.push('panelsOnly');
       }
+      var windows = Model.scheduleOf(state.draft);
+      var schedCard = el('section', { 'class': 'sync-card' },
+        el('h2', { text: 'Schedule' }),
+        el('p', { 'class': 'hint', text: TEXT.scheduleNote }));
+      windows.forEach(function (w) {
+        var bits = [w.from + ' - ' + w.to];
+        if (w.days && w.days.length) bits.push(w.days.join(', '));
+        if (w.set && w.set.theme) bits.push(Model.NAMES.theme[w.set.theme] || w.set.theme);
+        if (w.set && w.set.colorMode) bits.push(Model.NAMES.colorMode[w.set.colorMode] || w.set.colorMode);
+        schedCard.append(el('div', { 'class': 'listrow' },
+          el('span', { 'class': 'txt' }, el('b', { text: w.id }), el('small', { text: bits.join(' \u00b7 ') })),
+          button('Remove', 'rm-sched:' + w.id, function () {
+            apply(Model.removeScheduleWindow(state.draft, w.id));
+            render('add-schedule');
+          }, 'btn quiet')));
+      });
+      schedCard.append(button('Add schedule window', 'add-schedule', function () { openScheduleSheet(null); }, 'btn quiet wide', {
+        disabled: windows.length >= Model.MAX_SCHEDULE_WINDOWS
+      }));
       main.append(
         el('p', { 'class': 'note', text: TEXT.restNote }),
         segments('timer', 'Start after', null, Model.IDLE_MINUTES.map(function (minutes) {
@@ -784,7 +1277,8 @@
                 'display:' + value);
             }
           };
-        })));
+        })),
+        schedCard);
     }
 
     // Profile Sync

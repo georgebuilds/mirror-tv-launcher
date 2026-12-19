@@ -13,8 +13,7 @@ class EffectiveOrderTest {
     @Test fun theShownOrderIsTheSavedOrderThenTheRestOfTheInstalledItems() {
         assertEquals(shown, stored.effectiveOrder(installed))
         assertEquals(installed, HomeProfile().effectiveOrder(installed))
-        // The same sequence the TV writes down when a file asks for no order.
-        assertEquals(ProfileImport(emptyList(), null).mergeOrder(stored, installed), stored.effectiveOrder(installed))
+        assertEquals(ProfileImport(order = emptyList()).mergeOrder(stored, installed), stored.effectiveOrder(installed))
     }
 
     @Test fun writingDownTheShownOrderIsNotAnOrderChange() {
@@ -22,13 +21,13 @@ class EffectiveOrderTest {
         assertFalse(stored.changesOrder(stored.copy(order = shown), installed))
         assertFalse(HomeProfile().changesOrder(HomeProfile(order = installed), installed))
 
-        val sent = ProfileImport(shown, HomeAppearance(theme = HomeTheme.HEARTH)).propose(stored, installed)
+        val sent = ProfileImport(order = shown, appearance = HomeAppearance(theme = HomeTheme.HEARTH))
+            .propose(stored, installed)
         assertFalse(stored.changesOrder(sent, installed))
     }
 
     @Test fun movingDroppingOrClearingEntriesIsStillAnOrderChange() {
         assertTrue(stored.changesOrder(stored.copy(order = listOf("b/B", "gone/G", "c/C", "a/A")), installed))
-        // An entry for an app that is not installed counts too, wherever it moves to.
         assertTrue(stored.changesOrder(stored.copy(order = listOf("gone/G", "b/B", "a/A", "c/C")), installed))
         assertTrue(stored.changesOrder(stored.copy(order = installed), installed))
         assertTrue(stored.changesOrder(HomeProfile(), installed))

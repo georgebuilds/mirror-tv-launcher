@@ -15,7 +15,6 @@ class PackageTargetsTest {
     private val tube = "com.tube/com.tube.Tube"
     private val hdmi = "input:com.oem/.Hdmi1/HW5"
 
-    // CatalogResolver keeps one kind per package, but the resolver handles both in any order.
     private val catalog = listOf(
         ResolvedCatalogEntry(netflixLauncher, AppKind.STANDARD),
         ResolvedCatalogEntry(netflixAlt, AppKind.LEANBACK),
@@ -29,8 +28,7 @@ class PackageTargetsTest {
         val valid = listOf("pkg:com.netflix.ninja", "pkg:a", "pkg:com.example.Écran\$x", "pkg:" + "a".repeat(251))
         for (id in valid) {
             assertTrue(TargetId.isPackageTarget(id), id)
-            assertTrue(TargetId.isValidV4(id), id)
-            assertFalse(TargetId.isValidV3(id), id)
+            assertTrue(TargetId.isValidTarget(id), id)
         }
         val invalid = listOf(
             "pkg:", "pkg:" + "a".repeat(252), "pkg:com..x", "pkg:.com", "pkg:com.", "pkg:1com",
@@ -39,9 +37,9 @@ class PackageTargetsTest {
         for (id in invalid) {
             assertFalse(TargetId.isPackageTarget(id), id)
         }
-        assertFalse(TargetId.isValidV4("pkg:com/x"))
-        assertTrue(TargetId.isValidV4(netflix))
-        assertTrue(TargetId.isValidV4(hdmi))
+        assertFalse(TargetId.isValidTarget("pkg:com/x"))
+        assertTrue(TargetId.isValidTarget(netflix))
+        assertTrue(TargetId.isValidTarget(hdmi))
         assertEquals("pkg:com.x", TargetId.packageKey("com.x"))
         assertEquals("com.netflix.ninja", TargetId.packageOf("pkg:com.netflix.ninja"))
         assertEquals("com.netflix.ninja", TargetId.packageOf(netflix))
@@ -73,7 +71,6 @@ class PackageTargetsTest {
             mapOf(tube to tube, hdmi to hdmi, netflixAlt to "pkg:com.netflix.ninja", files to "pkg:com.files"),
             keys.componentToKey,
         )
-        // The result does not depend on catalog order.
         assertEquals(
             keys,
             TargetResolver.resolve(
@@ -103,15 +100,13 @@ class PackageTargetsTest {
         assertFalse(ResolvedKeys.NONE.matches(setOf("pkg:com.netflix.ninja"), netflixAlt))
     }
 
-    @Test fun preferredKeyKeepsTheExistingStyleAndOtherwiseFollowsTheVersion() {
+    @Test fun preferredKeyKeepsTheExistingStyleAndDefaultsNewEntriesToPackageTarget() {
         val keys = TargetResolver.resolve(listOf("pkg:com.files", tube), catalog)
-        assertEquals("pkg:com.files", TargetResolver.preferredKey(files, keys, 3))
-        assertEquals(tube, TargetResolver.preferredKey(tube, keys, 4))
-        assertEquals(netflixAlt, TargetResolver.preferredKey(netflixAlt, keys, 3))
-        assertEquals("pkg:com.netflix.ninja", TargetResolver.preferredKey(netflixAlt, keys, 4))
-        // A package target would open another activity, so the exact component is written.
-        assertEquals(netflix, TargetResolver.preferredKey(netflix, keys, 4))
-        assertEquals(hdmi, TargetResolver.preferredKey(hdmi, keys, 4))
+        assertEquals("pkg:com.files", TargetResolver.preferredKey(files, keys))
+        assertEquals(tube, TargetResolver.preferredKey(tube, keys))
+        assertEquals("pkg:com.netflix.ninja", TargetResolver.preferredKey(netflixAlt, keys))
+        assertEquals(netflix, TargetResolver.preferredKey(netflix, keys))
+        assertEquals(hdmi, TargetResolver.preferredKey(hdmi, keys))
     }
 
     @Test fun packageConflictsAcrossHiddenAndShownAreDetected() {
@@ -133,7 +128,6 @@ class PackageTargetsTest {
                     assertEquals(standard == NewAppVisibility.HIDE, profile.defaultHidden(AppKind.STANDARD))
                     val isDefault = tv == NewAppVisibility.SHOW && standard == NewAppVisibility.HIDE && position == NewAppPosition.END
                     assertEquals(isDefault, policy.isDefault)
-                    assertEquals(if (isDefault) 3 else 4, ProfileVersion.lowest(profile))
                 }
             }
         }
@@ -145,32 +139,55 @@ class PackageTargetsTest {
         )
     }
 
-    @Test fun lowestVersionIsFourOnlyForPackageTargetsOrAPolicy() {
-        assertEquals(3, ProfileVersion.lowest(HomeProfile()))
-        assertEquals(
-            3,
-            ProfileVersion.lowest(HomeProfile(listOf(netflix, hdmi), hidden = setOf(tube), shown = setOf(files), labels = mapOf(hdmi to "Game"))),
-        )
-        assertEquals(4, ProfileVersion.lowest(HomeProfile(listOf("pkg:com.tube"))))
-        assertEquals(4, ProfileVersion.lowest(HomeProfile(hidden = setOf("pkg:com.tube"))))
-        assertEquals(4, ProfileVersion.lowest(HomeProfile(shown = setOf("pkg:com.files"))))
-        assertEquals(4, ProfileVersion.lowest(HomeProfile(labels = mapOf("pkg:com.tube" to "Tube"))))
-        assertEquals(4, ProfileVersion.lowest(HomeProfile(newApps = NewAppsPolicy(position = NewAppPosition.START))))
+    @Test fun allKeysCollectsOrderSectionsStartFocusHiddenShownAndItems() {
+        val sec = HomeSection("watch", "Watch", listOf("pkg:com.tube"))
         assertEquals(
             setOf(netflix, tube, files, hdmi),
-            HomeProfile(listOf(netflix, tube), hidden = setOf(tube), shown = setOf(files), labels = mapOf(hdmi to "Game")).allKeys,
+            HomeProfile(
+                order = listOf(netflix, tube),
+                hidden = setOf(tube),
+                shown = setOf(files),
+                items = mapOf(hdmi to ItemConfig(label = "Game")),
+            ).allKeys,
+        )
+        assertEquals(
+            setOf("pkg:com.tube", hdmi),
+            HomeProfile(
+                sections = listOf(sec),
+                startFocus = hdmi,
+            ).allKeys,
+        )
+        assertEquals(
+            setOf("pkg:com.tube"),
+            HomeProfile(
+                sections = listOf(sec),
+                startFocus = "section:watch",
+            ).allKeys,
         )
         assertEquals(
             setOf(netflix, tube, files, hdmi),
-            ProfileImport(listOf(netflix, tube), HomeAppearance(), hidden = listOf(tube), shown = listOf(files), labels = mapOf(hdmi to "Game")).allKeys,
+            ProfileImport(
+                order = listOf(netflix, tube),
+                hidden = listOf(tube),
+                shown = listOf(files),
+                items = mapOf(hdmi to ItemConfig(label = "Game")),
+            ).allKeys,
         )
+        assertEquals(
+            setOf("pkg:com.tube", hdmi),
+            ProfileImport(sections = listOf(sec), startFocus = hdmi).allKeys,
+        )
+        assertEquals(
+            setOf("pkg:com.tube"),
+            ProfileImport(sections = listOf(sec), startFocus = "section:watch").allKeys,
+        )
+        assertEquals(1, CANONICAL_PROFILE_VERSION)
     }
 
     @Test fun visibilityHonorsPackageTargetsAndTheTvAllowlist() {
         val keys = TargetResolver.resolve(emptyList(), catalog)
         val hiddenByPackage = HomeProfile(hidden = setOf("pkg:com.tube"))
         assertFalse(hiddenByPackage.isVisible(tube, defaultHidden = false, keys = keys))
-        // Without a catalog the package target does not match, as in v3.
         assertTrue(hiddenByPackage.isVisible(tube, defaultHidden = false))
 
         val allowlist = HomeProfile(
@@ -184,36 +201,30 @@ class PackageTargetsTest {
         assertEquals(ids, HomeProfile().visibleIds(ids))
     }
 
-    @Test fun toggleVisibilityDropsPackageAliasesAndKeepsV3Behavior() {
+    @Test fun toggleVisibilityDropsPackageAliasesAndPreservesKeyStyle() {
         val keys = TargetResolver.resolve(emptyList(), catalog)
-        // Shown by default, hidden by its package target: showing it removes the package target.
         val hiddenByPackage = HomeProfile(hidden = setOf("pkg:com.tube", files))
         val shownAgain = hiddenByPackage.toggleVisibility(tube, defaultHidden = false, keys = keys)
         assertEquals(setOf(files), shownAgain.hidden)
         assertEquals(emptySet(), shownAgain.shown)
-        assertEquals(setOf(files, tube), shownAgain.toggleVisibility(tube, defaultHidden = false, keys = keys).hidden)
+        assertEquals(setOf(files, "pkg:com.tube"), shownAgain.toggleVisibility(tube, defaultHidden = false, keys = keys).hidden)
 
-        // Hidden by default, shown by its package target: hiding it removes the package target.
         val shownByPackage = HomeProfile(shown = setOf("pkg:com.files"))
         val hiddenAgain = shownByPackage.toggleVisibility(files, defaultHidden = true, keys = keys)
         assertEquals(emptySet(), hiddenAgain.shown)
         assertEquals(emptySet(), hiddenAgain.hidden)
-        assertEquals(setOf(files), hiddenAgain.toggleVisibility(files, defaultHidden = true, keys = keys).shown)
+        assertEquals(setOf("pkg:com.files"), hiddenAgain.toggleVisibility(files, defaultHidden = true, keys = keys).shown)
 
-        // v3: exact keys only.
-        val v3 = HomeProfile(hidden = setOf(tube))
-        assertEquals(HomeProfile(), v3.toggleVisibility(tube, defaultHidden = false))
-        assertEquals(HomeProfile(shown = setOf(files)), v3.toggleVisibility(files, defaultHidden = true).copy(hidden = emptySet()))
+        val exactOnly = HomeProfile(hidden = setOf(tube))
+        assertEquals(HomeProfile(), exactOnly.toggleVisibility(tube, defaultHidden = false))
+        assertEquals(HomeProfile(shown = setOf(files)), exactOnly.toggleVisibility(files, defaultHidden = true).copy(hidden = emptySet()))
 
-        // Key-style preservation: existing pkg: stays pkg:, existing exact stays exact, new v4 entries write pkg:.
         val existingStyles = TargetResolver.resolve(listOf("pkg:com.tube", files), catalog)
-        val v4Profile = HomeProfile(order = listOf("pkg:com.tube", files), newApps = NewAppsPolicy(tv = NewAppVisibility.HIDE))
-        assertEquals(setOf("pkg:com.tube"), v4Profile.toggleVisibility(tube, defaultHidden = true, keys = existingStyles, version = 4).shown)
-        assertEquals(setOf("pkg:com.tube"), v4Profile.toggleVisibility(tube, defaultHidden = false, keys = existingStyles, version = 3).hidden)
-        assertEquals(setOf(files), v4Profile.toggleVisibility(files, defaultHidden = true, keys = existingStyles, version = 4).shown)
-        assertEquals(setOf("pkg:com.netflix.ninja"), v4Profile.toggleVisibility(netflixAlt, defaultHidden = true, keys = existingStyles, version = 4).shown)
-        assertEquals(setOf(netflix), v4Profile.toggleVisibility(netflix, defaultHidden = true, keys = existingStyles, version = 4).shown)
-        assertEquals(setOf(netflixAlt), v4Profile.toggleVisibility(netflixAlt, defaultHidden = true, keys = existingStyles, version = 3).shown)
+        val profile = HomeProfile(order = listOf("pkg:com.tube", files), newApps = NewAppsPolicy(tv = NewAppVisibility.HIDE))
+        assertEquals(setOf("pkg:com.tube"), profile.toggleVisibility(tube, defaultHidden = true, keys = existingStyles).shown)
+        assertEquals(setOf(files), profile.toggleVisibility(files, defaultHidden = true, keys = existingStyles).shown)
+        assertEquals(setOf("pkg:com.netflix.ninja"), profile.toggleVisibility(netflixAlt, defaultHidden = true, keys = existingStyles).shown)
+        assertEquals(setOf(netflix), profile.toggleVisibility(netflix, defaultHidden = true, keys = existingStyles).shown)
     }
 
     @Test fun policyHiddenCheckIdentifiesItemsHiddenSolelyByNewAppsPolicy() {
@@ -232,16 +243,10 @@ class PackageTargetsTest {
 
     @Test fun reorderVisiblePreservesKeyStylesHiddenSlotsAndDropsShadowedDuplicates() {
         val keys = TargetResolver.resolve(listOf("pkg:com.tube", files, "pkg:com.files", "gone/G"), catalog)
-        // Shadowed pkg:com.files + exact files: exact wins, duplicate slot collapses, pkg:com.tube stays pkg:,
-        // newly named netflixAlt becomes pkg: in v4 and exact in v3, and hidden/unavailable slots stay put.
         val profile = HomeProfile(order = listOf("gone/G", "pkg:com.tube", "pkg:com.files", files, hdmi))
         assertEquals(
             listOf("gone/G", files, "pkg:com.tube", hdmi, "pkg:com.netflix.ninja"),
-            profile.reorderVisible(listOf(files, tube, netflixAlt), keys, version = 4),
-        )
-        assertEquals(
-            listOf("gone/G", files, "pkg:com.tube", hdmi, netflixAlt),
-            profile.reorderVisible(listOf(files, tube, netflixAlt), keys, version = 3),
+            profile.reorderVisible(listOf(files, tube, netflixAlt), keys),
         )
         assertEquals(
             listOf(files, tube),
@@ -249,13 +254,37 @@ class PackageTargetsTest {
         )
     }
 
-    @Test fun displayLabelPrefersTheExactKeyThenThePackageTarget() {
+    @Test fun effectiveItemMergesExactAndPackageFieldsIndependently() {
         val keys = TargetResolver.resolve(emptyList(), catalog)
-        val profile = HomeProfile(labels = mapOf("pkg:com.tube" to "Tube", "pkg:com.files" to "Files", files to "My files"))
+        val thumbPkg = ThumbnailSpec("assets/files.webp")
+        val thumbExact = ThumbnailSpec("assets/files-custom.png", ThumbnailFit.CONTAIN, "#141414")
+        val profile = HomeProfile(
+            appearance = HomeAppearance(tiles = TileAppearance(showLabels = true)),
+            items = mapOf(
+                "pkg:com.tube" to ItemConfig(label = "Tube", thumbnail = thumbPkg, showLabel = false),
+                "pkg:com.files" to ItemConfig(label = "Files", thumbnail = thumbPkg, showLabel = false),
+                files to ItemConfig(label = "My files"),
+                netflixAlt to ItemConfig(thumbnail = thumbExact, showLabel = true),
+            ),
+        )
         assertEquals("Tube", profile.displayLabel(tube, "Default", keys))
         assertEquals("My files", profile.displayLabel(files, "Default", keys))
+        assertEquals(thumbPkg, profile.effectiveThumbnail(files, keys))
+        assertEquals(false, profile.effectiveShowLabel(files, sectionShowLabels = true, keys = keys))
+        assertEquals(thumbExact, profile.effectiveThumbnail(netflixAlt, keys))
+        assertEquals(true, profile.effectiveShowLabel(netflixAlt, sectionShowLabels = false, keys = keys))
+        assertEquals(false, profile.effectiveShowLabel(netflix, sectionShowLabels = false, keys = keys))
+        assertEquals(true, profile.effectiveShowLabel(netflix, sectionShowLabels = null, keys = keys))
+        assertEquals(ItemConfig(label = "My files"), profile.effectiveItem(files))
+        assertEquals(thumbExact, profile.effectiveThumbnail(netflixAlt))
+        assertEquals(true, profile.effectiveShowLabel(netflixAlt))
         assertEquals("Default", profile.displayLabel(tube, "Default"))
         assertEquals("Default", profile.displayLabel(netflix, "Default", keys))
+        assertEquals(mapOf("pkg:com.tube" to "Tube", "pkg:com.files" to "Files", files to "My files"), profile.labels)
+        assertEquals(
+            mapOf("pkg:com.tube" to thumbPkg, "pkg:com.files" to thumbPkg, netflixAlt to thumbExact),
+            profile.thumbnails,
+        )
     }
 
     @Test fun effectiveOrderAndArrangeInsertUnnamedItemsAtTheEndOrStart() {
@@ -265,14 +294,12 @@ class PackageTargetsTest {
         val start = end.copy(newApps = NewAppsPolicy(position = NewAppPosition.START))
         assertEquals(listOf("pkg:com.tube", "gone/G", files, netflixAlt, hdmi), end.effectiveOrder(installed, keys))
         assertEquals(listOf(netflixAlt, hdmi, "pkg:com.tube", "gone/G", files), start.effectiveOrder(installed, keys))
-        // Without a catalog the package target names nothing that is installed.
         assertEquals(listOf("pkg:com.tube", "gone/G", files, tube, netflixAlt, hdmi), end.effectiveOrder(installed))
 
         assertEquals(listOf(tube, files, netflixAlt, hdmi), end.arrange(installed, { it }, keys))
         assertEquals(listOf(netflixAlt, hdmi, tube, files), start.arrange(installed, { it }, keys))
         assertEquals(listOf(files, tube, netflixAlt, hdmi), end.arrange(installed, { it }))
 
-        // An exact key keeps its slot over a package target for the same app.
         val both = HomeProfile(order = listOf("pkg:com.tube", files, tube))
         assertEquals(mapOf(files to 1, tube to 2), both.orderRanks(keys))
         assertEquals(mapOf(tube to 2, files to 1, "pkg:com.tube" to 0), both.orderRanks())
@@ -292,27 +319,28 @@ class PackageTargetsTest {
     @Test fun mergeOrderTreatsAPackageTargetAndItsComponentAsOneItem() {
         val keys = TargetResolver.resolve(emptyList(), catalog)
         val installed = listOf(tube, files, netflixAlt)
-        // A Home move writes components; the package target's slot is reused, not duplicated.
         val active = HomeProfile(order = listOf("gone/G", "pkg:com.tube", tube, files))
-        val moved = ProfileImport(listOf(files, tube, netflixAlt), null).mergeOrder(active, installed, keys)
+        val moved = ProfileImport(order = listOf(files, tube, netflixAlt)).mergeOrder(active, installed, keys)
         assertEquals(listOf("gone/G", files, tube, netflixAlt), moved)
 
-        // A file that names an app by package does not get the app appended again.
-        val file = ProfileImport(listOf("pkg:com.tube"), HomeAppearance())
+        val file = ProfileImport(order = listOf("pkg:com.tube"))
         assertEquals(listOf("pkg:com.tube", files, netflixAlt), file.mergeOrder(HomeProfile(), installed, keys))
         val startFile = file.copy(newApps = NewAppsPolicy(position = NewAppPosition.START))
         assertEquals(listOf(files, netflixAlt, "pkg:com.tube"), startFile.mergeOrder(HomeProfile(), installed, keys))
-        // An unresolved package target keeps its slot.
-        val unresolved = ProfileImport(listOf("pkg:gone.app", files), HomeAppearance())
+        val unresolved = ProfileImport(order = listOf("pkg:gone.app", files))
         assertEquals(listOf("pkg:gone.app", files, tube, netflixAlt), unresolved.mergeOrder(HomeProfile(), installed, keys))
     }
 
-    @Test fun proposeCarriesTheFilePolicyAndV1ResetsIt() {
+    @Test fun proposeCarriesFilePolicyAndSections() {
         val policy = NewAppsPolicy(tv = NewAppVisibility.HIDE, standard = NewAppVisibility.SHOW, position = NewAppPosition.START)
         val active = HomeProfile(newApps = policy)
-        assertEquals(policy, ProfileImport(emptyList(), HomeAppearance(), newApps = policy).propose(HomeProfile(), emptyList()).newApps)
-        assertEquals(NewAppsPolicy(), ProfileImport(emptyList(), HomeAppearance()).propose(active, emptyList()).newApps)
-        assertEquals(NewAppsPolicy(), ProfileImport(emptyList(), null).propose(active, emptyList()).newApps)
+        assertEquals(policy, ProfileImport(newApps = policy).propose(HomeProfile(), emptyList()).newApps)
+        assertEquals(NewAppsPolicy(), ProfileImport().propose(active, emptyList()).newApps)
+        val sec = listOf(HomeSection("watch", "Watch", listOf("pkg:com.tube")))
+        val withSections = ProfileImport(sections = sec, startFocus = "section:watch").propose(HomeProfile(order = listOf(tube)), listOf(tube))
+        assertEquals(emptyList(), withSections.order)
+        assertEquals(sec, withSections.sections)
+        assertEquals("section:watch", withSections.startFocus)
     }
 
     @Test fun diffsCompareResolvedComponentsAndShowProfileKeys() {
@@ -322,10 +350,10 @@ class PackageTargetsTest {
         val restyled = HiddenAppsDiff.compute(setOf(tube), setOf("pkg:com.tube"), installed, keys = keys)
         assertFalse(restyled.changed)
         assertEquals(emptyList(), restyled.newlyHiddenInstalled + restyled.newlyShownInstalled + restyled.unavailableHidden)
-        val v3View = HiddenAppsDiff.compute(setOf(tube), setOf("pkg:com.tube"), installed)
-        assertTrue(v3View.changed)
-        assertEquals(listOf("pkg:com.tube"), v3View.newlyHiddenUnavailable)
-        assertEquals(listOf(tube), v3View.newlyShownInstalled)
+        val noCatalog = HiddenAppsDiff.compute(setOf(tube), setOf("pkg:com.tube"), installed)
+        assertTrue(noCatalog.changed)
+        assertEquals(listOf("pkg:com.tube"), noCatalog.newlyHiddenUnavailable)
+        assertEquals(listOf(tube), noCatalog.newlyShownInstalled)
 
         val hide = HiddenAppsDiff.compute(emptySet(), setOf("pkg:com.files", "pkg:gone.app"), installed, keys = keys)
         assertTrue(hide.changed)
@@ -364,8 +392,8 @@ class PackageTargetsTest {
         assertEquals(listOf(LabelChange("pkg:gone.app", "Gone", null, false)), renamed.removed)
         assertEquals(emptyList(), renamed.unavailableLabels)
 
-        val v3View = LabelsDiff.compute(mapOf(tube to "Tube"), mapOf("pkg:com.tube" to "Tube"), available)
-        assertTrue(v3View.changed)
-        assertEquals(listOf("pkg:com.tube"), v3View.unavailableLabels)
+        val noCatalog = LabelsDiff.compute(mapOf(tube to "Tube"), mapOf("pkg:com.tube" to "Tube"), available)
+        assertTrue(noCatalog.changed)
+        assertEquals(listOf("pkg:com.tube"), noCatalog.unavailableLabels)
     }
 }

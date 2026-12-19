@@ -50,6 +50,12 @@ sealed interface RouteAction {
         val contentLength: Int,
         val expectContinue: Boolean,
     ) : RouteAction
+    data class ReadThumbnailBody(
+        val framing: BodyFraming,
+        val contentLength: Int,
+        val expectContinue: Boolean,
+    ) : RouteAction
+    data class SendThumbnail(val id: String) : RouteAction
 }
 
 /** The editor model response. [devicesChanged] is true when another phone loaded the editor. */
@@ -67,10 +73,13 @@ object LanTransferHttp {
     const val MAX_UNLOCK_BODY_BYTES = 64
     const val MAX_PROFILE_BODY_BYTES = LanTransferSession.MAX_BODY_BYTES
     const val MAX_PROFILE_SYNC_BODY_BYTES = 8 * 1024
+    const val MAX_THUMBNAIL_BODY_BYTES = ThumbnailRules.MAX_BYTES
 
     const val HTML_CSP =
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; " +
+        "default-src 'none'; img-src 'self' blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; " +
             "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+
+    private val THUMBNAIL_MEDIA_TYPES = setOf("image/png", "image/webp", "image/jpeg")
 
     val CONTINUE_100_BYTES: ByteArray = "HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.US_ASCII)
 
@@ -322,6 +331,16 @@ object LanTransferHttp {
                 "profile-sync/disconnect" -> return evaluateTokenProfileSyncPost(
                     head, token, ProfileSyncPostAction.DISCONNECT, session, nowMs,
                 )
+                "thumbnail" -> return evaluateTokenThumbnailPost(head, token, session, nowMs)
+                else -> {
+                    val tail = rest.substring(slash + 1)
+                    if (tail.startsWith("thumbnail/")) {
+                        val id = tail.removePrefix("thumbnail/")
+                        if (ThumbnailRules.isLocalAssetId(id)) {
+                            return evaluateTokenThumbnailGet(head, token, id, session, nowMs)
+                        }
+                    }
+                }
             }
         }
         return authFailureResponse(session.recordAuthFailure(nowMs), session)
@@ -394,6 +413,36 @@ object LanTransferHttp {
         return parseBodyFraming(head.headers, MAX_PROFILE_SYNC_BODY_BYTES) { framing, length, expect ->
             RouteAction.ReadProfileSyncBody(action, framing, length, expect)
         }
+    }
+
+    private fun evaluateTokenThumbnailPost(
+        head: HttpRequestHead,
+        token: String,
+        session: LanTransferSession,
+        nowMs: Long,
+    ): RouteAction {
+        if (head.method != "POST") return methodNotAllowed("POST")
+        if (mediaTypeOf(head.headers["content-type"]) !in THUMBNAIL_MEDIA_TYPES) {
+            return RouteAction.Respond(jsonError(415, "Unsupported Media Type", "Expected PNG, WebP, or JPEG image."))
+        }
+        val auth = session.verifyTokenAndExtend(token, nowMs)
+        if (auth != AuthResult.OK) return authFailureResponse(auth, session)
+        return parseBodyFraming(head.headers, MAX_THUMBNAIL_BODY_BYTES) { framing, length, expect ->
+            RouteAction.ReadThumbnailBody(framing, length, expect)
+        }
+    }
+
+    private fun evaluateTokenThumbnailGet(
+        head: HttpRequestHead,
+        token: String,
+        id: String,
+        session: LanTransferSession,
+        nowMs: Long,
+    ): RouteAction {
+        if (head.method != "GET") return methodNotAllowed("GET")
+        val auth = session.verifyTokenAndExtend(token, nowMs)
+        if (auth != AuthResult.OK) return authFailureResponse(auth, session)
+        return RouteAction.SendThumbnail(id)
     }
 
     /**
@@ -645,6 +694,13 @@ object LanTransferHttp {
         contentType = "application/json; charset=utf-8",
         body = jsonBytes,
         extraHeaders = mapOf("Content-Disposition" to "attachment; filename=\"mirror-layout.json\""),
+    )
+
+    fun thumbnailResponse(webpBytes: ByteArray): HttpResponse = HttpResponse(
+        status = 200,
+        reason = "OK",
+        contentType = "image/webp",
+        body = webpBytes,
     )
 
     fun redirectResponse(location: String): HttpResponse = HttpResponse(

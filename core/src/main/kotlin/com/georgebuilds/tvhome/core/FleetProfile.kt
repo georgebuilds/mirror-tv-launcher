@@ -37,47 +37,77 @@ data class DeviceMatch(
 
 enum class ProfileKey {
     ORDER,
+    SECTIONS,
+    START_FOCUS,
+    HEADER,
     HIDDEN,
     SHOWN,
-    LABELS,
+    NEW_APPS,
+    ITEMS,
     THEME,
     COLOR_MODE,
     LAYOUT,
     RAIL_POSITION,
     PANEL_PLACEMENT,
+    FONT,
+    TILE_RADIUS,
+    TILE_SHADOW,
+    TILE_LABELS,
     PANELS,
-    AMBIENT,
-    NEW_APPS,
+    SCREEN_REST,
+    SCHEDULE,
 }
 
 data class ProfilePatch(
     val order: List<String>? = null,
+    val sections: List<HomeSection>? = null,
+    val startFocus: FieldPatch<String> = FieldPatch.Inherit,
+    val header: HomeHeaderPatch? = null,
     val hidden: Set<String>? = null,
     val shown: Set<String>? = null,
-    val labels: Map<String, String>? = null,
+    val newApps: NewAppsPolicy? = null,
+    val items: Map<String, ItemPatch>? = null,
     val theme: HomeTheme? = null,
     val colorMode: HomeColorMode? = null,
     val layout: HomeLayout? = null,
     val railPosition: RailPosition? = null,
     val panelPlacement: PanelPlacement? = null,
+    val font: HomeFont? = null,
+    val tileRadius: TileCornerRadius? = null,
+    val tileShadow: TileShadow? = null,
+    val tileLabels: Boolean? = null,
     val panels: List<HookPanel>? = null,
-    val ambient: AmbientConfig? = null,
-    val newApps: NewAppsPolicy? = null,
+    val screenRest: ScreenRestPatch? = null,
+    val schedule: List<ScheduleWindow>? = null,
 ) {
+    init {
+        require(order == null || sections == null) {
+            "Profile patch cannot set both order and sections."
+        }
+    }
+
     val keys: Set<ProfileKey>
         get() = buildSet {
             if (order != null) add(ProfileKey.ORDER)
+            if (sections != null) add(ProfileKey.SECTIONS)
+            if (startFocus !== FieldPatch.Inherit) add(ProfileKey.START_FOCUS)
+            if (header != null && !header.isEmpty) add(ProfileKey.HEADER)
             if (hidden != null) add(ProfileKey.HIDDEN)
             if (shown != null) add(ProfileKey.SHOWN)
-            if (labels != null) add(ProfileKey.LABELS)
+            if (newApps != null) add(ProfileKey.NEW_APPS)
+            if (items != null) add(ProfileKey.ITEMS)
             if (theme != null) add(ProfileKey.THEME)
             if (colorMode != null) add(ProfileKey.COLOR_MODE)
             if (layout != null) add(ProfileKey.LAYOUT)
             if (railPosition != null) add(ProfileKey.RAIL_POSITION)
             if (panelPlacement != null) add(ProfileKey.PANEL_PLACEMENT)
+            if (font != null) add(ProfileKey.FONT)
+            if (tileRadius != null) add(ProfileKey.TILE_RADIUS)
+            if (tileShadow != null) add(ProfileKey.TILE_SHADOW)
+            if (tileLabels != null) add(ProfileKey.TILE_LABELS)
             if (panels != null) add(ProfileKey.PANELS)
-            if (ambient != null) add(ProfileKey.AMBIENT)
-            if (newApps != null) add(ProfileKey.NEW_APPS)
+            if (screenRest != null && !screenRest.isEmpty) add(ProfileKey.SCREEN_REST)
+            if (schedule != null) add(ProfileKey.SCHEDULE)
         }
 
     val isEmpty: Boolean get() = keys.isEmpty()
@@ -85,9 +115,13 @@ data class ProfilePatch(
     val allTargetKeys: Set<String>
         get() = buildSet {
             order?.let(::addAll)
+            sections?.forEach { addAll(it.items) }
+            if (startFocus is FieldPatch.Set && TargetId.isValidTarget(startFocus.value)) {
+                add(startFocus.value)
+            }
             hidden?.let(::addAll)
             shown?.let(::addAll)
-            labels?.keys?.let(::addAll)
+            items?.keys?.let(::addAll)
         }
 
     companion object {
@@ -192,41 +226,129 @@ object FleetProfile {
     fun resolve(doc: FleetDocument, id: DeviceIdentity): HomeProfile =
         match(doc, id)?.let { apply(doc.base, it.set) } ?: doc.base
 
-    fun apply(profile: HomeProfile, patch: ProfilePatch): HomeProfile = profile.copy(
-        order = patch.order ?: profile.order,
-        appearance = HomeAppearance(
-            theme = patch.theme ?: profile.appearance.theme,
-            colorMode = patch.colorMode ?: profile.appearance.colorMode,
-            layout = patch.layout ?: profile.appearance.layout,
-            railPosition = patch.railPosition ?: profile.appearance.railPosition,
-            panelPlacement = patch.panelPlacement ?: profile.appearance.panelPlacement,
-        ),
-        panels = patch.panels ?: profile.panels,
-        hidden = patch.hidden ?: profile.hidden,
-        shown = patch.shown ?: profile.shown,
-        labels = if (patch.labels != null) profile.labels + patch.labels else profile.labels,
-        ambient = patch.ambient ?: profile.ambient,
-        newApps = patch.newApps ?: profile.newApps,
-    )
+    fun apply(profile: HomeProfile, patch: ProfilePatch): HomeProfile {
+        val nextOrder: List<String>
+        val nextSections: List<HomeSection>
+        when {
+            patch.sections != null -> {
+                nextOrder = emptyList()
+                nextSections = patch.sections
+            }
+            patch.order != null -> {
+                nextOrder = patch.order
+                nextSections = emptyList()
+            }
+            else -> {
+                nextOrder = profile.order
+                nextSections = profile.sections
+            }
+        }
+        val nextStartFocus = when (patch.startFocus) {
+            FieldPatch.Inherit -> profile.startFocus
+            FieldPatch.Clear -> null
+            is FieldPatch.Set -> patch.startFocus.value
+        }
+        val nextItems = if (patch.items == null) {
+            profile.items
+        } else {
+            val merged = LinkedHashMap(profile.items)
+            for ((key, itemPatch) in patch.items) {
+                val resolved = itemPatch.applyTo(merged[key])
+                if (resolved == null) merged.remove(key) else merged[key] = resolved
+            }
+            merged.toMap()
+        }
+        val nextTiles = TileAppearance(
+            radius = patch.tileRadius ?: profile.appearance.tiles.radius,
+            shadow = patch.tileShadow ?: profile.appearance.tiles.shadow,
+            showLabels = patch.tileLabels ?: profile.appearance.tiles.showLabels,
+        )
+        return profile.copy(
+            order = nextOrder,
+            sections = nextSections,
+            startFocus = nextStartFocus,
+            header = patch.header?.applyTo(profile.header) ?: profile.header,
+            appearance = HomeAppearance(
+                theme = patch.theme ?: profile.appearance.theme,
+                colorMode = patch.colorMode ?: profile.appearance.colorMode,
+                layout = patch.layout ?: profile.appearance.layout,
+                railPosition = patch.railPosition ?: profile.appearance.railPosition,
+                panelPlacement = patch.panelPlacement ?: profile.appearance.panelPlacement,
+                font = patch.font ?: profile.appearance.font,
+                tiles = nextTiles,
+            ),
+            panels = patch.panels ?: profile.panels,
+            hidden = patch.hidden ?: profile.hidden,
+            shown = patch.shown ?: profile.shown,
+            items = nextItems,
+            screenRest = patch.screenRest?.applyTo(profile.screenRest) ?: profile.screenRest,
+            schedule = patch.schedule ?: profile.schedule,
+            newApps = patch.newApps ?: profile.newApps,
+        )
+    }
 
-    fun merge(base: ProfilePatch, delta: ProfilePatch): ProfilePatch = ProfilePatch(
-        order = delta.order ?: base.order,
-        hidden = delta.hidden ?: base.hidden,
-        shown = delta.shown ?: base.shown,
-        labels = when {
-            base.labels == null -> delta.labels
-            delta.labels == null -> base.labels
-            else -> base.labels + delta.labels
-        },
-        theme = delta.theme ?: base.theme,
-        colorMode = delta.colorMode ?: base.colorMode,
-        layout = delta.layout ?: base.layout,
-        railPosition = delta.railPosition ?: base.railPosition,
-        panelPlacement = delta.panelPlacement ?: base.panelPlacement,
-        panels = delta.panels ?: base.panels,
-        ambient = delta.ambient ?: base.ambient,
-        newApps = delta.newApps ?: base.newApps,
-    )
+    fun merge(base: ProfilePatch, delta: ProfilePatch): ProfilePatch {
+        val mergedOrder: List<String>?
+        val mergedSections: List<HomeSection>?
+        when {
+            delta.sections != null -> {
+                mergedOrder = null
+                mergedSections = delta.sections
+            }
+            delta.order != null -> {
+                mergedOrder = delta.order
+                mergedSections = null
+            }
+            else -> {
+                mergedOrder = base.order
+                mergedSections = base.sections
+            }
+        }
+        val mergedItems = when {
+            base.items == null -> delta.items
+            delta.items == null -> base.items
+            else -> {
+                val out = LinkedHashMap(base.items)
+                for ((key, deltaItem) in delta.items) {
+                    val prior = out[key]
+                    out[key] = prior?.mergeWith(deltaItem) ?: deltaItem
+                }
+                out.toMap()
+            }
+        }
+        val mergedHeader = when {
+            base.header == null -> delta.header
+            delta.header == null -> base.header
+            else -> base.header.mergeWith(delta.header)
+        }
+        val mergedScreenRest = when {
+            base.screenRest == null -> delta.screenRest
+            delta.screenRest == null -> base.screenRest
+            else -> base.screenRest.mergeWith(delta.screenRest)
+        }
+        return ProfilePatch(
+            order = mergedOrder,
+            sections = mergedSections,
+            startFocus = if (delta.startFocus === FieldPatch.Inherit) base.startFocus else delta.startFocus,
+            header = mergedHeader,
+            hidden = delta.hidden ?: base.hidden,
+            shown = delta.shown ?: base.shown,
+            newApps = delta.newApps ?: base.newApps,
+            items = mergedItems,
+            theme = delta.theme ?: base.theme,
+            colorMode = delta.colorMode ?: base.colorMode,
+            layout = delta.layout ?: base.layout,
+            railPosition = delta.railPosition ?: base.railPosition,
+            panelPlacement = delta.panelPlacement ?: base.panelPlacement,
+            font = delta.font ?: base.font,
+            tileRadius = delta.tileRadius ?: base.tileRadius,
+            tileShadow = delta.tileShadow ?: base.tileShadow,
+            tileLabels = delta.tileLabels ?: base.tileLabels,
+            panels = delta.panels ?: base.panels,
+            screenRest = mergedScreenRest,
+            schedule = delta.schedule ?: base.schedule,
+        )
+    }
 
     /**
      * Folds [override] into [doc] for [id]: if an overlay matches, each edited key is written
@@ -243,40 +365,70 @@ object FleetProfile {
         return doc.copy(devices = updatedDevices.toList())
     }
 
-    /** Drops override entries whose values already equal [remoteEffective] (per key for `labels`). */
+    /** Drops override entries whose values already equal [remoteEffective] (per key and field for `items`). */
     fun prune(override: ProfilePatch, remoteEffective: HomeProfile): ProfilePatch {
-        val remainingLabels = override.labels
-            ?.filter { (key, value) -> remoteEffective.labels[key] != value }
-            ?.takeIf { it.isNotEmpty() }
+        val remainingStartFocus = when (override.startFocus) {
+            FieldPatch.Inherit -> FieldPatch.Inherit
+            FieldPatch.Clear -> if (remoteEffective.startFocus == null) FieldPatch.Inherit else FieldPatch.Clear
+            is FieldPatch.Set -> if (override.startFocus.value == remoteEffective.startFocus) {
+                FieldPatch.Inherit
+            } else {
+                override.startFocus
+            }
+        }
+        val remainingItems = override.items?.let { map ->
+            buildMap {
+                for ((key, itemPatch) in map) {
+                    val pruned = itemPatch.pruneAgainst(remoteEffective.items[key])
+                    if (pruned != null) put(key, pruned)
+                }
+            }.takeIf { it.isNotEmpty() }
+        }
         return ProfilePatch(
-            order = override.order?.takeIf { it != remoteEffective.order },
+            order = override.order?.takeIf { it != remoteEffective.order || remoteEffective.sections.isNotEmpty() },
+            sections = override.sections?.takeIf { it != remoteEffective.sections },
+            startFocus = remainingStartFocus,
+            header = override.header?.pruneAgainst(remoteEffective.header),
             hidden = override.hidden?.takeIf { it != remoteEffective.hidden },
             shown = override.shown?.takeIf { it != remoteEffective.shown },
-            labels = remainingLabels,
+            newApps = override.newApps?.takeIf { it != remoteEffective.newApps },
+            items = remainingItems,
             theme = override.theme?.takeIf { it != remoteEffective.appearance.theme },
             colorMode = override.colorMode?.takeIf { it != remoteEffective.appearance.colorMode },
             layout = override.layout?.takeIf { it != remoteEffective.appearance.layout },
             railPosition = override.railPosition?.takeIf { it != remoteEffective.appearance.railPosition },
             panelPlacement = override.panelPlacement?.takeIf { it != remoteEffective.appearance.panelPlacement },
+            font = override.font?.takeIf { it != remoteEffective.appearance.font },
+            tileRadius = override.tileRadius?.takeIf { it != remoteEffective.appearance.tiles.radius },
+            tileShadow = override.tileShadow?.takeIf { it != remoteEffective.appearance.tiles.shadow },
+            tileLabels = override.tileLabels?.takeIf { it != remoteEffective.appearance.tiles.showLabels },
             panels = override.panels?.takeIf { it != remoteEffective.panels },
-            ambient = override.ambient?.takeIf { it != remoteEffective.ambient },
-            newApps = override.newApps?.takeIf { it != remoteEffective.newApps },
+            screenRest = override.screenRest?.pruneAgainst(remoteEffective.screenRest),
+            schedule = override.schedule?.takeIf { it != remoteEffective.schedule },
         )
     }
 
     fun changedKeys(before: HomeProfile, after: HomeProfile): Set<ProfileKey> = buildSet {
         if (before.order != after.order) add(ProfileKey.ORDER)
+        if (before.sections != after.sections) add(ProfileKey.SECTIONS)
+        if (before.startFocus != after.startFocus) add(ProfileKey.START_FOCUS)
+        if (before.header != after.header) add(ProfileKey.HEADER)
         if (before.hidden != after.hidden) add(ProfileKey.HIDDEN)
         if (before.shown != after.shown) add(ProfileKey.SHOWN)
-        if (before.labels != after.labels) add(ProfileKey.LABELS)
+        if (before.newApps != after.newApps) add(ProfileKey.NEW_APPS)
+        if (before.items != after.items) add(ProfileKey.ITEMS)
         if (before.appearance.theme != after.appearance.theme) add(ProfileKey.THEME)
         if (before.appearance.colorMode != after.appearance.colorMode) add(ProfileKey.COLOR_MODE)
         if (before.appearance.layout != after.appearance.layout) add(ProfileKey.LAYOUT)
         if (before.appearance.railPosition != after.appearance.railPosition) add(ProfileKey.RAIL_POSITION)
         if (before.appearance.panelPlacement != after.appearance.panelPlacement) add(ProfileKey.PANEL_PLACEMENT)
+        if (before.appearance.font != after.appearance.font) add(ProfileKey.FONT)
+        if (before.appearance.tiles.radius != after.appearance.tiles.radius) add(ProfileKey.TILE_RADIUS)
+        if (before.appearance.tiles.shadow != after.appearance.tiles.shadow) add(ProfileKey.TILE_SHADOW)
+        if (before.appearance.tiles.showLabels != after.appearance.tiles.showLabels) add(ProfileKey.TILE_LABELS)
         if (before.panels != after.panels) add(ProfileKey.PANELS)
-        if (before.ambient != after.ambient) add(ProfileKey.AMBIENT)
-        if (before.newApps != after.newApps) add(ProfileKey.NEW_APPS)
+        if (before.screenRest != after.screenRest) add(ProfileKey.SCREEN_REST)
+        if (before.schedule != after.schedule) add(ProfileKey.SCHEDULE)
     }
 
     /** Distinct `match.tvName` values from [docs] in first-seen order. */

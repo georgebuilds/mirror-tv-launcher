@@ -15,9 +15,12 @@ class FleetProfileTest {
     private val hdmi2 = "input:com.oem/.Hdmi2/HW2"
     private val panelA = HookPanel("agenda", "Agenda", PanelTemplate.AGENDA, "http://192.168.0.10/a", 60)
     private val panelB = HookPanel("chips", "Chips", PanelTemplate.CHIPS, "http://192.168.0.10/c", 120)
+    private val watchSection = HomeSection("watch", "Watch", listOf(pkgNetflix, appA), showLabels = false)
+    private val dayWindow = ScheduleWindow("day", ScheduleDay.ALL, 420, 1110, SchedulePatch(colorMode = HomeColorMode.LIGHT))
+    private val thumbA = ThumbnailSpec("assets/a.webp")
+    private val thumbB = ThumbnailSpec("assets/b.png", ThumbnailFit.CONTAIN, "#141414")
 
     @Test fun validationRulesCoverIdsCodenamesMetaSchemaAndCredentials() {
-        // Device IDs follow panel ID regex.
         for (valid in listOf("a", "office", "living-room-2", "a" + "b".repeat(31))) {
             assertTrue(FleetProfile.isValidDeviceId(valid), valid)
         }
@@ -25,7 +28,6 @@ class FleetProfileTest {
             assertFalse(FleetProfile.isValidDeviceId(invalid), invalid)
         }
 
-        // Device codenames allow mixed case, digits, underscores, dots, hyphens, up to 64 chars.
         for (valid in listOf("lushan", "keoneae", "BRAVIA_ATV3", "emulator64_x86_64", "a".repeat(64))) {
             assertTrue(FleetProfile.isValidDeviceCodename(valid), valid)
         }
@@ -33,7 +35,6 @@ class FleetProfileTest {
             assertFalse(FleetProfile.isValidDeviceCodename(invalid), invalid)
         }
 
-        // Meta text & source rules.
         assertTrue(FleetProfile.isValidMetaText("fernandez-household"))
         assertTrue(FleetProfile.isValidMetaText("a".repeat(64)))
         assertFalse(FleetProfile.isValidMetaText(""))
@@ -56,8 +57,7 @@ class FleetProfileTest {
         assertFalse(FleetProfile.isValidMetaSource(""))
         assertFalse(FleetProfile.isValidMetaSource("https://user:pass@github.com/georgebuilds/home-config"))
 
-        // Schema URLs require https://, <= 256 chars, plain unicode, no whitespace, no userinfo, valid host.
-        assertTrue(FleetProfile.isValidSchemaUrl("https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json"))
+        assertTrue(FleetProfile.isValidSchemaUrl("https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json"))
         assertFalse(FleetProfile.isValidSchemaUrl("http://georgebuilds.github.io/schema.json"))
         assertFalse(FleetProfile.isValidSchemaUrl("https://example.com/" + "a".repeat(250)))
         assertFalse(FleetProfile.isValidSchemaUrl("https://example.com/\u0007bad"))
@@ -66,7 +66,6 @@ class FleetProfileTest {
         assertFalse(FleetProfile.isValidSchemaUrl("https://example.com/[invalid]"))
         assertFalse(FleetProfile.isValidSchemaUrl("https:///no-host.json"))
 
-        // Credential keys rejected case-insensitively.
         for (cred in listOf(
             "token", "Token", "TOKEN", "pat", "PAT", "secret", "Secret",
             "password", "PASSWORD", "apikey", "apiKey", "api_key", "API_KEY",
@@ -74,7 +73,7 @@ class FleetProfileTest {
         )) {
             assertTrue(FleetProfile.isCredentialKey(cred), cred)
         }
-        for (ok in listOf("theme", "meta", "devices", "source", "revision", "labels", "tokens")) {
+        for (ok in listOf("theme", "meta", "devices", "source", "revision", "items", "tokens")) {
             assertFalse(FleetProfile.isCredentialKey(ok), ok)
         }
     }
@@ -89,6 +88,9 @@ class FleetProfileTest {
         assertFailsWith<IllegalArgumentException> {
             DeviceOverlay("Bad_Id", DeviceMatch(tvName = "office"), ProfilePatch.EMPTY)
         }
+        assertFailsWith<IllegalArgumentException> {
+            ProfilePatch(order = listOf(appA), sections = listOf(watchSection))
+        }
         val duplicate = listOf(
             DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch.EMPTY),
             DeviceOverlay("office", DeviceMatch(deviceCodename = "lushan"), ProfilePatch.EMPTY),
@@ -99,9 +101,7 @@ class FleetProfileTest {
             DeviceOverlay("tv-$i", DeviceMatch(tvName = "tv-$i"), ProfilePatch.EMPTY)
         }
         assertFailsWith<IllegalArgumentException> { FleetDocument(devices = nine) }
-
-        val eight = nine.take(8)
-        assertEquals(8, FleetDocument(devices = eight).devices.size)
+        assertEquals(8, FleetDocument(devices = nine.take(8)).devices.size)
     }
 
     @Test fun overlayMatchingAndsFieldsAndFirstMatchWins() {
@@ -131,41 +131,36 @@ class FleetProfileTest {
         assertEquals("name and codename", MatchBasis.NAME_AND_CODENAME.label)
         assertEquals(HomeTheme.HEARTH, FleetProfile.resolve(doc, hisenseOffice).appearance.theme)
 
-        // Same tvName but different codename skips ANDed first overlay, matches second.
         val otherOffice = DeviceIdentity("office", "sabrina")
         assertEquals(officeNameOnly, FleetProfile.match(doc, otherOffice))
         assertEquals(MatchBasis.NAME, FleetProfile.matchBasis(officeNameOnly.match))
         assertEquals("name", MatchBasis.NAME.label)
         assertEquals(HomeTheme.GLADE, FleetProfile.resolve(doc, otherOffice).appearance.theme)
 
-        // Unset tvName matches codename-only overlay.
         val rca = DeviceIdentity(null, "keoneae")
         assertEquals(rcaCodename, FleetProfile.match(doc, rca))
         assertEquals(MatchBasis.CODENAME, FleetProfile.matchBasis(rcaCodename.match))
         assertEquals("codename", MatchBasis.CODENAME.label)
         assertEquals(HomeTheme.FILAMENT, FleetProfile.resolve(doc, rca).appearance.theme)
 
-        // Wrong tvName and wrong codename falls back to base.
         val unknown = DeviceIdentity("guest", "sabrina")
         assertNull(FleetProfile.match(doc, unknown))
         assertEquals(doc.base, FleetProfile.resolve(doc, unknown))
     }
 
-    @Test fun applyReplacesWholesaleExceptLabelsMergeByKey() {
+    @Test fun applyHandlesAllGroupedDomainsItemsClearingAndMutualExclusion() {
         val base = HomeProfile(
             order = listOf(appA, appB),
-            appearance = HomeAppearance(
-                theme = HomeTheme.LUMEN,
-                colorMode = HomeColorMode.DARK,
-                layout = HomeLayout.GRID,
-                railPosition = RailPosition.LEFT,
-                panelPlacement = PanelPlacement.TOP,
-            ),
+            startFocus = appA,
+            appearance = HomeAppearance(),
             panels = listOf(panelA),
             hidden = setOf(appB),
             shown = emptySet(),
-            labels = mapOf(hdmi1 to "Console", hdmi2 to "Switch"),
-            ambient = AmbientConfig(idleMinutes = 5),
+            items = mapOf(
+                hdmi1 to ItemConfig(label = "Console", thumbnail = thumbA, showLabel = true),
+                hdmi2 to ItemConfig(label = "Switch"),
+            ),
+            screenRest = AmbientConfig(idleMinutes = 5, showClock = true, showPanels = true),
             newApps = NewAppsPolicy(),
         )
 
@@ -173,50 +168,82 @@ class FleetProfileTest {
         assertEquals(emptySet(), ProfilePatch.EMPTY.keys)
         assertEquals(emptySet(), ProfilePatch.EMPTY.allTargetKeys)
         assertEquals(base, FleetProfile.apply(base, ProfilePatch.EMPTY))
+        assertTrue(ProfilePatch(screenRest = ScreenRestPatch()).isEmpty)
 
-        val fullPatch = ProfilePatch(
-            order = listOf(pkgNetflix, appA),
+        val sectionsPatch = ProfilePatch(
+            sections = listOf(watchSection),
+            startFocus = FieldPatch.Set("section:watch"),
+            header = HomeHeaderPatch(title = FieldPatch.Set("Living Room")),
             hidden = setOf(appA),
             shown = setOf(appB),
-            labels = mapOf(hdmi1 to "PS5", appA to "Alpha"),
+            newApps = NewAppsPolicy(tv = NewAppVisibility.HIDE, standard = NewAppVisibility.SHOW, position = NewAppPosition.START),
+            items = mapOf(
+                hdmi1 to ItemPatch(label = FieldPatch.Set("PS5"), thumbnail = FieldPatch.Clear),
+                hdmi2 to ItemPatch.CLEAR_ALL,
+                appA to ItemPatch(label = FieldPatch.Set("Alpha"), thumbnail = FieldPatch.Set(thumbB), showLabel = FieldPatch.Set(false)),
+            ),
             theme = HomeTheme.HEARTH,
             colorMode = HomeColorMode.LIGHT,
             layout = HomeLayout.LIST,
             railPosition = RailPosition.RIGHT,
             panelPlacement = PanelPlacement.RAIL,
+            font = HomeFont.ATKINSON,
+            tileRadius = TileCornerRadius.SOFT,
+            tileShadow = TileShadow.MEDIUM,
+            tileLabels = false,
             panels = listOf(panelB),
-            ambient = AmbientConfig(idleMinutes = 15, showClock = true, showPanels = false),
-            newApps = NewAppsPolicy(tv = NewAppVisibility.HIDE, standard = NewAppVisibility.SHOW, position = NewAppPosition.START),
+            screenRest = ScreenRestPatch(idleMinutes = 15, showPanels = false),
+            schedule = listOf(dayWindow),
         )
-        assertFalse(fullPatch.isEmpty)
-        assertEquals(ProfileKey.entries.toSet(), fullPatch.keys)
-        assertEquals(setOf(pkgNetflix, appA, appB, hdmi1), fullPatch.allTargetKeys)
+        assertFalse(sectionsPatch.isEmpty)
+        assertEquals(ProfileKey.entries.toSet() - ProfileKey.ORDER, sectionsPatch.keys)
+        assertEquals(setOf(pkgNetflix, appA, appB, hdmi1, hdmi2), sectionsPatch.allTargetKeys)
+        assertEquals(setOf(appA, hdmi1), ProfilePatch(order = listOf(appA), startFocus = FieldPatch.Set(hdmi1)).allTargetKeys)
 
-        val applied = FleetProfile.apply(base, fullPatch)
-        assertEquals(listOf(pkgNetflix, appA), applied.order)
+        val applied = FleetProfile.apply(base, sectionsPatch)
+        assertEquals(emptyList(), applied.order)
+        assertEquals(listOf(watchSection), applied.sections)
+        assertEquals("section:watch", applied.startFocus)
         assertEquals(setOf(appA), applied.hidden)
         assertEquals(setOf(appB), applied.shown)
-        // Labels merged by key: hdmi1 replaced, hdmi2 preserved from base, appA added.
-        assertEquals(mapOf(hdmi1 to "PS5", hdmi2 to "Switch", appA to "Alpha"), applied.labels)
+        assertEquals(
+            mapOf(
+                hdmi1 to ItemConfig(label = "PS5", thumbnail = null, showLabel = true),
+                appA to ItemConfig(label = "Alpha", thumbnail = thumbB, showLabel = false),
+            ),
+            applied.items,
+        )
         assertEquals(HomeTheme.HEARTH, applied.appearance.theme)
         assertEquals(HomeColorMode.LIGHT, applied.appearance.colorMode)
         assertEquals(HomeLayout.LIST, applied.appearance.layout)
         assertEquals(RailPosition.RIGHT, applied.appearance.railPosition)
         assertEquals(PanelPlacement.RAIL, applied.appearance.panelPlacement)
+        assertEquals(HomeFont.ATKINSON, applied.appearance.font)
+        assertEquals(TileAppearance(TileCornerRadius.SOFT, TileShadow.MEDIUM, false), applied.appearance.tiles)
         assertEquals(listOf(panelB), applied.panels)
-        assertEquals(AmbientConfig(idleMinutes = 15, showClock = true, showPanels = false), applied.ambient)
-        assertEquals(NewAppsPolicy(NewAppVisibility.HIDE, NewAppVisibility.SHOW, NewAppPosition.START), applied.newApps)
+        assertEquals(AmbientConfig(idleMinutes = 15, showClock = true, showPanels = false), applied.screenRest)
+        assertEquals(listOf(dayWindow), applied.schedule)
+
+        // Switching back from sections to flat order clears sections, and startFocus Clear clears startFocus.
+        val flatAgain = FleetProfile.apply(applied, ProfilePatch(order = listOf(appB), startFocus = FieldPatch.Clear))
+        assertEquals(listOf(appB), flatAgain.order)
+        assertEquals(emptyList(), flatAgain.sections)
+        assertNull(flatAgain.startFocus)
     }
 
-    @Test fun mergeFoldPruneAndChangedKeysCoverAllTwelveKeys() {
+    @Test fun mergeFoldPruneAndChangedKeysCoverAllKeys() {
         val base = HomeProfile(
             order = listOf(appA),
-            appearance = HomeAppearance(HomeTheme.LUMEN, HomeColorMode.DARK, HomeLayout.GRID, RailPosition.LEFT, PanelPlacement.TOP),
+            startFocus = appA,
+            appearance = HomeAppearance(),
             panels = listOf(panelA),
             hidden = setOf(appB),
             shown = emptySet(),
-            labels = mapOf(hdmi1 to "Base1", hdmi2 to "Base2"),
-            ambient = AmbientConfig.DEFAULT,
+            items = mapOf(
+                hdmi1 to ItemConfig(label = "Base1"),
+                hdmi2 to ItemConfig(label = "Base2"),
+            ),
+            screenRest = AmbientConfig.DEFAULT,
             newApps = NewAppsPolicy(),
         )
         val officeOverlay = DeviceOverlay(
@@ -224,7 +251,8 @@ class FleetProfileTest {
             match = DeviceMatch(tvName = "office"),
             set = ProfilePatch(
                 layout = HomeLayout.LIST,
-                labels = mapOf(hdmi1 to "Office1"),
+                items = mapOf(hdmi1 to ItemPatch(label = FieldPatch.Set("Office1"))),
+                screenRest = ScreenRestPatch(idleMinutes = 10),
             ),
         )
         val bedroomOverlay = DeviceOverlay(
@@ -237,22 +265,29 @@ class FleetProfileTest {
         val bedroomId = DeviceIdentity("bedroom", "keoneae")
         val guestId = DeviceIdentity("guest", "sabrina")
 
-        // Empty override is a no-op.
         assertEquals(doc, FleetProfile.fold(doc, officeId, ProfilePatch.EMPTY))
 
-        // Folding into a matched overlay creates missing keys in that overlay's set and merges labels,
-        // without mutating base or other overlays.
         val override = ProfilePatch(
-            order = listOf(appB, appA),
+            sections = listOf(watchSection),
+            startFocus = FieldPatch.Set("section:watch"),
+            header = HomeHeaderPatch(title = FieldPatch.Set("Office TV"), showSubtitle = false),
             hidden = emptySet(),
             shown = setOf(appB),
-            labels = mapOf(hdmi2 to "Couch2"),
+            items = mapOf(
+                hdmi1 to ItemPatch(thumbnail = FieldPatch.Set(thumbA)),
+                hdmi2 to ItemPatch(label = FieldPatch.Set("Couch2")),
+            ),
             theme = HomeTheme.HEARTH,
             colorMode = HomeColorMode.LIGHT,
             railPosition = RailPosition.RIGHT,
             panelPlacement = PanelPlacement.RAIL,
+            font = HomeFont.INTER,
+            tileRadius = TileCornerRadius.LARGE,
+            tileShadow = TileShadow.DEEP,
+            tileLabels = false,
             panels = listOf(panelB),
-            ambient = AmbientConfig(idleMinutes = 10),
+            screenRest = ScreenRestPatch(showPanels = false),
+            schedule = listOf(dayWindow),
             newApps = NewAppsPolicy(tv = NewAppVisibility.HIDE),
         )
         val foldedOffice = FleetProfile.fold(doc, officeId, override)
@@ -264,89 +299,98 @@ class FleetProfileTest {
             FleetProfile.resolve(foldedOffice, officeId),
         )
         assertEquals(
-            mapOf(hdmi1 to "Office1", hdmi2 to "Couch2"),
-            foldedOffice.devices[0].set.labels,
+            ItemPatch(label = FieldPatch.Set("Office1"), thumbnail = FieldPatch.Set(thumbA)),
+            foldedOffice.devices[0].set.items?.get(hdmi1),
         )
+        assertEquals(ScreenRestPatch(idleMinutes = 10, showPanels = false), foldedOffice.devices[0].set.screenRest)
 
-        // Folding with null base labels and non-null delta labels, and vice versa.
-        val mergedNullBase = FleetProfile.merge(ProfilePatch(theme = HomeTheme.GLADE), ProfilePatch(labels = mapOf(hdmi1 to "A")))
-        assertEquals(mapOf(hdmi1 to "A"), mergedNullBase.labels)
-        assertEquals(HomeTheme.GLADE, mergedNullBase.theme)
-        val mergedNullDelta = FleetProfile.merge(ProfilePatch(labels = mapOf(hdmi1 to "A")), ProfilePatch(layout = HomeLayout.LIST))
-        assertEquals(mapOf(hdmi1 to "A"), mergedNullDelta.labels)
-        assertEquals(HomeLayout.LIST, mergedNullDelta.layout)
-        val mergedOverrideAll = FleetProfile.merge(
-            ProfilePatch(
-                order = listOf(appA),
-                hidden = setOf(appA),
-                shown = setOf(appB),
-                labels = mapOf(hdmi1 to "Old"),
-                theme = HomeTheme.LUMEN,
-                colorMode = HomeColorMode.DARK,
-                layout = HomeLayout.GRID,
-                railPosition = RailPosition.LEFT,
-                panelPlacement = PanelPlacement.TOP,
-                panels = listOf(panelA),
-                ambient = AmbientConfig.DEFAULT,
-                newApps = NewAppsPolicy(),
-            ),
-            override.copy(layout = HomeLayout.LIST),
+        // Merge order vs sections mutual exclusion and null branches.
+        val orderThenSections = FleetProfile.merge(ProfilePatch(order = listOf(appA)), ProfilePatch(sections = listOf(watchSection)))
+        assertNull(orderThenSections.order)
+        assertEquals(listOf(watchSection), orderThenSections.sections)
+        val sectionsThenOrder = FleetProfile.merge(ProfilePatch(sections = listOf(watchSection)), ProfilePatch(order = listOf(appB)))
+        assertEquals(listOf(appB), sectionsThenOrder.order)
+        assertNull(sectionsThenOrder.sections)
+        val mergedNulls = FleetProfile.merge(
+            ProfilePatch(theme = HomeTheme.GLADE, items = mapOf(hdmi1 to ItemPatch(label = FieldPatch.Set("A")))),
+            ProfilePatch(layout = HomeLayout.LIST),
         )
-        assertEquals(HomeLayout.LIST, mergedOverrideAll.layout)
-        assertEquals(mapOf(hdmi1 to "Old", hdmi2 to "Couch2"), mergedOverrideAll.labels)
+        assertEquals(mapOf(hdmi1 to ItemPatch(label = FieldPatch.Set("A"))), mergedNulls.items)
+        val mergedNullBase = FleetProfile.merge(
+            ProfilePatch(theme = HomeTheme.GLADE),
+            ProfilePatch(items = mapOf(hdmi1 to ItemPatch(label = FieldPatch.Set("A"))), screenRest = ScreenRestPatch(idleMinutes = 5)),
+        )
+        assertEquals(ScreenRestPatch(idleMinutes = 5), mergedNullBase.screenRest)
+        val mergedKeepBaseScreenRest = FleetProfile.merge(
+            ProfilePatch(screenRest = ScreenRestPatch(idleMinutes = 5)),
+            ProfilePatch(theme = HomeTheme.GLADE),
+        )
+        assertEquals(ScreenRestPatch(idleMinutes = 5), mergedKeepBaseScreenRest.screenRest)
 
         // Folding when no overlay matches updates base directly.
         val foldedGuest = FleetProfile.fold(doc, guestId, ProfilePatch(theme = HomeTheme.FILAMENT))
         assertEquals(HomeTheme.FILAMENT, foldedGuest.base.appearance.theme)
-        assertEquals(doc.devices, foldedGuest.devices)
 
         // changedKeys reports every differing key and none when equal.
         assertEquals(emptySet(), FleetProfile.changedKeys(base, base))
         val effectiveOffice = FleetProfile.resolve(foldedOffice, officeId)
         assertEquals(ProfileKey.entries.toSet(), FleetProfile.changedKeys(base, effectiveOffice))
 
-        // prune drops entries matching remoteEffective (per-key for labels) and keeps differing ones.
+        // prune drops entries matching remoteEffective and keeps differing ones.
         val fullPatch = ProfilePatch(
-            order = effectiveOffice.order,
+            sections = effectiveOffice.sections,
+            startFocus = FieldPatch.Set(effectiveOffice.startFocus!!),
             hidden = effectiveOffice.hidden,
             shown = effectiveOffice.shown,
-            labels = mapOf(hdmi1 to "Office1", hdmi2 to "Different"),
+            items = mapOf(
+                hdmi1 to ItemPatch(label = FieldPatch.Set("Office1")),
+                hdmi2 to ItemPatch(label = FieldPatch.Set("Different")),
+            ),
             theme = effectiveOffice.appearance.theme,
             colorMode = effectiveOffice.appearance.colorMode,
             layout = effectiveOffice.appearance.layout,
             railPosition = effectiveOffice.appearance.railPosition,
             panelPlacement = effectiveOffice.appearance.panelPlacement,
+            font = effectiveOffice.appearance.font,
+            tileRadius = effectiveOffice.appearance.tiles.radius,
+            tileShadow = effectiveOffice.appearance.tiles.shadow,
+            tileLabels = effectiveOffice.appearance.tiles.showLabels,
             panels = effectiveOffice.panels,
-            ambient = effectiveOffice.ambient,
+            screenRest = ScreenRestPatch.fromConfig(effectiveOffice.screenRest),
+            schedule = effectiveOffice.schedule,
             newApps = effectiveOffice.newApps,
         )
-        val prunedPartial = FleetProfile.prune(fullPatch, effectiveOffice)
-        assertEquals(ProfilePatch(labels = mapOf(hdmi2 to "Different")), prunedPartial)
-        assertEquals(ProfilePatch.EMPTY, FleetProfile.prune(fullPatch.copy(labels = mapOf(hdmi1 to "Office1")), effectiveOffice))
+        assertEquals(
+            ProfilePatch(items = mapOf(hdmi2 to ItemPatch(label = FieldPatch.Set("Different")))),
+            FleetProfile.prune(fullPatch, effectiveOffice),
+        )
+        assertEquals(
+            ProfilePatch.EMPTY,
+            FleetProfile.prune(fullPatch.copy(items = mapOf(hdmi1 to ItemPatch(label = FieldPatch.Set("Office1")))), effectiveOffice),
+        )
         assertEquals(ProfilePatch.EMPTY, FleetProfile.prune(ProfilePatch.EMPTY, effectiveOffice))
-        // Keep every non-matching field in prune.
-        assertEquals(fullPatch, FleetProfile.prune(fullPatch, base))
+        assertEquals(
+            fullPatch.copy(screenRest = ScreenRestPatch(idleMinutes = 10, showPanels = false)),
+            FleetProfile.prune(fullPatch, base),
+        )
+
+        // Prune startFocus Clear and flat order vs sections.
+        assertEquals(ProfilePatch.EMPTY, FleetProfile.prune(ProfilePatch(startFocus = FieldPatch.Clear), HomeProfile()))
+        assertEquals(
+            ProfilePatch(startFocus = FieldPatch.Clear),
+            FleetProfile.prune(ProfilePatch(startFocus = FieldPatch.Clear), HomeProfile(startFocus = appA)),
+        )
+        assertEquals(ProfilePatch.EMPTY, FleetProfile.prune(ProfilePatch(order = listOf(appA)), HomeProfile(order = listOf(appA))))
+        assertEquals(ProfilePatch(order = listOf(appB)), FleetProfile.prune(ProfilePatch(order = listOf(appB)), HomeProfile(order = listOf(appA))))
+        assertEquals(
+            ProfilePatch(order = emptyList()),
+            FleetProfile.prune(ProfilePatch(order = emptyList()), HomeProfile(sections = listOf(watchSection))),
+        )
+        assertFalse(FleetDocument(meta = ProfileMeta()).hasFleetFields)
+        assertTrue(FleetDocument(devices = listOf(officeOverlay)).hasFleetFields)
     }
 
-    @Test fun lowestVersionAndProfileImportPreserveV3RoundTripAndDetectV4() {
-        val v3Base = HomeProfile(order = listOf(appA, hdmi1))
-        assertEquals(3, ProfileVersion.lowest(FleetDocument(base = v3Base)))
-        assertEquals(3, ProfileVersion.lowest(FleetDocument(meta = ProfileMeta(), base = v3Base)))
-        assertEquals(4, ProfileVersion.lowest(FleetDocument(schemaUrl = "https://example.com/s.json", base = v3Base)))
-        assertEquals(4, ProfileVersion.lowest(FleetDocument(meta = ProfileMeta(name = "home"), base = v3Base)))
-        assertEquals(
-            4,
-            ProfileVersion.lowest(
-                FleetDocument(
-                    base = v3Base,
-                    devices = listOf(DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch.EMPTY)),
-                ),
-            ),
-        )
-        assertEquals(4, ProfileVersion.lowest(FleetDocument(base = HomeProfile(order = listOf(pkgNetflix)))))
-        assertEquals(4, ProfileVersion.lowest(FleetDocument(base = HomeProfile(newApps = NewAppsPolicy(tv = NewAppVisibility.HIDE)))))
-
-        // ProfileImport.proposeDocument keeps plain v1-v3 mergeOrder behavior and keeps fleet docs lossless.
+    @Test fun profileImportProposeDocumentHandlesPlainAndFleetDocuments() {
         val plainImport = ProfileImport(order = listOf(appA), appearance = HomeAppearance(HomeTheme.HEARTH))
         assertFalse(plainImport.hasFleetFields)
         assertEquals(
@@ -354,26 +398,18 @@ class FleetProfileTest {
             plainImport.proposeDocument(HomeProfile(order = listOf(appB)), listOf(appA, appB)),
         )
 
-        val v1Import = ProfileImport(order = listOf(appA), appearance = null)
-        assertEquals(HomeAppearance(), v1Import.toFleetDocument().base.appearance)
-
-        val emptyMetaImport = ProfileImport(order = listOf(appA), appearance = HomeAppearance(), meta = ProfileMeta())
+        val emptyMetaImport = ProfileImport(order = listOf(appA), meta = ProfileMeta())
         assertFalse(emptyMetaImport.hasFleetFields)
         assertNull(emptyMetaImport.toFleetDocument().meta)
 
         val schemaOnlyImport = ProfileImport(
             order = listOf(appA),
-            appearance = HomeAppearance(),
             schemaUrl = "https://example.com/s.json",
         )
         assertTrue(schemaOnlyImport.hasFleetFields)
         assertEquals(listOf(appA), schemaOnlyImport.proposeDocument(HomeProfile(order = listOf(appB)), listOf(appA, appB)).base.order)
 
-        val metaImport = ProfileImport(
-            order = listOf(appA),
-            appearance = HomeAppearance(),
-            meta = ProfileMeta(name = "home"),
-        )
+        val metaImport = ProfileImport(order = listOf(appA), meta = ProfileMeta(name = "home"))
         assertTrue(metaImport.hasFleetFields)
         assertEquals(ProfileMeta(name = "home"), metaImport.toFleetDocument().meta)
 
@@ -395,11 +431,11 @@ class FleetProfileTest {
         val dupOffice = DeviceOverlay("office-alt", DeviceMatch(tvName = "office"), ProfilePatch(layout = HomeLayout.LIST))
 
         val doc1 = FleetDocument(
-            meta = ProfileMeta(name = "fernandez-household", revision = "2026-12-18.1"),
+            meta = ProfileMeta(name = "fernandez-household", revision = "2026-12-19.1"),
             devices = listOf(office, jamie),
         )
         val doc2 = FleetDocument(
-            meta = ProfileMeta(name = "fernandez-household", revision = "2026-12-18.2"),
+            meta = ProfileMeta(name = "fernandez-household", revision = "2026-12-19.2"),
             devices = listOf(dupOffice, bedroom),
         )
         assertEquals(listOf("office", "bedroom"), FleetProfile.tvNameChoices(null, doc1, doc2))
@@ -408,66 +444,45 @@ class FleetProfileTest {
         val officeId = DeviceIdentity("office", "lushan")
         val unmatchedId = DeviceIdentity("guest", "sabrina")
 
-        // Plain non-fleet document produces empty review header and null status line.
         assertEquals(emptyList(), FleetProfile.reviewHeader(plainDoc, plainDoc, officeId))
         assertNull(FleetProfile.statusLine(plainDoc, officeId))
 
-        // Full fleet update: name + rev before -> after + matched + other TVs + saved to overlay.
         assertEquals(
             listOf(
-                "Profile: fernandez-household, revision 2026-12-18.1 -> 2026-12-18.2",
+                "Profile: fernandez-household, revision 2026-12-19.1 -> 2026-12-19.2",
                 "This TV: office (matched by name and codename)",
                 "Other TVs in this file: jamie",
                 "Saved to: office overlay",
             ),
             FleetProfile.reviewHeader(doc1, doc1.copy(meta = doc2.meta), officeId),
         )
-
-        // Same revision, unmatched TV, all overlays listed as others, saved to profile.
         assertEquals(
             listOf(
-                "Profile: fernandez-household, revision 2026-12-18.1",
+                "Profile: fernandez-household, revision 2026-12-19.1",
                 "This TV: base profile",
                 "Other TVs in this file: office, jamie",
                 "Saved to: profile",
             ),
             FleetProfile.reviewHeader(doc1, doc1, unmatchedId),
         )
-
-        // Name only (no revisions), single matched overlay (no other TVs).
-        val singleOverlay = FleetDocument(
-            meta = ProfileMeta(name = "solo"),
-            devices = listOf(office),
-        )
+        val singleOverlay = FleetDocument(meta = ProfileMeta(name = "solo"), devices = listOf(office))
         assertEquals(
-            listOf(
-                "Profile: solo",
-                "This TV: office (matched by name and codename)",
-                "Saved to: office overlay",
-            ),
+            listOf("Profile: solo", "This TV: office (matched by name and codename)", "Saved to: office overlay"),
             FleetProfile.reviewHeader(plainDoc, singleOverlay, officeId),
         )
-
-        // Revision dropped (beforeRev != null, afterRev == null) with no name.
         val schemaOnly = FleetDocument(schemaUrl = "https://example.com/s.json")
         assertEquals(
-            listOf("Profile: revision 2026-12-18.1 -> none", "Saved to: profile"),
+            listOf("Profile: revision 2026-12-19.1 -> none", "Saved to: profile"),
             FleetProfile.reviewHeader(doc1, schemaOnly, officeId),
         )
+        assertEquals(listOf("Saved to: profile"), FleetProfile.reviewHeader(plainDoc, schemaOnly, officeId))
 
-        // No name, no revisions, schema only.
         assertEquals(
-            listOf("Saved to: profile"),
-            FleetProfile.reviewHeader(plainDoc, schemaOnly, officeId),
-        )
-
-        // Status lines across meta combinations and matched/unmatched devices.
-        assertEquals(
-            "Profile: fernandez-household (2026-12-18.1) · This TV: office (matched by name and codename) · Saved to: office overlay",
+            "Profile: fernandez-household (2026-12-19.1) · This TV: office (matched by name and codename) · Saved to: office overlay",
             FleetProfile.statusLine(doc1, officeId),
         )
         assertEquals(
-            "Profile: fernandez-household (2026-12-18.1) · This TV: base profile · Saved to: profile",
+            "Profile: fernandez-household (2026-12-19.1) · This TV: base profile · Saved to: profile",
             FleetProfile.statusLine(doc1, unmatchedId),
         )
         assertEquals(
@@ -478,9 +493,6 @@ class FleetProfileTest {
             "Revision: r1 · Saved to: profile",
             FleetProfile.statusLine(FleetDocument(meta = ProfileMeta(revision = "r1")), officeId),
         )
-        assertEquals(
-            "Saved to: profile",
-            FleetProfile.statusLine(schemaOnly, officeId),
-        )
+        assertEquals("Saved to: profile", FleetProfile.statusLine(schemaOnly, officeId))
     }
 }

@@ -19,7 +19,7 @@ data class EditorEntry(
 data class EditorCarried(val draftJson: String?, val tvChanged: Boolean)
 
 /**
- * Everything the phone editor renders. [baseJson] and the carried draft are complete version 3 or 4
+ * Everything the phone editor renders. [baseJson] and the carried draft are complete unified v1
  * profiles that are already encoded as JSON.
  */
 data class EditorModel(
@@ -48,6 +48,22 @@ object EditorModelJson {
                 "columns" to HomeLayout.entries.associate { it.value to it.columns },
                 "labelLength" to ProfileLabels.MAX_LABEL_LENGTH,
                 "labelCount" to ProfileLabels.MAX_ENTRIES,
+                "headerTitleLength" to HomeHeader.MAX_TITLE_LENGTH,
+                "headerSubtitleLength" to HomeHeader.MAX_SUBTITLE_LENGTH,
+                "maxSections" to HomeSections.MAX_SECTIONS,
+                "sectionTitleLength" to HomeSections.MAX_TITLE_LENGTH,
+                "maxScheduleWindows" to AppearanceSchedule.MAX_WINDOWS,
+                "maxThumbnails" to ThumbnailRules.MAX_THUMBNAILS,
+                "thumbnailMaxBytes" to ThumbnailRules.MAX_BYTES,
+                "thumbnailWidth" to ThumbnailRules.TARGET_WIDTH,
+                "thumbnailHeight" to ThumbnailRules.TARGET_HEIGHT,
+                "fonts" to HomeFont.entries.map { mapOf("value" to it.value, "label" to it.label) },
+                "tileRadii" to TileCornerRadius.entries.map {
+                    mapOf("value" to it.value, "label" to it.label, "outerDp" to it.outerDp, "innerDp" to it.innerDp)
+                },
+                "tileShadows" to TileShadow.entries.map {
+                    mapOf("value" to it.value, "label" to it.label, "restDp" to it.restDp, "focusDp" to it.focusDp)
+                },
             ),
             "carried" to model.carried?.let { carried ->
                 mapOf(

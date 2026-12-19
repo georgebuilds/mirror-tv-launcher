@@ -2,7 +2,19 @@ package com.georgebuilds.tvhome.core
 
 enum class HomeDirection { LEFT, RIGHT, UP, DOWN }
 
-class HomeNavigation(private val count: Int, private val layout: HomeLayout, private val rail: RailPosition = RailPosition.LEFT) {
+class HomeNavigation(
+    private val pages: List<HomePage>,
+    private val layout: HomeLayout,
+    private val rail: RailPosition = RailPosition.LEFT,
+) {
+    private val count: Int = pages.lastOrNull()?.endIndexExclusive ?: 0
+
+    constructor(
+        count: Int,
+        layout: HomeLayout,
+        rail: RailPosition = RailPosition.LEFT,
+    ) : this(HomeSections.flatPages(count, PAGE_SIZE), layout, rail)
+
     companion object {
         const val ALL_APPS = -5
         const val SETUP_PRIMARY = -4
@@ -59,14 +71,33 @@ class HomeNavigation(private val count: Int, private val layout: HomeLayout, pri
 
     fun move(index: Int, direction: HomeDirection): Int {
         if (index !in 0 until count) return index
+        val pageIdx = HomeSections.pageIndexOf(pages, index)
+        val page = pages[pageIdx]
+        val local = index - page.startIndex
+        val pageCount = page.itemCount
         val columns = layout.columns
+        val col = local % columns
         return when (direction) {
-            HomeDirection.LEFT -> if (index % columns > 0) index - 1 else index
-            HomeDirection.RIGHT -> if (index % columns < columns - 1 && index + 1 < count) index + 1 else index
-            HomeDirection.UP -> if (index >= columns) index - columns else index
-            HomeDirection.DOWN -> if (index / columns < (count - 1) / columns) {
-                (index + columns).coerceAtMost(count - 1)
-            } else index
+            HomeDirection.LEFT -> if (col > 0) index - 1 else index
+            HomeDirection.RIGHT -> if (col < columns - 1 && local + 1 < pageCount) index + 1 else index
+            HomeDirection.UP -> when {
+                local >= columns -> index - columns
+                pageIdx > 0 -> {
+                    val prev = pages[pageIdx - 1]
+                    val lastRowStart = ((prev.itemCount - 1) / columns) * columns
+                    prev.startIndex + (lastRowStart + col).coerceAtMost(prev.itemCount - 1)
+                }
+                else -> index
+            }
+            HomeDirection.DOWN -> when {
+                local / columns < (pageCount - 1) / columns ->
+                    page.startIndex + (local + columns).coerceAtMost(pageCount - 1)
+                pageIdx + 1 < pages.size -> {
+                    val next = pages[pageIdx + 1]
+                    next.startIndex + col.coerceAtMost(next.itemCount - 1)
+                }
+                else -> index
+            }
         }
     }
 }

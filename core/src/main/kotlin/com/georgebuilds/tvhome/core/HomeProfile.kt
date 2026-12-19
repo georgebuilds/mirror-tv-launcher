@@ -1,5 +1,7 @@
 package com.georgebuilds.tvhome.core
 
+const val CANONICAL_PROFILE_VERSION = 1
+
 enum class HomeTheme(val value: String, val label: String) {
     LUMEN("lumen", "Lumen"),
     HEARTH("hearth", "Hearth"),
@@ -47,7 +49,15 @@ data class HomeAppearance(
     val layout: HomeLayout = HomeLayout.GRID,
     val railPosition: RailPosition = RailPosition.LEFT,
     val panelPlacement: PanelPlacement = PanelPlacement.TOP,
-)
+    val font: HomeFont = HomeFont.SYSTEM,
+    val tiles: TileAppearance = TileAppearance.DEFAULT,
+) {
+    val isDefault: Boolean get() = this == DEFAULT
+
+    companion object {
+        val DEFAULT = HomeAppearance()
+    }
+}
 
 enum class HomeEmptyState {
     NONE,
@@ -65,16 +75,50 @@ enum class HomeEmptyState {
 
 data class HomeProfile(
     val order: List<String> = emptyList(),
+    val sections: List<HomeSection> = emptyList(),
+    val startFocus: String? = null,
+    val header: HomeHeader = HomeHeader.DEFAULT,
     val appearance: HomeAppearance = HomeAppearance(),
     val panels: List<HookPanel> = emptyList(),
     val hidden: Set<String> = emptySet(),
     val shown: Set<String> = emptySet(),
-    val labels: Map<String, String> = emptyMap(),
-    val ambient: AmbientConfig = AmbientConfig.DEFAULT,
+    val items: Map<String, ItemConfig> = emptyMap(),
+    val screenRest: AmbientConfig = AmbientConfig.DEFAULT,
+    val schedule: List<ScheduleWindow> = emptyList(),
     val newApps: NewAppsPolicy = NewAppsPolicy(),
 ) {
-    /** Every target key the profile names, in order, hidden, shown and labels. */
-    val allKeys: Set<String> get() = LinkedHashSet(order) + hidden + shown + labels.keys
+    init {
+        require(order.isEmpty() || sections.isEmpty()) {
+            "Profile cannot combine home.order and home.sections."
+        }
+    }
+
+    /** Convenience view of custom labels stored in [items]. */
+    val labels: Map<String, String>
+        get() = buildMap {
+            for ((key, config) in items) {
+                config.label?.let { put(key, it) }
+            }
+        }
+
+    /** Convenience view of custom thumbnails stored in [items]. */
+    val thumbnails: Map<String, ThumbnailSpec>
+        get() = buildMap {
+            for ((key, config) in items) {
+                config.thumbnail?.let { put(key, it) }
+            }
+        }
+
+    /** Every target key the profile names, in order, sections, startFocus, hidden, shown, and items. */
+    val allKeys: Set<String>
+        get() = buildSet {
+            addAll(order)
+            for (section in sections) addAll(section.items)
+            startFocus?.takeIf(TargetId::isValidTarget)?.let(::add)
+            addAll(hidden)
+            addAll(shown)
+            addAll(items.keys)
+        }
 
     /** Whether an app of [kind] that the profile does not show stays off Home. */
     fun defaultHidden(kind: AppKind): Boolean = newApps.hidesByDefault(kind)
@@ -110,16 +154,15 @@ data class HomeProfile(
 
     /**
      * Flips [id] on Home, dropping any key in [hidden] or [shown] that already stands for it
-     * and writing back the preferred key style for [version].
+     * and writing back the preferred key style (`pkg:` for newly named apps).
      */
     fun toggleVisibility(
         id: String,
         defaultHidden: Boolean,
         keys: ResolvedKeys = ResolvedKeys.NONE,
-        version: Int = ProfileVersion.V3,
     ): HomeProfile {
         val aliases = keys.aliases(id)
-        val writeKey = TargetResolver.preferredKey(id, keys, version)
+        val writeKey = TargetResolver.preferredKey(id, keys)
         val visible = isVisible(id, defaultHidden, keys)
         return when {
             defaultHidden && visible -> copy(hidden = hidden - aliases, shown = shown - aliases)
@@ -132,15 +175,14 @@ data class HomeProfile(
     /**
      * Places [visibleComponents] into their new visible slots in [order] while keeping hidden and
      * unavailable slots untouched and preserving each item's existing key style (or `pkg:` for
-     * newly named items in v4 documents).
+     * newly named items).
      */
     fun reorderVisible(
         visibleComponents: List<String>,
         keys: ResolvedKeys = ResolvedKeys.NONE,
-        version: Int = ProfileVersion.V3,
     ): List<String> {
         val moving = visibleComponents.toHashSet()
-        val movedKeys = visibleComponents.map { TargetResolver.preferredKey(it, keys, version) }.iterator()
+        val movedKeys = visibleComponents.map { TargetResolver.preferredKey(it, keys) }.iterator()
         val filled = hashSetOf<String>()
         return order.mapNotNull { key ->
             val component = keys.canonical(key)
@@ -152,14 +194,35 @@ data class HomeProfile(
         } + movedKeys.asSequence().toList()
     }
 
+    /** Effective item customization for [id], merging exact component fields over `pkg:` fields independently. */
+    fun effectiveItem(id: String, keys: ResolvedKeys = ResolvedKeys.NONE): ItemConfig {
+        val exact = items[id]
+        val pkg = keys.packageKeyFor(id)?.let(items::get)
+        return ItemConfig(
+            label = exact?.label ?: pkg?.label,
+            thumbnail = exact?.thumbnail ?: pkg?.thumbnail,
+            showLabel = exact?.showLabel ?: pkg?.showLabel,
+        )
+    }
+
     /** The label for [id]: its exact key's label, else its `pkg:` key's label, else [defaultLabel]. */
     fun displayLabel(id: String, defaultLabel: String, keys: ResolvedKeys = ResolvedKeys.NONE): String =
-        labels[id] ?: keys.packageKeyFor(id)?.let(labels::get) ?: defaultLabel
+        effectiveItem(id, keys).label ?: defaultLabel
+
+    /** The custom thumbnail for [id], if configured. */
+    fun effectiveThumbnail(id: String, keys: ResolvedKeys = ResolvedKeys.NONE): ThumbnailSpec? =
+        effectiveItem(id, keys).thumbnail
+
+    /** Effective tile label visibility for [id] in Grid layout (`item > section > global`). */
+    fun effectiveShowLabel(
+        id: String,
+        sectionShowLabels: Boolean? = null,
+        keys: ResolvedKeys = ResolvedKeys.NONE,
+    ): Boolean = effectiveItem(id, keys).showLabel ?: sectionShowLabels ?: appearance.tiles.showLabels
 
     /**
-     * The sequence the TV shows: the saved order with the installed items that it does not name
-     * after it, or before it when [NewAppsPolicy.position] is [NewAppPosition.START].
-     * [installedIds] come in the order the TV shows them.
+     * The sequence the TV shows for flat `order`: the saved order with the installed items that it
+     * does not name after it, or before it when [NewAppsPolicy.position] is [NewAppPosition.START].
      */
     fun effectiveOrder(installedIds: List<String>, keys: ResolvedKeys = ResolvedKeys.NONE): List<String> {
         val named = order.mapTo(hashSetOf(), keys::canonical)
@@ -190,11 +253,14 @@ data class HomeProfile(
     }
 
     /**
-     * Whether [proposed] changes the order. A proposal that only writes down the sequence the TV
-     * already shows does not, so a phone send that moves nothing is not reported as a move. A key
-     * that changes between a component and its `pkg:` target is not a move either.
+     * Whether [proposed] changes the order or sections. A proposal that only writes down the
+     * flat sequence the TV already shows does not, so a phone send that moves nothing is not
+     * reported as a move.
      */
     fun changesOrder(proposed: HomeProfile, installedIds: List<String>, keys: ResolvedKeys = ResolvedKeys.NONE): Boolean {
+        if (sections.isNotEmpty() || proposed.sections.isNotEmpty()) {
+            return sections != proposed.sections
+        }
         val sent = proposed.order.map(keys::canonical)
         return sent != order.map(keys::canonical) &&
             sent != effectiveOrder(installedIds, keys).map(keys::canonical)
@@ -202,20 +268,32 @@ data class HomeProfile(
 }
 
 data class ProfileImport(
-    val order: List<String>,
-    val appearance: HomeAppearance?,
+    val order: List<String> = emptyList(),
+    val sections: List<HomeSection> = emptyList(),
+    val startFocus: String? = null,
+    val header: HomeHeader = HomeHeader.DEFAULT,
+    val appearance: HomeAppearance = HomeAppearance(),
     val panels: List<HookPanel> = emptyList(),
     val hidden: List<String> = emptyList(),
     val shown: List<String> = emptyList(),
-    val labels: Map<String, String> = emptyMap(),
-    val ambient: AmbientConfig = AmbientConfig.DEFAULT,
+    val items: Map<String, ItemConfig> = emptyMap(),
+    val screenRest: AmbientConfig = AmbientConfig.DEFAULT,
+    val schedule: List<ScheduleWindow> = emptyList(),
     val newApps: NewAppsPolicy = NewAppsPolicy(),
     val schemaUrl: String? = null,
     val meta: ProfileMeta? = null,
     val devices: List<DeviceOverlay> = emptyList(),
 ) {
     /** Every target key the file names. */
-    val allKeys: Set<String> get() = LinkedHashSet(order) + hidden + shown + labels.keys
+    val allKeys: Set<String>
+        get() = buildSet {
+            addAll(order)
+            for (section in sections) addAll(section.items)
+            startFocus?.takeIf(TargetId::isValidTarget)?.let(::add)
+            addAll(hidden)
+            addAll(shown)
+            addAll(items.keys)
+        }
 
     val hasFleetFields: Boolean
         get() = schemaUrl != null || (meta != null && !meta.isEmpty) || devices.isNotEmpty()
@@ -225,12 +303,16 @@ data class ProfileImport(
         meta = meta?.takeUnless { it.isEmpty },
         base = HomeProfile(
             order = order,
-            appearance = appearance ?: HomeAppearance(),
+            sections = sections,
+            startFocus = startFocus,
+            header = header,
+            appearance = appearance,
             panels = panels,
             hidden = hidden.toSet(),
             shown = shown.toSet(),
-            labels = labels,
-            ambient = ambient,
+            items = items,
+            screenRest = screenRest,
+            schedule = schedule,
             newApps = newApps,
         ),
         devices = devices,
@@ -247,33 +329,31 @@ data class ProfileImport(
     }
 
     fun propose(active: HomeProfile, installedIds: List<String>, keys: ResolvedKeys = ResolvedKeys.NONE): HomeProfile {
+        val nextOrder = if (sections.isNotEmpty()) emptyList() else mergeOrder(active, installedIds, keys)
         return HomeProfile(
-            order = mergeOrder(active, installedIds, keys),
-            appearance = appearance ?: HomeAppearance(
-                theme = active.appearance.theme,
-                colorMode = active.appearance.colorMode,
-                layout = active.appearance.layout,
-            ),
+            order = nextOrder,
+            sections = sections,
+            startFocus = startFocus,
+            header = header,
+            appearance = appearance,
             panels = panels,
-            hidden = if (appearance == null) emptySet() else hidden.toSet(),
-            shown = if (appearance == null) emptySet() else shown.toSet(),
-            labels = if (appearance == null) emptyMap() else labels,
-            ambient = if (appearance == null) AmbientConfig.DEFAULT else ambient,
-            newApps = if (appearance == null) NewAppsPolicy() else newApps,
+            hidden = hidden.toSet(),
+            shown = shown.toSet(),
+            items = items,
+            screenRest = screenRest,
+            schedule = schedule,
+            newApps = newApps,
         )
     }
 
     /**
-     * The requested order merged into [active]'s slots. Installed items the file does not name join
-     * after it, or before it when [NewAppsPolicy.position] is [NewAppPosition.START]. Through [keys]
-     * a `pkg:` key and its component count as the same item, so one app never takes two slots.
+     * The requested flat order merged into [active]'s slots. Installed items the file does not
+     * name join after it, or before it when [NewAppsPolicy.position] is [NewAppPosition.START].
      */
     fun mergeOrder(active: HomeProfile, installedIds: List<String>, keys: ResolvedKeys = ResolvedKeys.NONE): List<String> {
-        val installed = installedIds.toHashSet()
-        val requested = if (appearance == null) order.filter { it in installed } else order
-        val requestedSet = requested.mapTo(hashSetOf(), keys::canonical)
+        val requestedSet = order.mapTo(hashSetOf(), keys::canonical)
         val unnamed = installedIds.filterNot { it in requestedSet }
-        val visible = if (newApps.position == NewAppPosition.START) unnamed + requested else requested + unnamed
+        val visible = if (newApps.position == NewAppPosition.START) unnamed + order else order + unnamed
         val ordered = visible.iterator()
         val saved = visible.mapTo(hashSetOf(), keys::canonical)
         val filled = hashSetOf<String>()
