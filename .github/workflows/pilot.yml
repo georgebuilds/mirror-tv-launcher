@@ -139,14 +139,17 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: tv-test-apks
-      - name: Reclaim space from unused preinstalled native toolchains
+      - name: Reclaim space and resolve Android TV system image path
+        id: android-sdk
         run: |
           sudo rm -rf -- "${ANDROID_HOME:?}/ndk"
           df -h "$HOME"
+          printf 'system_image_path=%s/system-images/android-%s/android-tv/%s\n' \
+            "${ANDROID_HOME%/}" "${{ matrix.api }}" "${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
       - name: Cache Android TV system image
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ${{ env.ANDROID_HOME }}/system-images/android-${{ matrix.api }}/android-tv/${{ matrix.arch }}
+          path: ${{ steps.android-sdk.outputs.system_image_path }}
           key: android-tv-system-image-v1-${{ runner.os }}-api${{ matrix.api }}-${{ matrix.arch }}
       - name: Enable the hosted runner's emulator accelerator
         run: sudo chmod a+rw /dev/kvm
