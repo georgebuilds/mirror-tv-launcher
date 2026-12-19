@@ -1,5 +1,6 @@
 package com.georgebuilds.tvhome.pilot
 
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
@@ -81,6 +82,15 @@ class AmbientJourneyInstrumentedTest {
         val b = Color.blue(pixel)
         assertEquals("Expected pure #000000 $label at ($x,$y), got ($r,$g,$b)", Triple(0, 0, 0), Triple(r, g, b))
     }
+
+    private fun cornerPoints(bitmap: Bitmap): List<Pair<Int, Int>> {
+        val w = bitmap.width
+        val h = bitmap.height
+        return listOf(10 to 10, (w - 11) to 10, 10 to (h - 11), (w - 11) to (h - 11))
+    }
+
+    private fun cornersBlack(bitmap: Bitmap): Boolean =
+        cornerPoints(bitmap).all { (x, y) -> bitmap.getPixel(x, y) and 0xFFFFFF == 0 }
 
     @Test fun oledAmbientGlanceBlackoutVolumePassthroughWakeAndUndoJourney() {
         home = openFreshHome()
@@ -170,12 +180,18 @@ class AmbientJourneyInstrumentedTest {
         instrumentation.runOnMainSync {
             assertEquals(Color.BLACK, (currentHome.ambientOverlay.background as ColorDrawable).color)
         }
-        val glanceBitmap = instrumentation.uiAutomation.takeScreenshot()
+        // View state can lead the composited frame while ProfileScreen's exit transition is still on
+        // screen (slow on API 26), so capture until the corners settle and assert on the last capture.
+        var glanceBitmap = instrumentation.uiAutomation.takeScreenshot()
+        val glanceDeadline = SystemClock.elapsedRealtime() + 5_000L
+        while (glanceBitmap != null && !cornersBlack(glanceBitmap) && SystemClock.elapsedRealtime() < glanceDeadline) {
+            glanceBitmap.recycle()
+            SystemClock.sleep(100L)
+            glanceBitmap = instrumentation.uiAutomation.takeScreenshot()
+        }
         if (glanceBitmap != null) {
             try {
-                val w = glanceBitmap.width
-                val h = glanceBitmap.height
-                for ((cx, cy) in listOf(10 to 10, (w - 11) to 10, 10 to (h - 11), (w - 11) to (h - 11))) {
+                for ((cx, cy) in cornerPoints(glanceBitmap)) {
                     assertRgbBlack(glanceBitmap.getPixel(cx, cy), cx, cy, "OLED corner in Hearth Light")
                 }
             } finally {
