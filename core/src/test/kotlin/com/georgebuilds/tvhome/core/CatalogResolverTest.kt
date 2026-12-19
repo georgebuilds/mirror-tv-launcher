@@ -9,8 +9,8 @@ class CatalogResolverTest {
     private val selfPkg = "com.georgebuilds.tvhome.pilot"
 
     @Test fun resolvesLeanbackPreferenceHybridSuppressionAndStandardDiscovery() {
-        assertFalse(AppKind.LEANBACK.defaultHiddenOnHome)
-        assertTrue(AppKind.STANDARD.defaultHiddenOnHome)
+        assertFalse(HomeProfile().defaultHidden(AppKind.LEANBACK))
+        assertTrue(HomeProfile().defaultHidden(AppKind.STANDARD))
 
         val leanback = listOf(
             // Self package excluded

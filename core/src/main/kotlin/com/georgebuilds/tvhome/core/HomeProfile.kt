@@ -71,50 +71,92 @@ data class HomeProfile(
     val shown: Set<String> = emptySet(),
     val labels: Map<String, String> = emptyMap(),
     val ambient: AmbientConfig = AmbientConfig.DEFAULT,
+    val newApps: NewAppsPolicy = NewAppsPolicy(),
 ) {
-    fun isVisible(id: String, defaultHidden: Boolean = false): Boolean = when {
-        id in hidden -> false
-        defaultHidden -> id in shown
+    /** Every target key the profile names, in order, hidden, shown and labels. */
+    val allKeys: Set<String> get() = LinkedHashSet(order) + hidden + shown + labels.keys
+
+    /** Whether an app of [kind] that the profile does not show stays off Home. */
+    fun defaultHidden(kind: AppKind): Boolean = newApps.hidesByDefault(kind)
+
+    /**
+     * Whether [id] shows on Home. [hidden] wins; an item hidden by default shows only when
+     * [shown] names it. [keys] lets a `pkg:` key stand for its installed component.
+     */
+    fun isVisible(id: String, defaultHidden: Boolean = false, keys: ResolvedKeys = ResolvedKeys.NONE): Boolean = when {
+        keys.matches(hidden, id) -> false
+        defaultHidden -> keys.matches(shown, id)
         else -> true
     }
 
     fun visibleIds(
         orderedInstalledIds: List<String>,
         defaultHiddenIds: Set<String> = emptySet(),
-    ): List<String> = orderedInstalledIds.filter { isVisible(it, it in defaultHiddenIds) }
+        keys: ResolvedKeys = ResolvedKeys.NONE,
+    ): List<String> = orderedInstalledIds.filter { isVisible(it, it in defaultHiddenIds, keys) }
 
     fun toggleHidden(id: String): Set<String> =
         if (id in hidden) hidden - id else hidden + id
 
-    fun toggleVisibility(id: String, defaultHidden: Boolean): HomeProfile = when {
-        defaultHidden -> {
-            if (isVisible(id, defaultHidden = true)) copy(hidden = hidden - id, shown = shown - id)
-            else copy(hidden = hidden - id, shown = shown + id)
-        }
-        else -> {
-            if (isVisible(id, defaultHidden = false)) copy(hidden = hidden + id, shown = shown - id)
-            else copy(hidden = hidden - id, shown = shown - id)
+    /** Flips [id] on Home, dropping any key in [hidden] or [shown] that already stands for it. */
+    fun toggleVisibility(id: String, defaultHidden: Boolean, keys: ResolvedKeys = ResolvedKeys.NONE): HomeProfile {
+        val aliases = keys.aliases(id)
+        val visible = isVisible(id, defaultHidden, keys)
+        return when {
+            defaultHidden && visible -> copy(hidden = hidden - aliases, shown = shown - aliases)
+            defaultHidden -> copy(hidden = hidden - aliases, shown = shown + id)
+            visible -> copy(hidden = hidden + id, shown = shown - aliases)
+            else -> copy(hidden = hidden - aliases, shown = shown - aliases)
         }
     }
 
-    fun displayLabel(id: String, defaultLabel: String): String =
-        labels[id] ?: defaultLabel
+    /** The label for [id]: its exact key's label, else its `pkg:` key's label, else [defaultLabel]. */
+    fun displayLabel(id: String, defaultLabel: String, keys: ResolvedKeys = ResolvedKeys.NONE): String =
+        labels[id] ?: keys.packageKeyFor(id)?.let(labels::get) ?: defaultLabel
 
     /**
-     * The sequence the TV shows: the saved order, then the installed items that it does not name.
+     * The sequence the TV shows: the saved order with the installed items that it does not name
+     * after it, or before it when [NewAppsPolicy.position] is [NewAppPosition.START].
      * [installedIds] come in the order the TV shows them.
      */
-    fun effectiveOrder(installedIds: List<String>): List<String> {
-        val named = order.toHashSet()
-        return order + installedIds.filterNot(named::contains)
+    fun effectiveOrder(installedIds: List<String>, keys: ResolvedKeys = ResolvedKeys.NONE): List<String> {
+        val named = order.mapTo(hashSetOf(), keys::canonical)
+        val unnamed = installedIds.filterNot(named::contains)
+        return if (newApps.position == NewAppPosition.START) unnamed + order else order + unnamed
+    }
+
+    /**
+     * The rank of each component in [order]. An exact key keeps its own slot, and a `pkg:` key
+     * ranks its component only when no exact key names it.
+     */
+    fun orderRanks(keys: ResolvedKeys = ResolvedKeys.NONE): Map<String, Int> {
+        val ranks = hashMapOf<String, Int>()
+        for ((index, key) in order.withIndex()) {
+            if (!TargetId.isPackageTarget(key)) ranks.putIfAbsent(key, index)
+        }
+        for ((index, key) in order.withIndex()) {
+            if (TargetId.isPackageTarget(key)) ranks.putIfAbsent(keys.canonical(key), index)
+        }
+        return ranks
+    }
+
+    /** [items] in the order the TV shows them; items the order does not name go to the policy's end. */
+    fun <T> arrange(items: List<T>, keyOf: (T) -> String, keys: ResolvedKeys = ResolvedKeys.NONE): List<T> {
+        val ranks = orderRanks(keys)
+        val unnamed = if (newApps.position == NewAppPosition.START) -1 else Int.MAX_VALUE
+        return items.sortedBy { ranks[keyOf(it)] ?: unnamed }
     }
 
     /**
      * Whether [proposed] changes the order. A proposal that only writes down the sequence the TV
-     * already shows does not, so a phone send that moves nothing is not reported as a move.
+     * already shows does not, so a phone send that moves nothing is not reported as a move. A key
+     * that changes between a component and its `pkg:` target is not a move either.
      */
-    fun changesOrder(proposed: HomeProfile, installedIds: List<String>): Boolean =
-        proposed.order != order && proposed.order != effectiveOrder(installedIds)
+    fun changesOrder(proposed: HomeProfile, installedIds: List<String>, keys: ResolvedKeys = ResolvedKeys.NONE): Boolean {
+        val sent = proposed.order.map(keys::canonical)
+        return sent != order.map(keys::canonical) &&
+            sent != effectiveOrder(installedIds, keys).map(keys::canonical)
+    }
 }
 
 data class ProfileImport(
@@ -125,10 +167,14 @@ data class ProfileImport(
     val shown: List<String> = emptyList(),
     val labels: Map<String, String> = emptyMap(),
     val ambient: AmbientConfig = AmbientConfig.DEFAULT,
+    val newApps: NewAppsPolicy = NewAppsPolicy(),
 ) {
-    fun propose(active: HomeProfile, installedIds: List<String>): HomeProfile {
+    /** Every target key the file names. */
+    val allKeys: Set<String> get() = LinkedHashSet(order) + hidden + shown + labels.keys
+
+    fun propose(active: HomeProfile, installedIds: List<String>, keys: ResolvedKeys = ResolvedKeys.NONE): HomeProfile {
         return HomeProfile(
-            order = mergeOrder(active, installedIds),
+            order = mergeOrder(active, installedIds, keys),
             appearance = appearance ?: HomeAppearance(
                 theme = active.appearance.theme,
                 colorMode = active.appearance.colorMode,
@@ -139,17 +185,31 @@ data class ProfileImport(
             shown = if (appearance == null) emptySet() else shown.toSet(),
             labels = if (appearance == null) emptyMap() else labels,
             ambient = if (appearance == null) AmbientConfig.DEFAULT else ambient,
+            newApps = if (appearance == null) NewAppsPolicy() else newApps,
         )
     }
 
-    fun mergeOrder(active: HomeProfile, installedIds: List<String>): List<String> {
+    /**
+     * The requested order merged into [active]'s slots. Installed items the file does not name join
+     * after it, or before it when [NewAppsPolicy.position] is [NewAppPosition.START]. Through [keys]
+     * a `pkg:` key and its component count as the same item, so one app never takes two slots.
+     */
+    fun mergeOrder(active: HomeProfile, installedIds: List<String>, keys: ResolvedKeys = ResolvedKeys.NONE): List<String> {
         val installed = installedIds.toHashSet()
         val requested = if (appearance == null) order.filter { it in installed } else order
-        val requestedSet = requested.toHashSet()
-        val visible = requested + installedIds.filterNot { it in requestedSet }
+        val requestedSet = requested.mapTo(hashSetOf(), keys::canonical)
+        val unnamed = installedIds.filterNot { it in requestedSet }
+        val visible = if (newApps.position == NewAppPosition.START) unnamed + requested else requested + unnamed
         val ordered = visible.iterator()
-        val saved = visible.toHashSet()
-        return active.order.map { if (it in saved) ordered.next() else it } +
-            ordered.asSequence().toList()
+        val saved = visible.mapTo(hashSetOf(), keys::canonical)
+        val filled = hashSetOf<String>()
+        return active.order.mapNotNull { key ->
+            val component = keys.canonical(key)
+            when {
+                component !in saved -> key
+                filled.add(component) -> ordered.next()
+                else -> null
+            }
+        } + ordered.asSequence().toList()
     }
 }

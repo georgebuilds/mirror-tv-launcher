@@ -1,9 +1,6 @@
 package com.georgebuilds.tvhome.core
 
-enum class AppKind(val defaultHiddenOnHome: Boolean) {
-    LEANBACK(defaultHiddenOnHome = false),
-    STANDARD(defaultHiddenOnHome = true),
-}
+enum class AppKind { LEANBACK, STANDARD }
 
 data class CatalogCandidate(
     val componentKey: String,

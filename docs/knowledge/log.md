@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- Added the file-spec v4 gate, resilient `pkg:<packageName>` targets, and declarative `newApps` policy (`tv`, `standard`, `position`) across `:core` (`TargetId`, `TargetResolver`, `NewAppsPolicy`, `ProfileVersion.lowest`, `HomeProfile`, and resolved-key `*Diff` comparisons) and `:app` (`LayoutProfile`, `Catalog`, `HomeScreen`, `AllAppsScreen`, `ProfileScreen`), keeping byte-identical v3 round-trips and 100% `:core` JaCoCo line and branch coverage in [offline layout profiles](layout-profile.md).
 - Added the root MIT `LICENSE`, scrubbed internal host, workflow, and private-only references across documentation, workflows, scripts, and landing copy, and prepared `georgebuilds/mirror-tv-launcher` for public release as an MIT-licensed Beta in [pilot architecture](pilot.md) and [offline layout profiles](layout-profile.md).
 
 ## 2026-12-16

@@ -27,6 +27,7 @@ import com.georgebuilds.tvhome.core.AppKind
 import com.georgebuilds.tvhome.core.FocusAnchor
 import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.ResolvedKeys
 import com.georgebuilds.tvhome.core.SessionUndo
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -74,6 +75,8 @@ class AllAppsScreen : Activity() {
     private var sessionStart: HomeProfile? = null
     private var sessionUndo: HomeProfile? = null
     private var apps = emptyList<Target>()
+    /** How the profile's keys, including `pkg:` targets, map onto [apps]. Only the catalog matters. */
+    private var appKeys = ResolvedKeys.NONE
     private var inputCount = 0
     private var appCount = 0
     private val rows = mutableListOf<RowBinding>()
@@ -279,6 +282,7 @@ class AllAppsScreen : Activity() {
                     inputCount = payload.catalog.inputs.size
                     appCount = payload.catalog.apps.size
                     apps = payload.catalog.allAppsOrder
+                    appKeys = payload.state.active.resolvedKeys(apps)
                     renderAll()
                     if (!hasAnnouncement) {
                         statusView.setText(if (apps.isEmpty()) R.string.home_empty else R.string.all_apps_hint)
@@ -304,7 +308,7 @@ class AllAppsScreen : Activity() {
         apps.getOrNull(index)?.appInfoPackageName != null
 
     private fun updateSummary() {
-        val onHomeCount = apps.count { currentProfile.isVisible(it.key, it.defaultHiddenOnHome) }
+        val onHomeCount = apps.count { currentProfile.isOnHome(it, appKeys) }
         val hiddenCount = apps.size - onHomeCount
         summaryView.text = when {
             apps.isEmpty() -> "0 apps"
@@ -699,7 +703,7 @@ class AllAppsScreen : Activity() {
         val activeFocus = focus
 
         rows.forEachIndexed { index, binding ->
-            val isHidden = !currentProfile.isVisible(binding.app.key, binding.app.defaultHiddenOnHome)
+            val isHidden = !currentProfile.isOnHome(binding.app, appKeys)
             val appSelected = activeFocus != null && activeFocus.index == index && activeFocus.column == AllAppsColumn.APP
             val toggleSelected = activeFocus != null && activeFocus.index == index && activeFocus.column == AllAppsColumn.VISIBILITY
             val infoSelected = activeFocus != null && activeFocus.index == index && activeFocus.column == AllAppsColumn.APP_INFO
@@ -882,9 +886,9 @@ class AllAppsScreen : Activity() {
         if (busy) return
         val expected = currentProfile
         val start = sessionStart ?: expected
-        val nextProfile = expected.toggleVisibility(app.key, app.defaultHiddenOnHome)
+        val nextProfile = expected.toggleVisibility(app.key, expected.isDefaultHidden(app), appKeys)
         val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
-        val nowHidden = !nextProfile.isVisible(app.key, app.defaultHiddenOnHome)
+        val nowHidden = !nextProfile.isOnHome(app, appKeys)
         busy = true
         io.execute {
             val result = runCatching {

@@ -11,6 +11,9 @@ import com.georgebuilds.tvhome.core.AppKind
 import com.georgebuilds.tvhome.core.CatalogCandidate
 import com.georgebuilds.tvhome.core.CatalogResolver
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.ResolvedCatalogEntry
+import com.georgebuilds.tvhome.core.ResolvedKeys
+import com.georgebuilds.tvhome.core.TargetResolver
 import com.georgebuilds.tvhome.core.TvInputBadge
 import com.georgebuilds.tvhome.core.TvInputPort
 import java.text.Collator
@@ -30,9 +33,24 @@ internal data class Target(
     val owningPackageName: String? = null,
 ) {
     val hasCustomLabel: Boolean get() = label != defaultLabel
-    val defaultHiddenOnHome: Boolean get() = kind == TargetKind.APP && appKind.defaultHiddenOnHome
+    val isStandardApp: Boolean get() = kind == TargetKind.APP && appKind == AppKind.STANDARD
     val appInfoPackageName: String? get() = if (kind == TargetKind.APP) owningPackageName else null
 }
+
+/** Whether [target] stays off Home unless [HomeProfile.shown] names it. TV inputs always show. */
+internal fun HomeProfile.isDefaultHidden(target: Target): Boolean =
+    target.kind == TargetKind.APP && defaultHidden(target.appKind)
+
+/** How this profile's keys, including `pkg:` targets, map onto the installed [targets]. */
+internal fun HomeProfile.resolvedKeys(targets: List<Target>): ResolvedKeys =
+    TargetResolver.resolve(allKeys, targets.catalogEntries())
+
+private fun List<Target>.catalogEntries(): List<ResolvedCatalogEntry> =
+    filter { it.kind == TargetKind.APP }.map { ResolvedCatalogEntry(it.key, it.appKind) }
+
+/** Whether [target] shows on Home under this profile and its newApps policy. */
+internal fun HomeProfile.isOnHome(target: Target, keys: ResolvedKeys): Boolean =
+    isVisible(target.key, isDefaultHidden(target), keys)
 
 internal data class CatalogSnapshot(
     val apps: List<Target>,
@@ -80,6 +98,7 @@ internal fun Context.readApps(
     val leanbackCandidates = collect(leanbackQuery, AppKind.LEANBACK)
     val launcherCandidates = collect(launcherQuery, AppKind.STANDARD)
     val resolved = CatalogResolver.resolve(packageName, leanbackCandidates, launcherCandidates)
+    val keys = TargetResolver.resolve(profile.labels.keys, resolved)
 
     return resolved.mapNotNull { entry ->
         val item = infoByKey[entry.kind to entry.componentKey] ?: return@mapNotNull null
@@ -89,7 +108,7 @@ internal fun Context.readApps(
         val launch = Intent(launchQuery).setComponent(component)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         val defaultLabel = item.loadLabel(manager).toString().takeIf(String::isNotBlank) ?: component.packageName
-        val label = profile.displayLabel(entry.componentKey, defaultLabel)
+        val label = profile.displayLabel(entry.componentKey, defaultLabel, keys)
         val banner = if (artwork) runCatching { info.loadBanner(manager) }.getOrNull() else null
         val icon = if (artwork && banner == null) {
             runCatching { item.loadIcon(manager) }.getOrNull()?.takeUnless { it.constantState == defaultIcon }
@@ -146,15 +165,14 @@ internal fun Context.readCatalog(
     return CatalogSnapshot(apps = apps, inputs = inputs)
 }
 
-internal fun List<Target>.orderedBy(ids: List<String>): List<Target> {
-    val ranks = ids.withIndex().associate { it.value to it.index }
-    return sortedBy { ranks[it.key] ?: Int.MAX_VALUE }
-}
+/** The targets in the order [profile] shows them, with a `pkg:` key standing for its component. */
+internal fun List<Target>.orderedBy(profile: HomeProfile, keys: ResolvedKeys = profile.resolvedKeys(this)): List<Target> =
+    profile.arrange(this, Target::key, keys)
 
-internal fun List<Target>.relabelFor(profile: HomeProfile): List<Target> {
+internal fun List<Target>.relabelFor(profile: HomeProfile, keys: ResolvedKeys = profile.resolvedKeys(this)): List<Target> {
     val collator = Collator.getInstance()
     val relabeled = map { target ->
-        val nextLabel = profile.displayLabel(target.key, target.defaultLabel)
+        val nextLabel = profile.displayLabel(target.key, target.defaultLabel, keys)
         if (nextLabel == target.label) target else target.copy(label = nextLabel)
     }
     val (apps, inputs) = relabeled.partition { it.kind == TargetKind.APP }

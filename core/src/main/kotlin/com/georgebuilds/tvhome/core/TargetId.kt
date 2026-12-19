@@ -31,16 +31,39 @@ object TargetId {
 
     fun isComponent(id: String): Boolean {
         val parts = id.split('/')
-        return parts.size == 2 && parts.all { part ->
-            part.split('.').all { segment ->
-                segment.isNotEmpty() &&
-                    Character.isJavaIdentifierStart(segment.codePointAt(0)) &&
-                    segment.codePoints().allMatch {
-                        Character.isJavaIdentifierPart(it) && !Character.isIdentifierIgnorable(it)
-                    }
+        return parts.size == 2 && parts.all(::isDottedName)
+    }
+
+    private fun isDottedName(part: String): Boolean = part.split('.').all { segment ->
+        segment.isNotEmpty() &&
+            Character.isJavaIdentifierStart(segment.codePointAt(0)) &&
+            segment.codePoints().allMatch {
+                Character.isJavaIdentifierPart(it) && !Character.isIdentifierIgnorable(it)
             }
-        }
     }
 
     fun isValidV3(id: String): Boolean = isComponent(id) || isInputId(id)
+
+    const val PACKAGE_PREFIX = "pkg:"
+    const val MAX_PACKAGE_TARGET_LENGTH = 255
+
+    fun packageKey(packageName: String): String = PACKAGE_PREFIX + packageName
+
+    /**
+     * A v4 package target: `pkg:` and a package name with the same segment rules as the package
+     * half of [isComponent], at most [MAX_PACKAGE_TARGET_LENGTH] characters in total.
+     */
+    fun isPackageTarget(id: String): Boolean =
+        id.startsWith(PACKAGE_PREFIX) &&
+            id.length <= MAX_PACKAGE_TARGET_LENGTH &&
+            isDottedName(id.substring(PACKAGE_PREFIX.length))
+
+    fun isValidV4(id: String): Boolean = isValidV3(id) || isPackageTarget(id)
+
+    /** The package a component or package target names, or null for TV inputs and invalid IDs. */
+    fun packageOf(id: String): String? = when {
+        isPackageTarget(id) -> id.substring(PACKAGE_PREFIX.length)
+        isComponent(id) -> id.substringBefore('/')
+        else -> null
+    }
 }

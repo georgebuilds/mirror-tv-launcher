@@ -27,6 +27,9 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
+    sourceSets {
+        getByName("androidTest").assets.directories.add(rootProject.file("docs/knowledge/fixtures").path)
+    }
 }
 dependencies {
     implementation(project(":core"))
