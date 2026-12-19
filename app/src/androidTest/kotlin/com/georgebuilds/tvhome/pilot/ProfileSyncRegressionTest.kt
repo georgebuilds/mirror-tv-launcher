@@ -3,6 +3,7 @@ package com.georgebuilds.tvhome.pilot
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import com.georgebuilds.tvhome.core.AppKind
 import com.georgebuilds.tvhome.core.FleetProfile
@@ -33,6 +34,8 @@ import java.io.InputStreamReader
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -125,6 +128,7 @@ class ProfileSyncRegressionTest {
         tvName: String? = "office",
         codename: String = "lushan",
         hasLocalNetworkPermission: () -> Boolean = { true },
+        catalogReader: () -> List<Target> = { fakeCatalog() },
         block: (Harness, LoopbackProfileServer) -> Unit,
     ) {
         val id = UUID.randomUUID().toString()
@@ -164,7 +168,7 @@ class ProfileSyncRegressionTest {
             secretBox = secretBox,
             layoutStore = layoutStore,
             identityPrefs = identityPrefs,
-            catalogReader = { fakeCatalog() },
+            catalogReader = { catalogReader() },
             nowMs = { clock.get() },
             randomDouble = { 0.5 },
             isInteractive = { true },
@@ -486,6 +490,94 @@ class ProfileSyncRegressionTest {
         assertTrue(after.activeSlot.override.isEmpty)
         assertEquals(HomeTheme.GLADE, after.active.appearance.theme)
         assertEquals(HomeTheme.GLADE, FleetProfile.match(after.activeSlot.document, after.identity)?.set?.theme)
+    }
+
+    @Test fun disconnectDuringAPullThatHasFetchedLeavesNothingBehind() {
+        // Once armed, the next pull stops after its fetch, inside reconcile, until the test lets it go.
+        val gate = AtomicReference<Pair<CountDownLatch, CountDownLatch>?>(null)
+        withHarness(
+            catalogReader = {
+                gate.getAndSet(null)?.let { (reached, release) ->
+                    reached.countDown()
+                    assertTrue(release.await(30, TimeUnit.SECONDS))
+                }
+                fakeCatalog()
+            },
+        ) { h, server ->
+            val rev1 = fleetJson(revision = "2026-12-18.1", baseTheme = "lumen")
+            connectAndApplyFirstSync(h, server, rev1)
+            assertEquals(HomeTheme.LUMEN, h.layoutStore.active().appearance.theme)
+
+            server.body.set(fleetJson(revision = "2026-12-18.2", baseTheme = "hearth"))
+            server.etag.set("\"v2\"")
+            val reached = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            gate.set(reached to release)
+            val outcome = AtomicReference<ProfileSyncCoordinator.PullOutcome?>(null)
+            val pull = Thread { outcome.set(h.coordinator.pullOnceBlocking(manual = false)) }.apply { start() }
+            assertTrue("The pull did not reach reconcile", reached.await(15, TimeUnit.SECONDS))
+
+            val disconnected = AtomicReference<Boolean?>(null)
+            val disconnect = Thread { disconnected.set(h.coordinator.disconnect(keepOverrides = true)) }.apply { start() }
+            // Either disconnect finished beside the pull, or it is waiting for the pull to return.
+            val deadline = SystemClock.elapsedRealtime() + 15_000L
+            while (disconnect.state != Thread.State.TERMINATED && !h.coordinator.hasThreadsWaitingForPull) {
+                assertTrue("Disconnect neither finished nor waited", SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(10)
+            }
+            release.countDown()
+            pull.join(15_000L)
+            disconnect.join(15_000L)
+            assertFalse(pull.isAlive)
+            assertFalse(disconnect.isAlive)
+
+            assertEquals(ProfileSyncCoordinator.PullOutcome.CANCELLED, outcome.get())
+            assertEquals(true, disconnected.get())
+            assertFalse(h.configStore.load().isConfigured)
+            assertFalse(h.configStore.hasStaged())
+            assertNull("The pull wrote sync/applied after disconnect", h.layoutStore.appliedRemote())
+            assertNull(h.layoutStore.stagedRemote())
+            assertEquals(SyncStatusState.DISABLED, h.layoutStore.syncStatus().state)
+            assertEquals(Validators(), h.layoutStore.validators(HttpSource(server.url, HttpAuth.None).identity()))
+            assertEquals("The pull applied the remote profile after disconnect", HomeTheme.LUMEN, h.layoutStore.active().appearance.theme)
+            assertFalse(h.coordinator.replayDeferredBlocking())
+        }
+    }
+
+    @Test fun screenOffDuringReconcileCancelsThePullButKeepsTheUpdateToReplay() {
+        val gate = AtomicReference<Pair<CountDownLatch, CountDownLatch>?>(null)
+        withHarness(
+            catalogReader = {
+                gate.getAndSet(null)?.let { (reached, release) ->
+                    reached.countDown()
+                    assertTrue(release.await(30, TimeUnit.SECONDS))
+                }
+                fakeCatalog()
+            },
+        ) { h, server ->
+            connectAndApplyFirstSync(h, server, fleetJson(revision = "2026-12-18.1", baseTheme = "lumen"))
+            val before = h.layoutStore.syncStatus()
+
+            server.body.set(fleetJson(revision = "2026-12-18.2", baseTheme = "hearth"))
+            server.etag.set("\"v2\"")
+            val reached = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            gate.set(reached to release)
+            val outcome = AtomicReference<ProfileSyncCoordinator.PullOutcome?>(null)
+            val pull = Thread { outcome.set(h.coordinator.pullOnceBlocking(manual = false)) }.apply { start() }
+            assertTrue("The pull did not reach reconcile", reached.await(15, TimeUnit.SECONDS))
+            h.coordinator.onScreenOff()
+            release.countDown()
+            pull.join(15_000L)
+            assertFalse(pull.isAlive)
+
+            assertEquals(ProfileSyncCoordinator.PullOutcome.CANCELLED, outcome.get())
+            assertEquals(before, h.layoutStore.syncStatus())
+            assertEquals(HomeTheme.LUMEN, h.layoutStore.active().appearance.theme)
+            // The validators for v2 are saved, so the next pull would only see 304: the bytes replay instead.
+            assertTrue(h.coordinator.replayDeferredBlocking())
+            assertEquals(HomeTheme.HEARTH, h.layoutStore.active().appearance.theme)
+        }
     }
 
     @Test fun discardOverridesArmsUndoAndLocalNetworkPermissionGuardsLanHttp() = withHarness(
