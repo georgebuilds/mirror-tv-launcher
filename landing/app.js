@@ -258,4 +258,59 @@
   });
 
   applyPalette(false);
+
+  const copyBtn = document.getElementById('copy-schema-btn');
+  const copyStatus = document.getElementById('copy-schema-status');
+  if (copyBtn) {
+    let resetTimer = null;
+    const defaultLabel = copyBtn.textContent || 'Copy URL';
+
+    function fallbackCopy(text) {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      let copied = false;
+      try {
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      }
+      document.body.removeChild(area);
+      return copied;
+    }
+
+    function markCopied(ok) {
+      if (resetTimer) clearTimeout(resetTimer);
+      copyBtn.classList.toggle('is-copied', ok);
+      copyBtn.textContent = ok ? 'Copied' : 'Copy failed';
+      if (copyStatus) {
+        copyStatus.textContent = ok
+          ? 'Schema URL copied to clipboard.'
+          : 'Could not copy schema URL. Select the link text manually.';
+      }
+      resetTimer = setTimeout(() => {
+        copyBtn.classList.remove('is-copied');
+        copyBtn.textContent = defaultLabel;
+      }, 2000);
+    }
+
+    copyBtn.addEventListener('click', async () => {
+      const text = copyBtn.dataset.copyText || '';
+      if (!text) return;
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(text);
+          markCopied(true);
+          return;
+        }
+      } catch {
+        // Fall through to execCommand fallback for file:// or restricted contexts.
+      }
+      markCopied(fallbackCopy(text));
+    });
+  }
 })();

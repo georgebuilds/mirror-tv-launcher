@@ -1,6 +1,6 @@
 # Mirror TV Launcher
 
-This Android TV launcher uses Kotlin and Android platform Views. Keep the application offline unless a locally applied profile enables read-only LAN panels and test D-pad navigation, returning from an app, and device settings access. Exercise new behavior on a TV emulator before making device claims.
+This Android TV launcher uses Kotlin and Android platform Views. Keep the application offline by default unless a locally applied profile enables read-only LAN panels or the user explicitly configures opt-in, pull-only Profile Sync from a source they control (strictly off by default across both `foss` and `play`, with zero telemetry). Test D-pad navigation, returning from an app, and device settings access, and exercise new behavior on a TV emulator before making device claims.
 
 Use the [worktree commands and local Orca wiring](README.md#orca-worktrees) for checkout setup and teardown.
 
