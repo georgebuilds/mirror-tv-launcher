@@ -8,6 +8,7 @@ import com.georgebuilds.tvhome.core.profilesync.GitHubSource
 import com.georgebuilds.tvhome.core.profilesync.GitLabSource
 import com.georgebuilds.tvhome.core.profilesync.HttpAuth
 import com.georgebuilds.tvhome.core.profilesync.HttpSource
+import com.georgebuilds.tvhome.core.profilesync.ProfileSyncMode as CoreProfileSyncMode
 import com.georgebuilds.tvhome.core.profilesync.SyncHttp
 import com.georgebuilds.tvhome.core.profilesync.SyncRedaction
 import com.georgebuilds.tvhome.core.profilesync.SyncSchedule
@@ -26,15 +27,7 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-internal enum class ProfileSyncMode(val value: String) {
-    AUTO("auto"),
-    REVIEW("review"),
-    ;
-
-    companion object {
-        fun of(value: String?): ProfileSyncMode? = entries.firstOrNull { it.value == value }
-    }
-}
+internal typealias ProfileSyncMode = CoreProfileSyncMode
 
 internal enum class StoredCredentialState(val value: String) {
     NONE("none"),

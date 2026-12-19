@@ -288,31 +288,55 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         target: Target?,
         compact: Boolean,
         compactRail: Boolean = false,
+        railHint: String? = null,
     ): View {
         val control = target == null
         val showSubtitle = target != null && target.kind == TargetKind.TV_INPUT && target.hasCustomLabel
+        val hasRailHint = control && !railHint.isNullOrEmpty()
         val labelView = text(if (control) 16f else 18f, bold = true).apply {
             text = label
             maxLines = when {
-                compact || showSubtitle -> 1
+                compact || showSubtitle || hasRailHint -> 1
                 else -> 2
             }
-            if (control) {
+            if (control && !hasRailHint) {
                 minHeight = dp(if (compactRail) 38 else 45)
                 setPadding(dp(8), dp(4), dp(8), dp(4))
             }
             ellipsize = TextUtils.TruncateAt.END
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        val subtitleView = if (showSubtitle) {
-            text(13f).apply {
+        val subtitleView = when {
+            showSubtitle -> text(13f).apply {
                 text = target.defaultLabel
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             }
-        } else null
-        val labelBox: View = if (control) {
+            hasRailHint -> text(12f).apply {
+                id = R.id.home_profile_sync_hint
+                text = railHint
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            else -> null
+        }
+        val labelBox: View = if (control && subtitleView == null) {
             labelView
+        } else if (control) {
+            LinearLayout(context).apply {
+                orientation = VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(if (compactRail) 38 else 45)
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                addView(labelView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                addView(
+                    subtitleView,
+                    LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(2)
+                    },
+                )
+            }
         } else if (compact) {
             LinearLayout(context).apply {
                 orientation = HORIZONTAL
@@ -352,7 +376,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             isFocusable = true
             isFocusableInTouchMode = true
             isClickable = true
-            contentDescription = label
+            contentDescription = if (hasRailHint) "$label, $railHint" else label
             if (target != null) {
                 val (artView, createdBadge) = art(target, compact)
                 badgeView = createdBadge
@@ -596,6 +620,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         setupDeferrable: Boolean = true,
         installedCount: Int = apps.size,
         hiddenInstalledCount: Int = 0,
+        profileSyncHint: String? = null,
     ) {
         rebuilding = true
         focus = selected
@@ -649,7 +674,14 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = railGap },
         )
         controlRail.addView(
-            addTile(HomeNavigation.PROFILE, context.getString(R.string.layout_profile), null, false, compactRail = inRail),
+            addTile(
+                HomeNavigation.PROFILE,
+                context.getString(R.string.layout_profile),
+                null,
+                false,
+                compactRail = inRail,
+                railHint = if (preview) null else profileSyncHint,
+            ),
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT),
         )
         showPanels(panels, preview, inRail)

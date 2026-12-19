@@ -76,12 +76,14 @@ class HomeScreen : Activity() {
         val homeSnapshot: HomeSnapshot,
         val alternateSnapshot: AlternateRouteSnapshot,
         val hideHomeSetup: Boolean,
+        val syncRailHint: String?,
     )
 
     private lateinit var home: HomeView
     private lateinit var ambientView: AmbientGlanceView
     private val store by lazy { LayoutStore(this) }
     private val setupPrefs by lazy { HomeSetupPrefs(this) }
+    private val syncCoordinator by lazy { ProfileSyncCoordinator.get(this) }
     private val io = Executors.newSingleThreadExecutor()
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val ambientController = AmbientController()
@@ -139,6 +141,27 @@ class HomeScreen : Activity() {
     private var unregisterBack: (() -> Unit)? = null
     private var unregisterAlternateObserver: (() -> Unit)? = null
     private var unregisterTvInputs: (() -> Unit)? = null
+    private var unregisterSyncListener: (() -> Unit)? = null
+    private var profileSyncHint: String? = null
+
+    private val syncListener = object : ProfileSyncCoordinator.Listener {
+        override fun onSyncStateChanged() {
+            if (resumed && beforeMove == null && !saving && !isDestroyed) {
+                refresh()
+            }
+        }
+
+        override fun onRemoteAutoApplied(providerLabel: String) {
+            if (resumed && !isDestroyed) {
+                Toast.makeText(
+                    applicationContext,
+                    getString(R.string.home_sync_updated_toast, providerLabel),
+                    Toast.LENGTH_LONG,
+                ).show()
+                if (beforeMove == null && !saving) refresh()
+            }
+        }
+    }
 
     private var lastHomeSnapshot: HomeSnapshot? = null
     private var lastAlternateSnapshot = AlternateRouteSnapshot()
@@ -165,6 +188,7 @@ class HomeScreen : Activity() {
         if (selected.key == pressTarget && beforeMove == null && !saving) {
             held = true
             beforeMove = apps
+            syncCoordinator.setHomeMoveActive(true)
             syncAmbientIdleTimer()
             syncBackHandler()
             show(home.focusedIndex)
@@ -447,6 +471,7 @@ class HomeScreen : Activity() {
             hiddenInstalledCount = installedApps.count {
                 !active.isDefaultHidden(it) && !active.isVisible(it.key, defaultHidden = false, keys = installedKeys)
             },
+            profileSyncHint = profileSyncHint,
         )
         syncBackHandler()
     }
@@ -773,6 +798,7 @@ class HomeScreen : Activity() {
     private fun finishMove(save: Boolean) {
         val previous = beforeMove ?: return
         beforeMove = null
+        syncCoordinator.setHomeMoveActive(false)
         clearPress()
         if (!save || apps == previous) {
             apps = previous
@@ -1026,6 +1052,9 @@ class HomeScreen : Activity() {
             addDataScheme("package")
         })
         bindTvInputObserver()
+        unregisterSyncListener?.invoke()
+        unregisterSyncListener = syncCoordinator.addListener(syncListener)
+        syncCoordinator.onHomeResumed()
         if (pendingManualAmbientRest) {
             pendingManualAmbientRest = false
             enterAmbientManual()
@@ -1047,13 +1076,31 @@ class HomeScreen : Activity() {
                 val installed = catalog.all.orderedBy(scope.profile, keys)
                 val homeSnapshot = homeSnapshotProvider()
                 val alternateSnapshot = alternateSnapshotProvider()
-                RefreshPayload(scope, installed, keys, catalog.inputs.isNotEmpty(), homeSnapshot, alternateSnapshot, storedHidden)
+                val syncSnapshot = syncCoordinator.readSnapshot()
+                val railHint = when {
+                    !syncSnapshot.config.isConfigured -> null
+                    syncSnapshot.staged != null && syncSnapshot.hasStagedFile -> getString(R.string.home_rail_sync_staged)
+                    syncSnapshot.status.state == SyncStatusState.NEEDS_ACTION ||
+                        syncSnapshot.status.state == SyncStatusState.INVALID -> getString(R.string.home_rail_sync_attention)
+                    else -> null
+                }
+                RefreshPayload(
+                    scope = scope,
+                    installed = installed,
+                    keys = keys,
+                    hasInputs = catalog.inputs.isNotEmpty(),
+                    homeSnapshot = homeSnapshot,
+                    alternateSnapshot = alternateSnapshot,
+                    hideHomeSetup = storedHidden,
+                    syncRailHint = railHint,
+                )
             }
             runOnUiThread {
                 if (request != generation || !resumed || beforeMove != null || saving || isDestroyed) return@runOnUiThread
                 result.onSuccess { payload ->
                     active = payload.scope.profile
                     activeVersion = payload.scope.documentVersion
+                    profileSyncHint = payload.syncRailHint
                     bindPanels(payload.scope)
                     installedApps = payload.installed
                     installedKeys = payload.keys
@@ -1166,6 +1213,9 @@ class HomeScreen : Activity() {
         }
         ambientController.clearSwallowedInput()
         stopPanels()
+        unregisterSyncListener?.invoke()
+        unregisterSyncListener = null
+        syncCoordinator.setHomeMoveActive(false)
         unregisterTvInputs?.invoke()
         unregisterTvInputs = null
         unregisterReceiver(packageChanges)
@@ -1211,6 +1261,9 @@ class HomeScreen : Activity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         unregisterTvInputs?.invoke()
         unregisterTvInputs = null
+        unregisterSyncListener?.invoke()
+        unregisterSyncListener = null
+        syncCoordinator.setHomeMoveActive(false)
         unregisterAlternateObserver?.invoke()
         unregisterAlternateObserver = null
         unregisterBack?.invoke()

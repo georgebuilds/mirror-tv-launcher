@@ -68,6 +68,7 @@ python3 -u scripts/test-tv-sideload-appinfo.py
 python3 -u scripts/test-tv-lan-transfer.py --flavor foss
 python3 -u scripts/test-tv-phone-editor.py --flavor foss
 python3 -u scripts/test-tv-ambient.py --flavor foss
+python3 -u scripts/test-tv-sync.py
 # Exercise the APKs signed and built together, with both fixtures still installed.
 adb install -r -t app/build/outputs/apk/androidTest/foss/debug/app-foss-debug-androidTest.apk
 result=$(adb shell am instrument -w com.georgebuilds.tvhome.pilot.test/androidx.test.runner.AndroidJUnitRunner)

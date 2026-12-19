@@ -8,14 +8,84 @@ import com.georgebuilds.tvhome.core.FleetDocument
 import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.ProfileKey
 import com.georgebuilds.tvhome.core.ProfilePatch
 import com.georgebuilds.tvhome.core.ProfileVersion
+import com.georgebuilds.tvhome.core.profilesync.StageReason
+import com.georgebuilds.tvhome.core.profilesync.SyncLedger
+import com.georgebuilds.tvhome.core.profilesync.Validators
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+
+internal enum class SyncStatusState(val value: String) {
+    DISABLED("disabled"),
+    CHECKING("checking"),
+    UP_TO_DATE("up_to_date"),
+    STAGED("staged"),
+    DIVERGED("diverged"),
+    OFFLINE("offline"),
+    INVALID("invalid"),
+    NEEDS_ACTION("needs_action"),
+    ;
+
+    companion object {
+        fun of(value: String?): SyncStatusState? = entries.firstOrNull { it.value == value }
+    }
+}
+
+internal enum class SyncErrorCode(val value: String) {
+    OFFLINE("offline"),
+    TIMEOUT("timeout"),
+    AUTH_401("auth_401"),
+    AUTH_403("auth_403"),
+    NOT_FOUND("not_found"),
+    RATE_LIMITED("rate_limited"),
+    TOO_LARGE("too_large"),
+    REDIRECTED("redirected"),
+    SERVER("server"),
+    INVALID("invalid"),
+    NEEDS_CREDENTIAL("needs_credential"),
+    PERMISSION_DENIED("permission_denied"),
+    ;
+
+    companion object {
+        fun of(value: String?): SyncErrorCode? = entries.firstOrNull { it.value == value }
+    }
+}
+
+internal data class AppliedRemote(
+    val fingerprint: String,
+    val at: Long,
+    val sourceIdentity: String,
+)
+
+/**
+ * Persisted Profile Sync status summary. Holds enums, timestamps, and short blob refs only;
+ * never stores server error bodies or tokens.
+ */
+internal data class ProfileSyncStatus(
+    val state: SyncStatusState = SyncStatusState.DISABLED,
+    val at: Long = 0L,
+    val lastSuccessAt: Long? = null,
+    val errorCode: SyncErrorCode? = null,
+    val nextAttemptAt: Long? = null,
+    val fingerprintShort: String? = null,
+)
+
+internal data class StagedRemote(
+    val fingerprint: String,
+    val fetchedAt: Long,
+    val reason: StageReason,
+    val conflicts: Set<ProfileKey>,
+    val conflictingLabelKeys: Set<String> = emptySet(),
+    val sourceIdentity: String,
+)
 
 internal class LayoutStore(
     context: Context,
     private val identityPrefs: DeviceIdentityPrefs = DeviceIdentityPrefs(context),
+    private val isSyncActive: () -> Boolean = { ProfileSyncConfigStore(context).load().enabled },
 ) {
     private val prefs by lazy { context.applicationContext.getSharedPreferences("layout", Context.MODE_PRIVATE) }
 
@@ -40,6 +110,14 @@ internal class LayoutStore(
 
     private data class Snapshot(val active: StoredSlot, val undo: UndoEntry?)
 
+    private data class SyncCommitPatch(
+        val applied: AppliedRemote? = null,
+        val status: ProfileSyncStatus? = null,
+        val clearDismissed: Boolean = false,
+        val clearStaged: Boolean = false,
+        val clearAllSync: Boolean = false,
+    )
+
     data class State(
         val active: HomeProfile,
         val undo: HomeProfile?,
@@ -50,10 +128,22 @@ internal class LayoutStore(
 
     enum class Result { SAVED, CHANGED, FAILED }
 
-    private companion object {
+    internal companion object {
         const val PROFILE_V2 = "profiles_v2"
         const val PROFILE_V3 = "profiles_v3"
-        val lock = Any()
+        const val KEY_SYNC_APPLIED = "sync/applied"
+        const val KEY_SYNC_VALIDATORS = "sync/validators"
+        const val KEY_SYNC_DISMISSED = "sync/dismissed"
+        const val KEY_SYNC_STATUS = "sync/status"
+        const val KEY_SYNC_STAGED = "sync/staged"
+        private val ALL_SYNC_KEYS = listOf(
+            KEY_SYNC_APPLIED,
+            KEY_SYNC_VALIDATORS,
+            KEY_SYNC_DISMISSED,
+            KEY_SYNC_STATUS,
+            KEY_SYNC_STAGED,
+        )
+        private val lock = Any()
     }
 
     private fun <T> transaction(block: () -> T): T {
@@ -162,9 +252,17 @@ internal class LayoutStore(
         }
     }
 
-    private fun write(next: Snapshot, identity: DeviceIdentity): Boolean {
+    private fun write(
+        next: Snapshot,
+        identity: DeviceIdentity,
+        syncPatch: SyncCommitPatch = SyncCommitPatch(),
+    ): Boolean {
         val old = prefs.all.filterKeys {
-            it == PROFILE_V3 || it == PROFILE_V2 || it == "revision" || it.startsWith("panel/")
+            it == PROFILE_V3 ||
+                it == PROFILE_V2 ||
+                it == "revision" ||
+                it.startsWith("panel/") ||
+                it.startsWith("sync/")
         }
         val v3Doc = JSONObject().put("active", slotJson(next.active))
         next.undo?.let { v3Doc.put("undo", undoJson(it)) }
@@ -176,19 +274,36 @@ internal class LayoutStore(
             .putString(PROFILE_V2, v2Doc.toString())
             .putString("revision", java.util.UUID.randomUUID().toString())
         old.keys.filter { it.startsWith("panel/") }.forEach(editor::remove)
+        if (syncPatch.clearAllSync) {
+            ALL_SYNC_KEYS.forEach(editor::remove)
+        } else {
+            syncPatch.applied?.let { editor.putString(KEY_SYNC_APPLIED, encodeApplied(it)) }
+            syncPatch.status?.let { editor.putString(KEY_SYNC_STATUS, encodeStatus(it)) }
+            if (syncPatch.clearDismissed) editor.remove(KEY_SYNC_DISMISSED)
+            if (syncPatch.clearStaged) editor.remove(KEY_SYNC_STAGED)
+        }
         if (runCatching { editor.commit() }.getOrDefault(false)) {
             return true
         }
         // SharedPreferences changes the process copy even if the disk write fails.
         runCatching {
             val rollback = prefs.edit().remove(PROFILE_V3).remove(PROFILE_V2).remove("revision")
-            old.forEach { (key, value) -> rollback.putString(key, value as String) }
+            ALL_SYNC_KEYS.forEach(rollback::remove)
+            old.forEach { (key, value) ->
+                if (value is String) rollback.putString(key, value)
+            }
             rollback.commit()
         }
         return false
     }
 
-    private fun foldEdit(current: StoredSlot, identity: DeviceIdentity, patch: ProfilePatch): StoredSlot {
+    private fun applyCouchEdit(current: StoredSlot, identity: DeviceIdentity, patch: ProfilePatch): StoredSlot {
+        if (isSyncActive()) {
+            val remoteEffective = FleetProfile.resolve(current.document, identity)
+            val merged = FleetProfile.merge(current.override, patch)
+            val pruned = FleetProfile.prune(merged, remoteEffective)
+            return StoredSlot(current.document, pruned)
+        }
         val combined = FleetProfile.merge(current.override, patch)
         val folded = FleetProfile.fold(current.document, identity, combined)
         return StoredSlot(folded, ProfilePatch.EMPTY)
@@ -247,6 +362,256 @@ internal class LayoutStore(
             write(Snapshot(nextSlot, UndoEntry(current.active)), identity) -> Result.SAVED
             else -> Result.FAILED
         }
+    }
+
+    /**
+     * Atomically applies a synced remote [remoteDoc] and [nextOverride], sets Undo to the prior slot,
+     * bumps the panel revision, records [ledger] at `sync/applied`, clears `sync/dismissed` and
+     * optionally `sync/staged`, and updates `sync/status` in one `commit()`.
+     */
+    fun applyRemote(
+        expectedActiveSlot: StoredSlot,
+        remoteDoc: FleetDocument,
+        nextOverride: ProfilePatch,
+        ledger: AppliedRemote,
+        status: ProfileSyncStatus? = null,
+        clearStaged: Boolean = true,
+    ): Result = transaction {
+        val current = read()
+        val identity = identityPrefs.identity()
+        if (current.active != expectedActiveSlot) return@transaction Result.CHANGED
+        val nextSlot = StoredSlot(remoteDoc, nextOverride)
+        val nextUndo = UndoEntry(current.active)
+        val ok = write(
+            next = Snapshot(nextSlot, nextUndo),
+            identity = identity,
+            syncPatch = SyncCommitPatch(
+                applied = ledger,
+                status = status,
+                clearDismissed = true,
+                clearStaged = clearStaged,
+            ),
+        )
+        if (ok) Result.SAVED else Result.FAILED
+    }
+
+    /** Clears device-local overrides while keeping the synced document and arming Undo. */
+    fun discardOverrides(): Result = transaction {
+        val current = read()
+        val identity = identityPrefs.identity()
+        if (current.active.override.isEmpty) return@transaction Result.SAVED
+        val nextSlot = StoredSlot(current.active.document, ProfilePatch.EMPTY)
+        if (write(Snapshot(nextSlot, UndoEntry(current.active)), identity)) Result.SAVED else Result.FAILED
+    }
+
+    /**
+     * Resolves any device-local overrides when pausing or disconnecting Profile Sync:
+     * folds them into the document when [keepChanges] is true, or clears them when false,
+     * arming Undo whenever the slot changes and clearing `sync/` ledger keys atomically when [clearLedger] is true.
+     */
+    fun resolveSyncDisable(keepChanges: Boolean, clearLedger: Boolean = false): Boolean = transaction {
+        val current = read()
+        val identity = identityPrefs.identity()
+        if (!current.active.override.isEmpty) {
+            val nextSlot = if (keepChanges) {
+                StoredSlot(
+                    document = FleetProfile.fold(current.active.document, identity, current.active.override),
+                    override = ProfilePatch.EMPTY,
+                )
+            } else {
+                StoredSlot(current.active.document, ProfilePatch.EMPTY)
+            }
+            write(
+                next = Snapshot(nextSlot, UndoEntry(current.active)),
+                identity = identity,
+                syncPatch = SyncCommitPatch(clearAllSync = clearLedger),
+            )
+        } else if (clearLedger) {
+            clearSyncLedgerLocked()
+        } else {
+            true
+        }
+    }
+
+    fun clearSyncLedger(): Boolean = transaction { clearSyncLedgerLocked() }
+
+    private fun clearSyncLedgerLocked(): Boolean {
+        val editor = prefs.edit()
+        ALL_SYNC_KEYS.forEach(editor::remove)
+        return runCatching { editor.commit() }.getOrDefault(false)
+    }
+
+    fun appliedRemote(): AppliedRemote? = transaction { readAppliedLocked() }
+
+    fun syncLedger(): SyncLedger = transaction {
+        val applied = readAppliedLocked()
+        val dismissed = prefs.getString(KEY_SYNC_DISMISSED, null)?.takeIf { it.isNotEmpty() }
+        SyncLedger(
+            appliedFingerprint = applied?.fingerprint,
+            dismissedFingerprint = dismissed,
+            sourceIdentity = applied?.sourceIdentity,
+        )
+    }
+
+    fun validators(sourceIdentity: String): Validators = transaction {
+        val raw = prefs.getString(KEY_SYNC_VALIDATORS, null) ?: return@transaction Validators()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return@transaction Validators()
+        if (obj.optString("sourceIdentity", "") != sourceIdentity) return@transaction Validators()
+        Validators(
+            etag = optionalNonEmptyString(obj, "etag"),
+            lastModified = optionalNonEmptyString(obj, "lastModified"),
+            blobId = optionalNonEmptyString(obj, "blobId"),
+        )
+    }
+
+    fun saveValidators(sourceIdentity: String, validators: Validators): Boolean = transaction {
+        val obj = JSONObject().put("sourceIdentity", sourceIdentity)
+        validators.etag?.takeIf { it.isNotEmpty() }?.let { obj.put("etag", it) }
+        validators.lastModified?.takeIf { it.isNotEmpty() }?.let { obj.put("lastModified", it) }
+        validators.blobId?.takeIf { it.isNotEmpty() }?.let { obj.put("blobId", it) }
+        runCatching { prefs.edit().putString(KEY_SYNC_VALIDATORS, obj.toString()).commit() }.getOrDefault(false)
+    }
+
+    fun syncStatus(): ProfileSyncStatus = transaction {
+        val raw = prefs.getString(KEY_SYNC_STATUS, null) ?: return@transaction ProfileSyncStatus()
+        decodeStatus(raw)
+    }
+
+    fun saveSyncStatus(status: ProfileSyncStatus): Boolean = transaction {
+        runCatching { prefs.edit().putString(KEY_SYNC_STATUS, encodeStatus(status)).commit() }.getOrDefault(false)
+    }
+
+    fun stagedRemote(): StagedRemote? = transaction {
+        val raw = prefs.getString(KEY_SYNC_STAGED, null) ?: return@transaction null
+        decodeStaged(raw)
+    }
+
+    fun saveStagedRemote(staged: StagedRemote, status: ProfileSyncStatus): Boolean = transaction {
+        runCatching {
+            prefs.edit()
+                .putString(KEY_SYNC_STAGED, encodeStaged(staged))
+                .putString(KEY_SYNC_STATUS, encodeStatus(status))
+                .commit()
+        }.getOrDefault(false)
+    }
+
+    fun clearStagedRemote(status: ProfileSyncStatus? = null): Boolean = transaction {
+        val editor = prefs.edit().remove(KEY_SYNC_STAGED)
+        status?.let { editor.putString(KEY_SYNC_STATUS, encodeStatus(it)) }
+        runCatching { editor.commit() }.getOrDefault(false)
+    }
+
+    fun recordDismissed(fingerprint: String, status: ProfileSyncStatus): Boolean = transaction {
+        runCatching {
+            prefs.edit()
+                .putString(KEY_SYNC_DISMISSED, fingerprint)
+                .remove(KEY_SYNC_STAGED)
+                .putString(KEY_SYNC_STATUS, encodeStatus(status))
+                .commit()
+        }.getOrDefault(false)
+    }
+
+    private fun readAppliedLocked(): AppliedRemote? {
+        val raw = prefs.getString(KEY_SYNC_APPLIED, null) ?: return null
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val fingerprint = optionalNonEmptyString(obj, "fingerprint") ?: return null
+        val sourceIdentity = optionalNonEmptyString(obj, "sourceIdentity") ?: return null
+        val at = obj.optLong("at", 0L).coerceAtLeast(0L)
+        return AppliedRemote(fingerprint = fingerprint, at = at, sourceIdentity = sourceIdentity)
+    }
+
+    private fun encodeApplied(applied: AppliedRemote): String = JSONObject()
+        .put("fingerprint", applied.fingerprint)
+        .put("at", applied.at)
+        .put("sourceIdentity", applied.sourceIdentity)
+        .toString()
+
+    private fun encodeStatus(status: ProfileSyncStatus): String = JSONObject().apply {
+        put("state", status.state.value)
+        put("at", status.at)
+        status.lastSuccessAt?.let { put("lastSuccessAt", it) }
+        status.errorCode?.let { put("errorCode", it.value) }
+        status.nextAttemptAt?.let { put("nextAttemptAt", it) }
+        status.fingerprintShort?.let { put("fingerprintShort", it) }
+    }.toString()
+
+    private fun decodeStatus(raw: String): ProfileSyncStatus {
+        val obj = try {
+            JSONObject(raw)
+        } catch (_: JSONException) {
+            return ProfileSyncStatus()
+        }
+        val state = SyncStatusState.of(optionalNonEmptyString(obj, "state")) ?: return ProfileSyncStatus()
+        return ProfileSyncStatus(
+            state = state,
+            at = obj.optLong("at", 0L).coerceAtLeast(0L),
+            lastSuccessAt = optionalPositiveLong(obj, "lastSuccessAt"),
+            errorCode = SyncErrorCode.of(optionalNonEmptyString(obj, "errorCode")),
+            nextAttemptAt = optionalPositiveLong(obj, "nextAttemptAt"),
+            fingerprintShort = optionalNonEmptyString(obj, "fingerprintShort"),
+        )
+    }
+
+    private fun encodeStaged(staged: StagedRemote): String = JSONObject().apply {
+        put("fingerprint", staged.fingerprint)
+        put("fetchedAt", staged.fetchedAt)
+        put("reason", staged.reason.value)
+        put("conflicts", JSONArray(ProfileKey.entries.filter { it in staged.conflicts }.map { it.name }))
+        if (staged.conflictingLabelKeys.isNotEmpty()) {
+            put("conflictingLabelKeys", JSONArray(staged.conflictingLabelKeys.sorted()))
+        }
+        put("sourceIdentity", staged.sourceIdentity)
+    }.toString()
+
+    private fun decodeStaged(raw: String): StagedRemote? {
+        val obj = try {
+            JSONObject(raw)
+        } catch (_: JSONException) {
+            return null
+        }
+        val fingerprint = optionalNonEmptyString(obj, "fingerprint") ?: return null
+        val reason = StageReason.of(optionalNonEmptyString(obj, "reason")) ?: return null
+        val sourceIdentity = optionalNonEmptyString(obj, "sourceIdentity") ?: return null
+        val conflicts = linkedSetOf<ProfileKey>()
+        val conflictsArr = obj.optJSONArray("conflicts")
+        if (conflictsArr != null) {
+            for (i in 0 until conflictsArr.length()) {
+                val name = conflictsArr.optString(i, "")
+                ProfileKey.entries.firstOrNull { it.name == name }?.let(conflicts::add)
+            }
+        }
+        val labelKeys = linkedSetOf<String>()
+        val labelArr = obj.optJSONArray("conflictingLabelKeys")
+        if (labelArr != null) {
+            for (i in 0 until labelArr.length()) {
+                val key = labelArr.optString(i, "")
+                if (key.isNotEmpty()) labelKeys.add(key)
+            }
+        }
+        return StagedRemote(
+            fingerprint = fingerprint,
+            fetchedAt = obj.optLong("fetchedAt", 0L).coerceAtLeast(0L),
+            reason = reason,
+            conflicts = conflicts,
+            conflictingLabelKeys = labelKeys,
+            sourceIdentity = sourceIdentity,
+        )
+    }
+
+    private fun optionalNonEmptyString(obj: JSONObject, key: String): String? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val value = obj.opt(key) as? String ?: return null
+        return value.takeIf { it.isNotEmpty() }
+    }
+
+    private fun optionalPositiveLong(obj: JSONObject, key: String): Long? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val value: Long? = when (val raw = obj.opt(key)) {
+            is Long -> raw
+            is Int -> raw.toLong()
+            else -> null
+        }
+        return value?.takeIf { it > 0L }
     }
 
     fun applyTvName(
@@ -308,7 +673,7 @@ internal class LayoutStore(
             expected != currentEffective -> Result.CHANGED
             order == currentEffective.order -> Result.SAVED
             else -> {
-                val nextSlot = foldEdit(current.active, identity, ProfilePatch(order = order))
+                val nextSlot = applyCouchEdit(current.active, identity, ProfilePatch(order = order))
                 if (write(Snapshot(nextSlot, null), identity)) Result.SAVED else Result.FAILED
             }
         }
@@ -353,7 +718,7 @@ internal class LayoutStore(
             railPosition = appearance.railPosition.takeIf { it != currentEffective.appearance.railPosition },
             panelPlacement = appearance.panelPlacement.takeIf { it != currentEffective.appearance.panelPlacement },
         )
-        val nextSlot = if (patch.isEmpty) current.active else foldEdit(current.active, identity, patch)
+        val nextSlot = if (patch.isEmpty) current.active else applyCouchEdit(current.active, identity, patch)
         return when {
             nextSlot == current.active && undoEntry == current.undo -> Result.SAVED
             write(Snapshot(nextSlot, undoEntry), identity) -> Result.SAVED
@@ -400,7 +765,7 @@ internal class LayoutStore(
             hidden = hidden.takeIf { it != currentEffective.hidden },
             shown = shown.takeIf { it != currentEffective.shown },
         )
-        val nextSlot = if (patch.isEmpty) current.active else foldEdit(current.active, identity, patch)
+        val nextSlot = if (patch.isEmpty) current.active else applyCouchEdit(current.active, identity, patch)
         return when {
             nextSlot == current.active && undoEntry == current.undo -> Result.SAVED
             write(Snapshot(nextSlot, undoEntry), identity) -> Result.SAVED
@@ -449,7 +814,7 @@ internal class LayoutStore(
         val nextSlot = if (ambient == currentEffective.ambient) {
             current.active
         } else {
-            foldEdit(current.active, identity, ProfilePatch(ambient = ambient))
+            applyCouchEdit(current.active, identity, ProfilePatch(ambient = ambient))
         }
         return when {
             nextSlot == current.active && undoEntry == current.undo -> Result.SAVED
