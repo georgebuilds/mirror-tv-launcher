@@ -308,7 +308,7 @@ class LanTransferRegressionTest {
 
             // 5. Malformed JSON payloads return 400 and keep the session open for retry.
             for (badJson in listOf(
-                """{"version":4,"order":[]}""",
+                """{"version":5,"order":[]}""",
                 """{"version":2,"order":["example.tv/example.tv.First","example.tv/example.tv.First"]}""",
                 """{"ver\sion":1,"order":[]}""",
             )) {
@@ -598,7 +598,7 @@ class LanTransferRegressionTest {
             val raw = bytes.toString(Charsets.UTF_8)
             bothParsing.countDown()
             assertTrue(bothParsing.await(5, TimeUnit.SECONDS))
-            if ("\"version\":4" in raw) {
+            if ("\"version\":5" in raw) {
                 assertTrue(allowInvalidThrow.await(5, TimeUnit.SECONDS))
             }
             LayoutProfile.read(ByteArrayInputStream(bytes))
@@ -607,7 +607,7 @@ class LanTransferRegressionTest {
         try {
             val url = "http://127.0.0.1:${server.port}/t/${creds.token}/profile.json"
             val validPayload = """{"version":3,"theme":"glade","colorMode":"dark","layout":"grid","order":[]}"""
-            val invalidPayload = """{"version":4,"order":[]}"""
+            val invalidPayload = """{"version":5,"order":[]}"""
 
             val validFuture = pool.submit<Int> { httpPost(url, validPayload, "application/json").first }
             val invalidFuture = pool.submit<Int> { httpPost(url, invalidPayload, "application/json").first }
