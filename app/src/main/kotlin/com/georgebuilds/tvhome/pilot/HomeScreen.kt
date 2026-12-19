@@ -198,6 +198,8 @@ class HomeScreen : Activity() {
     private var alternateEventSeq = 0L
     private var setupCard: HomeSetupCard = HomeSetupCard.None
     internal val activeSetupCard get() = setupCard
+    internal val hasActivePanelSession: Boolean get() = panelSession != null
+    internal val isMovingMode: Boolean get() = beforeMove != null
     internal var completedRefreshCount = 0
         private set
 
