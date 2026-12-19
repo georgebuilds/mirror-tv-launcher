@@ -168,9 +168,41 @@ data class ProfileImport(
     val labels: Map<String, String> = emptyMap(),
     val ambient: AmbientConfig = AmbientConfig.DEFAULT,
     val newApps: NewAppsPolicy = NewAppsPolicy(),
+    val schemaUrl: String? = null,
+    val meta: ProfileMeta? = null,
+    val devices: List<DeviceOverlay> = emptyList(),
 ) {
     /** Every target key the file names. */
     val allKeys: Set<String> get() = LinkedHashSet(order) + hidden + shown + labels.keys
+
+    val hasFleetFields: Boolean
+        get() = schemaUrl != null || (meta != null && !meta.isEmpty) || devices.isNotEmpty()
+
+    fun toFleetDocument(): FleetDocument = FleetDocument(
+        schemaUrl = schemaUrl,
+        meta = meta?.takeUnless { it.isEmpty },
+        base = HomeProfile(
+            order = order,
+            appearance = appearance ?: HomeAppearance(),
+            panels = panels,
+            hidden = hidden.toSet(),
+            shown = shown.toSet(),
+            labels = labels,
+            ambient = ambient,
+            newApps = newApps,
+        ),
+        devices = devices,
+    )
+
+    fun proposeDocument(
+        active: HomeProfile,
+        installedIds: List<String>,
+        keys: ResolvedKeys = ResolvedKeys.NONE,
+    ): FleetDocument = if (hasFleetFields) {
+        toFleetDocument()
+    } else {
+        FleetDocument(base = propose(active, installedIds, keys))
+    }
 
     fun propose(active: HomeProfile, installedIds: List<String>, keys: ResolvedKeys = ResolvedKeys.NONE): HomeProfile {
         return HomeProfile(

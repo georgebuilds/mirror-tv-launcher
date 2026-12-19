@@ -34,4 +34,14 @@ object ProfileVersion {
         profile.allKeys.any(TargetId::isPackageTarget) -> V4
         else -> V3
     }
+
+    /**
+     * The lowest file version that can hold [doc]: 4 when `$schema`, non-empty `meta`,
+     * non-empty `devices`, a `pkg:` target, or a non-default [NewAppsPolicy] is present;
+     * 3 otherwise so v3 documents round-trip byte-identically.
+     */
+    fun lowest(doc: FleetDocument): Int = when {
+        doc.hasFleetFields -> V4
+        else -> lowest(doc.base)
+    }
 }

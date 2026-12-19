@@ -26,10 +26,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.georgebuilds.tvhome.core.AmbientConfig
+import com.georgebuilds.tvhome.core.DeviceIdentity
 import com.georgebuilds.tvhome.core.EditorCarried
 import com.georgebuilds.tvhome.core.EditorEntry
 import com.georgebuilds.tvhome.core.EditorEntryKind
 import com.georgebuilds.tvhome.core.EditorModel
+import com.georgebuilds.tvhome.core.FleetDocument
+import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HiddenAppsDiff
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
@@ -66,10 +69,15 @@ class ProfileScreen : Activity() {
     private var busy = false
     private var currentProfile = HomeProfile()
     private var currentUndo: HomeProfile? = null
+    private var currentDocument = FleetDocument()
+    private var currentIdentity = DeviceIdentity(null, Build.DEVICE.orEmpty())
     private var currentHomeSnapshot = HomeSnapshot(HomeResolution.Unknown, HomeRoleState.UNAVAILABLE, false)
     private var sessionStart: HomeProfile? = null
+    private var sessionStartSlot: LayoutStore.StoredSlot? = null
     private var sessionUndo: HomeProfile? = null
+    private var sessionUndoEntry: LayoutStore.UndoEntry? = null
     private var reviewDialog: AlertDialog? = null
+    private var tvNameDialog: AlertDialog? = null
     private var homeDialog: Dialog? = null
     private var lanTransferDialog: LanTransferDialog? = null
     private var pendingStatusMessage: String? = null
@@ -83,7 +91,14 @@ class ProfileScreen : Activity() {
     internal val statusText: String get() = status.text.toString()
     internal val isBusy: Boolean get() = busy
     internal val isReviewShowing: Boolean get() = reviewDialog?.isShowing == true
+    internal val currentTvName: String? get() = currentIdentity.tvName
     private val debugTransfer get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
+    private sealed interface ReviewTarget {
+        data class Import(val imported: ProfileImport) : ReviewTarget
+        data object Reset : ReviewTarget
+        data class TvNameChange(val newTvName: String?) : ReviewTarget
+    }
 
     private data class RowBinding(
         val id: String,
@@ -123,9 +138,15 @@ class ProfileScreen : Activity() {
             availableIds = installed.mapTo(hashSetOf()) { it.key },
             keys = keys,
         ),
+        val fleetHeader: List<String> = emptyList(),
+        val proposedDocument: FleetDocument = FleetDocument(base = proposed),
+        val currentTvName: String? = null,
     ) {
         fun matches(other: Proposal): Boolean =
             current == other.current && proposed == other.proposed &&
+                proposedDocument == other.proposedDocument &&
+                fleetHeader == other.fleetHeader &&
+                currentTvName == other.currentTvName &&
                 unavailable == other.unavailable &&
                 hiddenDiff.unavailableHidden == other.hiddenDiff.unavailableHidden &&
                 shownDiff.unavailableShown == other.shownDiff.unavailableShown &&
@@ -306,6 +327,11 @@ class ProfileScreen : Activity() {
                 unchanged += "Ambient rest (${proposed.ambient.summaryLabel})"
             }
 
+            if (fleetHeader.isNotEmpty()) {
+                fleetHeader.forEach(::appendLine)
+                appendLine()
+            }
+
             if (changes.isEmpty()) {
                 appendLine("This file matches the current TV layout.")
             } else {
@@ -469,12 +495,20 @@ class ProfileScreen : Activity() {
     }
 
     private fun syncSession(state: LayoutStore.State) {
-        if (sessionStart == null || state.active != currentProfile || state.undo != currentUndo) {
+        if (sessionStart == null ||
+            state.active != currentProfile ||
+            state.undo != currentUndo ||
+            state.identity != currentIdentity
+        ) {
             sessionStart = state.active
+            sessionStartSlot = state.activeSlot
             sessionUndo = state.undo
+            sessionUndoEntry = state.undoEntry
         }
         currentProfile = state.active
         currentUndo = state.undo
+        currentDocument = state.activeSlot.document
+        currentIdentity = state.identity
     }
 
     private fun addSectionHeader(label: String, palette: HomePalette, topSpacing: Int) {
@@ -668,7 +702,30 @@ class ProfileScreen : Activity() {
         if (currentUndo != null) {
             addMenuRow(ROW_UNDO, "Undo last change", onActivate = ::undoChange)
         }
-        addMenuRow(ROW_RESET, "Reset to default layout", onActivate = { review(null) })
+        addMenuRow(ROW_RESET, "Reset to default layout", onActivate = { review(ReviewTarget.Reset) })
+
+        addSectionHeader(getString(R.string.profile_this_tv_section), palette, topSpacing = 6)
+        addMenuRow(
+            id = ROW_THIS_TV_NAME,
+            label = getString(R.string.profile_this_tv_name),
+            valueText = currentIdentity.tvName ?: getString(R.string.profile_this_tv_unset),
+            onActivate = ::openTvNamePicker,
+            viewId = R.id.profile_this_tv_name,
+        )
+        FleetProfile.statusLine(currentDocument, currentIdentity)?.let { fleetNote ->
+            menuContainer.addView(TextView(this).apply {
+                text = fleetNote
+                textSize = 14f
+                setTextColor(palette.secondaryText)
+                isFocusable = false
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(4)
+                bottomMargin = dp(8)
+            })
+        }
 
         addSectionHeader(getString(R.string.profile_home_section), palette, topSpacing = 6)
         val defaultHomeValue = when {
@@ -740,22 +797,68 @@ class ProfileScreen : Activity() {
         commitAmbient(nextAmbient, getString(R.string.profile_ambient_display_announcement, nextAmbient.displayLabel))
     }
 
+    private fun openTvNamePicker() {
+        if (busy || isFinishing || isDestroyed) return
+        tvNameDialog?.dismiss()
+        val stagedDoc = pendingLanImport?.toFleetDocument()
+        val names = buildList {
+            addAll(FleetProfile.tvNameChoices(currentDocument, stagedDoc))
+            val activeName = currentIdentity.tvName
+            if (activeName != null && activeName !in this) add(0, activeName)
+        }
+        val unsetLabel = getString(R.string.profile_this_tv_unset)
+        val options: List<String?> = names + null
+        val labels = options.map { it ?: unsetLabel }.toTypedArray()
+        val checkedIndex = options.indexOf(currentIdentity.tvName).coerceAtLeast(0)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.profile_this_tv_picker_title)
+            .setSingleChoiceItems(labels, checkedIndex) { dlg, which ->
+                dlg.dismiss()
+                val chosen = options[which]
+                if (chosen != currentIdentity.tvName) {
+                    review(ReviewTarget.TvNameChange(chosen))
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        tvNameDialog = dialog
+        dialog.setOnDismissListener {
+            tvNameDialog = null
+            if (!isFinishing && !isDestroyed && !busy && reviewDialog == null) {
+                rows[focusedRowId]?.card?.requestFocus()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun statusWithSaveTarget(baseMessage: String, state: LayoutStore.State): String {
+        val matched = FleetProfile.match(state.activeSlot.document, state.identity)
+        return if (matched != null) "$baseMessage ${FleetProfile.saveTargetLabel(state.activeSlot.document, state.identity)}."
+        else baseMessage
+    }
+
     private fun commitAmbient(nextAmbient: AmbientConfig, announcement: String) {
         if (busy) return
         val expected = currentProfile
         val start = sessionStart ?: expected
+        val startSlot = sessionStartSlot
         val nextProfile = expected.copy(ambient = nextAmbient)
         val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
+        val returningToStart = nextProfile == start && startSlot != null
+        val undoEntry = when {
+            nextProfile == start -> sessionUndoEntry
+            startSlot != null -> LayoutStore.UndoEntry(startSlot)
+            else -> undoTarget?.let { LayoutStore.UndoEntry(LayoutStore.StoredSlot(FleetDocument(base = it))) }
+        }
         busy = true
         io.execute {
             val result = runCatching {
-                val saveResult = store.saveAmbient(expected, nextAmbient, undoTarget)
-                val latest = if (saveResult == LayoutStore.Result.SAVED) {
-                    LayoutStore.State(nextProfile, undoTarget)
+                val saveResult = if (returningToStart && startSlot != null) {
+                    store.saveSlot(expected, startSlot, sessionUndoEntry)
                 } else {
-                    store.state()
+                    store.saveAmbientWithUndo(expected, nextAmbient, undoEntry)
                 }
-                saveResult to latest
+                saveResult to store.state()
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -765,14 +868,20 @@ class ProfileScreen : Activity() {
                         LayoutStore.Result.SAVED -> {
                             currentProfile = latest.active
                             currentUndo = latest.undo
+                            currentDocument = latest.activeSlot.document
+                            currentIdentity = latest.identity
                             renderMenu()
-                            status.text = announcement
+                            status.text = statusWithSaveTarget(announcement, latest)
                         }
                         LayoutStore.Result.CHANGED -> {
                             sessionStart = latest.active
+                            sessionStartSlot = latest.activeSlot
                             sessionUndo = latest.undo
+                            sessionUndoEntry = latest.undoEntry
                             currentProfile = latest.active
                             currentUndo = latest.undo
+                            currentDocument = latest.activeSlot.document
+                            currentIdentity = latest.identity
                             renderMenu()
                             status.text = "Profile changed elsewhere. Updated view."
                         }
@@ -792,18 +901,24 @@ class ProfileScreen : Activity() {
         if (busy) return
         val expected = currentProfile
         val start = sessionStart ?: expected
+        val startSlot = sessionStartSlot
         val nextProfile = expected.copy(appearance = nextAppearance)
         val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
+        val returningToStart = nextProfile == start && startSlot != null
+        val undoEntry = when {
+            nextProfile == start -> sessionUndoEntry
+            startSlot != null -> LayoutStore.UndoEntry(startSlot)
+            else -> undoTarget?.let { LayoutStore.UndoEntry(LayoutStore.StoredSlot(FleetDocument(base = it))) }
+        }
         busy = true
         io.execute {
             val result = runCatching {
-                val saveResult = store.saveAppearance(expected, nextAppearance, undoTarget)
-                val latest = if (saveResult == LayoutStore.Result.SAVED) {
-                    LayoutStore.State(nextProfile, undoTarget)
+                val saveResult = if (returningToStart && startSlot != null) {
+                    store.saveSlot(expected, startSlot, sessionUndoEntry)
                 } else {
-                    store.state()
+                    store.saveAppearanceWithUndo(expected, nextAppearance, undoEntry)
                 }
-                saveResult to latest
+                saveResult to store.state()
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -813,14 +928,20 @@ class ProfileScreen : Activity() {
                         LayoutStore.Result.SAVED -> {
                             currentProfile = latest.active
                             currentUndo = latest.undo
+                            currentDocument = latest.activeSlot.document
+                            currentIdentity = latest.identity
                             renderMenu()
-                            status.text = announcement
+                            status.text = statusWithSaveTarget(announcement, latest)
                         }
                         LayoutStore.Result.CHANGED -> {
                             sessionStart = latest.active
+                            sessionStartSlot = latest.activeSlot
                             sessionUndo = latest.undo
+                            sessionUndoEntry = latest.undoEntry
                             currentProfile = latest.active
                             currentUndo = latest.undo
+                            currentDocument = latest.activeSlot.document
+                            currentIdentity = latest.identity
                             renderMenu()
                             status.text = "Profile changed elsewhere. Updated view."
                         }
@@ -864,10 +985,7 @@ class ProfileScreen : Activity() {
             finish()
         } else {
             state?.let {
-                sessionStart = it.active
-                sessionUndo = it.undo
-                currentProfile = it.active
-                currentUndo = it.undo
+                syncSession(it)
                 renderMenu()
             }
             status.text = "Could not restore the previous layout."
@@ -941,7 +1059,7 @@ class ProfileScreen : Activity() {
         if (busy) {
             pendingLanImport = imported
         } else {
-            review(imported)
+            review(ReviewTarget.Import(imported))
         }
     }
 
@@ -949,12 +1067,16 @@ class ProfileScreen : Activity() {
         val queued = pendingLanImport ?: return
         if (busy || isFinishing || isDestroyed) return
         pendingLanImport = null
-        review(queued)
+        review(ReviewTarget.Import(queued))
     }
 
     private fun exportCurrentProfileBytes(): ByteArray {
-        val profile = store.active()
-        return transferBytes(profile, installedTargets(profile))
+        val doc = store.activeDocument()
+        return if (doc.hasFleetFields) {
+            LayoutProfile.encode(doc)
+        } else {
+            transferBytes(doc.base, installedTargets(doc.base))
+        }
     }
 
     private fun installedTargets(profile: HomeProfile): List<Target> =
@@ -1063,21 +1185,66 @@ class ProfileScreen : Activity() {
         val stream = if (uri == null) File(filesDir, "layout-import.json").inputStream()
             else contentResolver.openInputStream(uri) ?: throw IOException("Cannot open document.")
         val imported = stream.use(LayoutProfile::read)
-        imported to proposal(imported)
-    }) { (imported, candidate) -> showReview(imported, candidate) }
+        val target = ReviewTarget.Import(imported)
+        target to proposal(target)
+    }) { (target, candidate) -> showReview(target, candidate) }
 
-    private fun review(imported: ProfileImport?) = runIo("Preparing preview…", { proposal(imported) }) {
-        showReview(imported, it)
+    private fun review(target: ReviewTarget) = runIo("Preparing preview…", { proposal(target) }) {
+        showReview(target, it)
     }
 
-    private fun proposal(imported: ProfileImport?): Proposal {
-        val current = store.active()
+    private fun proposal(target: ReviewTarget): Proposal {
+        val state = store.state()
+        val current = state.active
+        val currentDoc = state.activeSlot.document
+        val currentId = state.identity
         val catalog = readCatalog(current, artwork = true, inputSource = tvInputDataSource).all
         // A `pkg:` key resolves the same way in either profile; only the installed catalog matters.
         val keys = current.resolvedKeys(catalog)
         val orderedBefore = catalog.orderedBy(current, keys)
         val installedIds = orderedBefore.map { it.key }
-        val proposed = imported?.propose(current, installedIds, keys) ?: HomeProfile()
+        val proposedDocument: FleetDocument
+        val proposed: HomeProfile
+        val fleetHeader: List<String>
+        val orderForUnavailable: List<String>
+        val hiddenOrder: List<String>
+        val shownOrder: List<String>
+        when (target) {
+            is ReviewTarget.Import -> {
+                proposedDocument = target.imported.proposeDocument(current, installedIds, keys)
+                proposed = FleetProfile.resolve(proposedDocument, currentId)
+                fleetHeader = FleetProfile.reviewHeader(currentDoc, proposedDocument, currentId)
+                if (proposedDocument.devices.isNotEmpty()) {
+                    orderForUnavailable = proposed.order
+                    hiddenOrder = proposed.hidden.toList()
+                    shownOrder = proposed.shown.toList()
+                } else {
+                    orderForUnavailable = target.imported.order
+                    hiddenOrder = target.imported.hidden
+                    shownOrder = target.imported.shown
+                }
+            }
+            ReviewTarget.Reset -> {
+                proposedDocument = FleetDocument()
+                proposed = HomeProfile()
+                fleetHeader = emptyList()
+                orderForUnavailable = emptyList()
+                hiddenOrder = emptyList()
+                shownOrder = emptyList()
+            }
+            is ReviewTarget.TvNameChange -> {
+                proposedDocument = currentDoc
+                val nextIdentity = currentId.copy(tvName = target.newTvName)
+                proposed = state.activeSlot.effective(nextIdentity)
+                val oldLabel = currentId.tvName ?: getString(R.string.profile_this_tv_unset)
+                val newLabel = target.newTvName ?: getString(R.string.profile_this_tv_unset)
+                fleetHeader = listOf("This TV name: $oldLabel -> $newLabel") +
+                    FleetProfile.reviewHeader(currentDoc, currentDoc, nextIdentity)
+                orderForUnavailable = proposed.order
+                hiddenOrder = proposed.hidden.toList()
+                shownOrder = proposed.shown.toList()
+            }
+        }
         val proposedKeys = proposed.resolvedKeys(catalog)
         val catalogAfter = catalog.relabelFor(proposed, proposedKeys)
         val orderedAfter = catalogAfter.orderedBy(proposed, proposedKeys)
@@ -1089,21 +1256,21 @@ class ProfileScreen : Activity() {
             proposed = proposed,
             before = beforeVisible,
             after = afterVisible,
-            unavailable = imported?.order.orEmpty().filter { proposedKeys.canonical(it) !in installedSet },
+            unavailable = orderForUnavailable.filter { proposedKeys.canonical(it) !in installedSet },
             installed = orderedBefore,
             keys = proposedKeys,
             hiddenDiff = HiddenAppsDiff.compute(
                 currentHidden = current.hidden,
                 proposedHidden = proposed.hidden,
                 installedIds = installedSet,
-                importedHiddenOrder = imported?.hidden.orEmpty(),
+                importedHiddenOrder = hiddenOrder,
                 keys = proposedKeys,
             ),
             shownDiff = ShownAppsDiff.compute(
                 currentShown = current.shown,
                 proposedShown = proposed.shown,
                 installedIds = installedSet,
-                importedShownOrder = imported?.shown.orEmpty(),
+                importedShownOrder = shownOrder,
                 keys = proposedKeys,
             ),
             labelsDiff = LabelsDiff.compute(
@@ -1112,17 +1279,20 @@ class ProfileScreen : Activity() {
                 availableIds = installedSet,
                 keys = proposedKeys,
             ),
+            fleetHeader = fleetHeader,
+            proposedDocument = proposedDocument,
+            currentTvName = currentId.tvName,
         )
     }
 
     private fun showReview(
-        imported: ProfileImport?,
+        target: ReviewTarget,
         candidate: Proposal,
         changed: Boolean = false,
         saveFailed: Boolean = false,
     ) {
         status.setText(R.string.profile_idle_hint)
-        val fromPhone = isFromPhone(imported)
+        val fromPhone = isFromPhone(target)
         val dialog = AlertDialog.Builder(this)
             .setTitle(when {
                 saveFailed -> "Could not save. Review and retry."
@@ -1133,7 +1303,7 @@ class ProfileScreen : Activity() {
             .setNegativeButton("Cancel") { _, _ -> if (fromPhone) keepPhoneDraft(candidate) }
             .setOnCancelListener { if (fromPhone) keepPhoneDraft(candidate) }
             .setNeutralButton("See on Home", null)
-            .setPositiveButton("Apply") { _, _ -> apply(imported, candidate) }
+            .setPositiveButton("Apply") { _, _ -> apply(target, candidate) }
             .create()
         reviewDialog = dialog
         dialog.setOnDismissListener {
@@ -1147,7 +1317,8 @@ class ProfileScreen : Activity() {
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { showHome(candidate) }
     }
 
-    private fun isFromPhone(imported: ProfileImport?): Boolean = imported != null && imported === phoneImport
+    private fun isFromPhone(target: ReviewTarget): Boolean =
+        target is ReviewTarget.Import && target.imported === phoneImport
 
     private fun keepPhoneDraft(candidate: Proposal) {
         phoneDraft = PhoneDraft(candidate.current, LayoutProfile.encode(candidate.proposed).toString(Charsets.UTF_8))
@@ -1204,15 +1375,22 @@ class ProfileScreen : Activity() {
         return body
     }
 
-    private fun apply(imported: ProfileImport?, candidate: Proposal) = runIo("Saving profile…", {
-        val latest = proposal(imported)
-        val result = if (candidate.matches(latest)) store.apply(latest.current, latest.proposed)
-            else LayoutStore.Result.CHANGED
+    private fun apply(target: ReviewTarget, candidate: Proposal) = runIo("Saving profile…", {
+        val latest = proposal(target)
+        val result = if (!candidate.matches(latest)) {
+            LayoutStore.Result.CHANGED
+        } else {
+            when (target) {
+                is ReviewTarget.Import -> store.applyDocument(latest.current, latest.proposedDocument)
+                ReviewTarget.Reset -> store.applyDocument(latest.current, FleetDocument())
+                is ReviewTarget.TvNameChange -> store.applyTvName(latest.current, latest.currentTvName, target.newTvName)
+            }
+        }
         Triple(result, latest, store.state())
     }) { (result, latest, state) ->
         when (result) {
             LayoutStore.Result.SAVED -> {
-                if (isFromPhone(imported)) {
+                if (isFromPhone(target)) {
                     phoneDraft = null
                     // The application context keeps the message up after this screen closes onto Home.
                     Toast.makeText(applicationContext, R.string.profile_applied_from_phone, Toast.LENGTH_LONG).show()
@@ -1227,19 +1405,19 @@ class ProfileScreen : Activity() {
             LayoutStore.Result.CHANGED -> {
                 syncSession(state)
                 renderMenu()
-                reviewAfterChange(imported, latest)
+                reviewAfterChange(target, latest)
             }
             LayoutStore.Result.FAILED -> {
                 syncSession(state)
                 renderMenu()
-                showReview(imported, latest, saveFailed = true)
+                showReview(target, latest, saveFailed = true)
             }
         }
     }
 
-    private fun reviewAfterChange(imported: ProfileImport?, previous: Proposal) =
-        runIo("Refreshing preview…", { proposal(imported) }) { current ->
-            showReview(imported, if (previous.matches(current)) previous else current, changed = true)
+    private fun reviewAfterChange(target: ReviewTarget, previous: Proposal) =
+        runIo("Refreshing preview…", { proposal(target) }) { current ->
+            showReview(target, if (previous.matches(current)) previous else current, changed = true)
         }
 
     private fun showHome(candidate: Proposal) {
@@ -1328,6 +1506,7 @@ class ProfileScreen : Activity() {
         unregisterAlternateObserver?.invoke()
         unregisterAlternateObserver = null
         homeDialog?.dismiss()
+        tvNameDialog?.dismiss()
         reviewDialog?.dismiss()
         io.shutdown()
         super.onDestroy()
@@ -1355,6 +1534,7 @@ class ProfileScreen : Activity() {
         private const val ROW_PREVIEW_PICKER = "preview_picker"
         private const val ROW_UNDO = "undo"
         private const val ROW_RESET = "reset"
+        private const val ROW_THIS_TV_NAME = "this_tv_name"
         private const val ROW_DEFAULT_HOME = "default_home"
     }
 }

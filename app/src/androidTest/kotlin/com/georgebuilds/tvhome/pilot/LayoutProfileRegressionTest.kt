@@ -13,6 +13,11 @@ import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
 import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.AppKind
+import com.georgebuilds.tvhome.core.DeviceIdentity
+import com.georgebuilds.tvhome.core.DeviceMatch
+import com.georgebuilds.tvhome.core.DeviceOverlay
+import com.georgebuilds.tvhome.core.FleetDocument
+import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HiddenAppsDiff
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
@@ -28,6 +33,8 @@ import com.georgebuilds.tvhome.core.NewAppsPolicy
 import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.PanelTemplate
 import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.ProfileMeta
+import com.georgebuilds.tvhome.core.ProfilePatch
 import com.georgebuilds.tvhome.core.ProfileVersion
 import com.georgebuilds.tvhome.core.RailPosition
 import com.georgebuilds.tvhome.core.ShownAppsDiff
@@ -1491,5 +1498,275 @@ class LayoutProfileRegressionTest {
             assertEquals(profile, reparsed)
             assertArrayEquals(firstBytes, LayoutProfile.encode(reparsed))
         }
+    }
+
+    private fun withIsolatedFleetStore(
+        codename: String = "lushan",
+        test: (LayoutStore, DeviceIdentityPrefs, android.content.SharedPreferences, android.content.SharedPreferences) -> Unit,
+    ) {
+        val layoutName = "test-layout-" + UUID.randomUUID()
+        val setupName = "test-setup-" + UUID.randomUUID()
+        val layoutPrefs = context.getSharedPreferences(layoutName, Context.MODE_PRIVATE)
+        val setupPrefs = context.getSharedPreferences(setupName, Context.MODE_PRIVATE)
+        val scoped = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(key: String, mode: Int) =
+                if (key == HomeSetupPrefs.FILE_NAME) setupPrefs else layoutPrefs
+        }
+        try {
+            val identityPrefs = DeviceIdentityPrefs(scoped) { codename }
+            test(LayoutStore(scoped, identityPrefs), identityPrefs, layoutPrefs, setupPrefs)
+        } finally {
+            context.deleteSharedPreferences(layoutName)
+            context.deleteSharedPreferences(setupName)
+        }
+    }
+
+    @Test fun fleetParserRejectsCredentialsLowerVersionsAndInvalidFields() {
+        val requireV4 = "Schema, meta and device overlays require v4."
+        val lowerVersionCases = listOf(
+            """{"version":1,"order":[],"${'$'}schema":"https://example.com/s.json"}""",
+            """{"version":2,"order":[],"meta":{"name":"home"}}""",
+            """{"version":3,"order":[],"${'$'}schema":"https://example.com/s.json"}""",
+            """{"version":3,"order":[],"meta":{"name":"home"}}""",
+            """{"version":3,"order":[],"meta":{}}""",
+            """{"version":3,"order":[],"devices":[]}""",
+        )
+        for (json in lowerVersionCases) {
+            val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
+            assertTrue(json, error is IllegalArgumentException)
+            assertEquals(json, requireV4, error?.message)
+        }
+
+        val credMsg = "Credential fields are not allowed in profile files."
+        val credentialCases = listOf(
+            """{"version":4,"order":[],"token":"ghp_abc"}""",
+            """{"version":3,"order":[],"PAT":"secret"}""",
+            """{"version":4,"order":[],"meta":{"Secret":"x"}}""",
+            """{"version":4,"order":[],"ambient":{"password":"x"}}""",
+            """{"version":4,"order":[],"newApps":{"apiKey":"x"}}""",
+            """{"version":4,"order":[],"panels":[{"id":"a","title":"A","template":"chips","source":"http://10.0.0.1/c","refreshSeconds":30,"API_KEY":"x"}]}""",
+            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"},"set":{},"Authorization":"x"}]}""",
+            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office","Bearer":"x"},"set":{}}]}""",
+            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"},"set":{"token":"x"}}]}""",
+        )
+        for (json in credentialCases) {
+            val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
+            assertTrue(json, error is IllegalArgumentException)
+            assertEquals(json, credMsg, error?.message)
+        }
+
+        val nineOverlays = (1..9).joinToString(",") { i ->
+            """{"id":"tv-$i","match":{"tvName":"tv-$i"},"set":{}}"""
+        }
+        val invalidFleetCases = listOf(
+            """{"version":4,"order":[],"${'$'}schema":"http://example.com/s.json"}""",
+            """{"version":4,"order":[],"${'$'}schema":"https://user:pass@example.com/s.json"}""",
+            """{"version":4,"order":[],"${'$'}schema":123}""",
+            """{"version":4,"order":[],"meta":null}""",
+            """{"version":4,"order":[],"meta":{"unknown":"x"}}""",
+            """{"version":4,"order":[],"meta":{"name":"a","name":"b"}}""",
+            """{"version":4,"order":[],"meta":{"name":""}}""",
+            """{"version":4,"order":[],"meta":{"source":"https://user:pass@github.com/o/r"}}""",
+            """{"version":4,"order":[],"devices":null}""",
+            """{"version":4,"order":[],"devices":[$nineOverlays]}""",
+            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"}}]}""",
+            """{"version":4,"order":[],"devices":[{"id":"Bad_Id","match":{"tvName":"office"},"set":{}}]}""",
+            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"},"set":{}},{"id":"office","match":{"deviceCodename":"lushan"},"set":{}}]}""",
+            """{"version":4,"order":[],"devices":[{"id":"office","match":{},"set":{}}]}""",
+            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"Bad_Name"},"set":{}}]}""",
+            """{"version":4,"order":[],"devices":[{"id":"office","match":{"deviceCodename":"  "},"set":{}}]}""",
+            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"},"set":{"version":4}}]}""",
+            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"},"set":{"theme":"spruce-night"}}]}""",
+            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"},"set":{"hidden":["pkg:com.a"],"shown":["com.a/com.a.Main"]}}]}""",
+        )
+        for (json in invalidFleetCases) {
+            assertTrue(json, runCatching { LayoutProfile.read(json.byteInputStream()) }.isFailure)
+        }
+    }
+
+    @Test fun profilesV2MigratesToV3AndMirrorsResolvedV2ForRollback() = withIsolatedFleetStore("lushan") { store, _, layoutPrefs, _ ->
+        val activeV2 = HomeProfile(order = listOf(a, b), appearance = daylight)
+        val undoV2 = HomeProfile(order = listOf(b, a), appearance = HomeAppearance(HomeTheme.GLADE))
+        val seededV2 = JSONObject()
+            .put("active", LayoutProfile.document(activeV2))
+            .put("undo", LayoutProfile.document(undoV2))
+        assertTrue(layoutPrefs.edit().putString("profiles_v2", seededV2.toString()).commit())
+        assertFalse(layoutPrefs.contains("profiles_v3"))
+
+        // First read migrates profiles_v2 -> profiles_v3 one-way with empty overrides.
+        val state = store.state()
+        assertEquals(activeV2, state.active)
+        assertEquals(undoV2, state.undo)
+        assertEquals(ProfilePatch.EMPTY, state.activeSlot.override)
+        assertEquals(ProfilePatch.EMPTY, state.undoEntry?.slot?.override)
+        assertTrue(layoutPrefs.contains("profiles_v3"))
+
+        val v3Stored = JSONObject(requireNotNull(layoutPrefs.getString("profiles_v3", null)))
+        assertEquals(0, v3Stored.getJSONObject("active").getJSONObject("override").length())
+        assertEquals(0, v3Stored.getJSONObject("undo").getJSONObject("override").length())
+
+        // Undo restores the migrated undo snapshot and keeps mirroring profiles_v2.
+        assertTrue(store.undo())
+        assertEquals(undoV2, store.active())
+        assertFalse(store.canUndo())
+        val mirroredV2 = JSONObject(requireNotNull(layoutPrefs.getString("profiles_v2", null)))
+        assertEquals(undoV2, LayoutProfile.readStored(mirroredV2.getJSONObject("active")))
+        assertFalse(mirroredV2.has("undo"))
+    }
+
+    @Test fun fleetOverlaysEagerFoldExportUndoAndTvNameLifecycleWorkEndToEnd() = withIsolatedFleetStore("lushan") { store, identityPrefs, layoutPrefs, setupPrefs ->
+        val hdmi1 = "input:com.oem/.Hdmi1/HW1"
+        val hdmi2 = "input:com.oem/.Hdmi2/HW2"
+        val schema = "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json"
+        val fleetJson = """
+            {
+              "${'$'}schema": "$schema",
+              "version": 4,
+              "meta": {
+                "name": "fernandez-household",
+                "revision": "2026-12-18.1",
+                "source": "https://github.com/georgebuilds/home-config"
+              },
+              "order": ["pkg:com.netflix.ninja", "$a", "$hdmi1"],
+              "labels": {
+                "$hdmi1": "Console",
+                "$hdmi2": "Switch"
+              },
+              "theme": "lumen",
+              "colorMode": "dark",
+              "layout": "grid",
+              "railPosition": "left",
+              "panels": [],
+              "devices": [
+                {
+                  "id": "office",
+                  "match": {
+                    "tvName": "office",
+                    "deviceCodename": "lushan"
+                  },
+                  "set": {
+                    "theme": "hearth",
+                    "layout": "list",
+                    "labels": {
+                      "$hdmi1": "Office HDMI"
+                    },
+                    "panelPlacement": "top",
+                    "shown": []
+                  }
+                },
+                {
+                  "id": "jamie",
+                  "match": {
+                    "deviceCodename": "keoneae"
+                  },
+                  "set": {
+                    "theme": "glade",
+                    "ambient": {
+                      "idleMinutes": 10,
+                      "showClock": true,
+                      "showPanels": false
+                    }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val imported = LayoutProfile.read(fleetJson.byteInputStream())
+        assertEquals(schema, imported.schemaUrl)
+        assertEquals(ProfileMeta("fernandez-household", "2026-12-18.1", "https://github.com/georgebuilds/home-config"), imported.meta)
+        assertEquals(2, imported.devices.size)
+
+        // Apply fleet document with tvName unset -> falls back to base profile.
+        val fleetDoc = imported.proposeDocument(HomeProfile(), listOf(a, b))
+        assertEquals(LayoutStore.Result.SAVED, store.applyDocument(HomeProfile(), fleetDoc))
+        assertEquals(HomeTheme.LUMEN, store.active().appearance.theme)
+        assertEquals(mapOf(hdmi1 to "Console", hdmi2 to "Switch"), store.active().labels)
+
+        // Changing tvName to "office" via applyTvName matches the office overlay (name + codename),
+        // stores tvName only in home_setup prefs, mirrors effective profile to profiles_v2, and arms Undo.
+        assertEquals(LayoutStore.Result.SAVED, store.applyTvName(store.active(), null, "office"))
+        assertEquals("office", identityPrefs.tvName())
+        assertEquals("office", setupPrefs.getString(DeviceIdentityPrefs.KEY_TV_NAME, null))
+        assertEquals(HomeTheme.HEARTH, store.active().appearance.theme)
+        assertEquals(HomeLayout.LIST, store.active().appearance.layout)
+        assertEquals(mapOf(hdmi1 to "Office HDMI", hdmi2 to "Switch"), store.active().labels)
+        val mirroredOfficeV2 = LayoutProfile.readStored(
+            JSONObject(requireNotNull(layoutPrefs.getString("profiles_v2", null))).getJSONObject("active"),
+        )
+        assertEquals(store.active(), mirroredOfficeV2)
+
+        // Undo after tvName change restores previous tvName (null) and previous effective layout.
+        assertTrue(store.undo())
+        assertNull(identityPrefs.tvName())
+        assertFalse(setupPrefs.contains(DeviceIdentityPrefs.KEY_TV_NAME))
+        assertEquals(HomeTheme.LUMEN, store.active().appearance.theme)
+
+        // Set tvName again to "office", then make a couch edit (mode -> light).
+        // With Profile Sync off, the edit folds eagerly into the matched office overlay's `set`
+        // without mutating base or jamie's overlay, and Undo restores the prior fleet document while keeping tvName.
+        assertEquals(LayoutStore.Result.SAVED, store.applyTvName(store.active(), null, "office"))
+        val beforeCouchEdit = store.active()
+        assertEquals(
+            LayoutStore.Result.SAVED,
+            store.saveAppearance(beforeCouchEdit, beforeCouchEdit.appearance.copy(colorMode = HomeColorMode.LIGHT), beforeCouchEdit),
+        )
+        assertEquals(HomeColorMode.LIGHT, store.active().appearance.colorMode)
+        val exportedDoc = store.activeDocument()
+        assertEquals(HomeColorMode.DARK, exportedDoc.base.appearance.colorMode)
+        assertEquals(HomeColorMode.LIGHT, exportedDoc.devices[0].set.colorMode)
+        assertNull(exportedDoc.devices[1].set.colorMode)
+        assertEquals(ProfilePatch.EMPTY, store.state().activeSlot.override)
+
+        // Lossless export preserves $schema, meta, base, all overlays, explicit empty shown/top placement,
+        // and never leaks device-local tvName as an exported identity key outside the file's match clauses.
+        val exportedBytes = LayoutProfile.encode(exportedDoc)
+        val reparsedDoc = LayoutProfile.read(exportedBytes.inputStream()).toFleetDocument()
+        assertEquals(exportedDoc, reparsedDoc)
+        assertArrayEquals(exportedBytes, LayoutProfile.encode(reparsedDoc))
+
+        // Normal Undo after couch edit restores the prior profile AND preserves tvName ("office").
+        assertTrue(store.undo())
+        assertEquals("office", identityPrefs.tvName())
+        assertEquals(HomeColorMode.DARK, store.active().appearance.colorMode)
+
+        // Importing a new profile and running Undo preserves tvName ("office") throughout.
+        val plainV3 = HomeProfile(order = listOf(b, a), appearance = HomeAppearance(HomeTheme.FILAMENT))
+        assertEquals(LayoutStore.Result.SAVED, store.apply(store.active(), plainV3))
+        assertEquals("office", identityPrefs.tvName())
+        assertEquals(plainV3, store.active())
+        assertTrue(store.undo())
+        assertEquals("office", identityPrefs.tvName())
+        assertEquals(HomeTheme.HEARTH, store.active().appearance.theme)
+
+        // Persisting a non-empty override in profiles_v3 resolves through apply() and Undo restores {document, override}.
+        val activeSlot = store.state().activeSlot
+        val overriddenSlot = activeSlot.copy(override = ProfilePatch(ambient = AmbientConfig(idleMinutes = 15)))
+        assertEquals(LayoutStore.Result.SAVED, store.saveSlot(store.active(), overriddenSlot, LayoutStore.UndoEntry(activeSlot)))
+        assertEquals(15, store.active().ambient.idleMinutes)
+        assertEquals(ProfilePatch(ambient = AmbientConfig(idleMinutes = 15)), store.state().activeSlot.override)
+        // activeDocument() folds the pending override on export.
+        assertEquals(15, store.activeDocument().devices[0].set.ambient?.idleMinutes)
+        assertTrue(store.undo())
+        assertEquals(0, store.active().ambient.idleMinutes)
+        assertEquals(ProfilePatch.EMPTY, store.state().activeSlot.override)
+
+        // Fleet review header renders provenance lines cleanly in Proposal.description().
+        val nextDoc = fleetDoc.copy(meta = fleetDoc.meta?.copy(revision = "2026-12-18.2"))
+        val header = FleetProfile.reviewHeader(fleetDoc, nextDoc, DeviceIdentity("office", "lushan"))
+        val proposalText = ProfileScreen.Proposal(
+            current = HomeProfile(),
+            proposed = FleetProfile.resolve(nextDoc, DeviceIdentity("office", "lushan")),
+            before = emptyList(),
+            after = emptyList(),
+            unavailable = emptyList(),
+            fleetHeader = header,
+            proposedDocument = nextDoc,
+        ).description(0)
+        assertTrue(proposalText, proposalText.contains("Profile: fernandez-household, revision 2026-12-18.1 -> 2026-12-18.2"))
+        assertTrue(proposalText, proposalText.contains("This TV: office (matched by name and codename)"))
+        assertTrue(proposalText, proposalText.contains("Other TVs in this file: jamie"))
+        assertTrue(proposalText, proposalText.contains("Saved to: office overlay"))
     }
 }

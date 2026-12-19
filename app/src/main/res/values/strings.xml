@@ -51,6 +51,10 @@
     <string name="home_setup_missing_body">Look under Apps → Default apps → Home app, if available.</string>
     <string name="home_setup_skip">Skip · Don\'t ask again</string>
     <string name="profile_home_section">HOME SCREEN</string>
+    <string name="profile_this_tv_section">THIS TV</string>
+    <string name="profile_this_tv_name">This TV name</string>
+    <string name="profile_this_tv_unset">Not set</string>
+    <string name="profile_this_tv_picker_title">This TV name</string>
     <string name="profile_default_home">Default Home screen</string>
     <string name="profile_default_home_mirror">Mirror</string>
     <string name="profile_default_home_role">Default role</string>
