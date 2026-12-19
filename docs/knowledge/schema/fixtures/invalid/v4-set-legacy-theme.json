@@ -1,0 +1,15 @@
+{
+  "version": 4,
+  "order": [],
+  "devices": [
+    {
+      "id": "office",
+      "match": {
+        "tvName": "office"
+      },
+      "set": {
+        "theme": "spruce-night"
+      }
+    }
+  ]
+}

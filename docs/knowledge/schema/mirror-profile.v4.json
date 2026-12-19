@@ -1,0 +1,661 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json",
+  "title": "Mirror TV Launcher Profile",
+  "description": "Declarative layout profile and household fleet manifest for Mirror TV Launcher (file format versions 1 through 4).",
+  "$comment": "Runtime parser invariants in LayoutProfile.read() that JSON Schema 2020-12 cannot express directly: (1) maximum file size is 512 KiB UTF-8; (2) duplicate JSON object keys and malformed raw string escapes or unescaped control characters (checkStrings) are rejected; (3) integer fields (version, ambient.idleMinutes, panels[].refreshSeconds) require exact integer tokens without fractional notation such as 4.0; (4) Kotlin string bounds measure UTF-16 code units rather than Unicode code points, ProfileLabels.isPlainUnicode and PanelJson.plain also reject all Unicode Cf (FORMAT) and Cs (SURROGATE) characters, and ProfileLabels.sanitize trims whitespace before enforcing the 32-unit label limit; (5) TargetId.isComponent and TargetId.isPackageTarget accept Java Unicode identifiers while the schema regex models standard ASCII Java identifiers; (6) no target may appear in both hidden and shown (or conflict via pkg:<package> against a component of the same package) at the top level or within the same devices[].set; (7) devices[].id values must be unique across overlays and panels[].id values must be unique across panels; (8) PanelJson.source also rejects '.' and '..' path segments and validates via java.net.URI, and FleetProfile.isValidSchemaUrl checks java.net.URI(value).host != null.",
+  "type": "object",
+  "propertyNames": {
+    "$ref": "#/$defs/nonCredentialKey"
+  },
+  "required": [
+    "version",
+    "order"
+  ],
+  "oneOf": [
+    {
+      "$ref": "#/$defs/v1Profile"
+    },
+    {
+      "$ref": "#/$defs/v2Profile"
+    },
+    {
+      "$ref": "#/$defs/v3Profile"
+    },
+    {
+      "$ref": "#/$defs/v4Profile"
+    }
+  ],
+  "$defs": {
+    "nonCredentialKey": {
+      "type": "string",
+      "description": "Disallows credential-like object keys (case-insensitive) outside labels.",
+      "not": {
+        "pattern": "^([Tt][Oo][Kk][Ee][Nn]|[Pp][Aa][Tt]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Aa][Pp][Ii][Kk][Ee][Yy]|[Aa][Pp][Ii]_[Kk][Ee][Yy]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Bb][Ee][Aa][Rr][Ee][Rr])$"
+      }
+    },
+    "componentId": {
+      "type": "string",
+      "description": "Explicit Android component target in package/ClassName form.",
+      "$comment": "TargetId.isComponent checks Java Unicode identifier rules (Character.isJavaIdentifierStart/Part without ignorable code points); this pattern covers standard ASCII Java identifiers.",
+      "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*/[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*$"
+    },
+    "inputId": {
+      "type": "string",
+      "description": "Hardware TV input target prefixed with input: (v3+).",
+      "minLength": 7,
+      "maxLength": 256,
+      "pattern": "^input:[A-Za-z0-9._/$:@+-]{1,250}$"
+    },
+    "packageTarget": {
+      "type": "string",
+      "description": "Resilient v4 package target prefixed with pkg: (at most 255 characters).",
+      "$comment": "TargetId.isPackageTarget checks Java Unicode identifier rules and UTF-16 length <= 255.",
+      "minLength": 5,
+      "maxLength": 255,
+      "pattern": "^pkg:[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*$"
+    },
+    "v3Target": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/componentId"
+        },
+        {
+          "$ref": "#/$defs/inputId"
+        }
+      ]
+    },
+    "v4Target": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/componentId"
+        },
+        {
+          "$ref": "#/$defs/inputId"
+        },
+        {
+          "$ref": "#/$defs/packageTarget"
+        }
+      ]
+    },
+    "v4ShownTarget": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/componentId"
+        },
+        {
+          "$ref": "#/$defs/packageTarget"
+        }
+      ]
+    },
+    "labelText": {
+      "type": "string",
+      "description": "Non-blank plain Unicode custom display label (at most 32 characters).",
+      "$comment": "ProfileLabels.sanitize trims surrounding whitespace before enforcing 1..32 UTF-16 code units and rejects all Unicode ISO control, FORMAT (Cf), SURROGATE (Cs), LINE_SEPARATOR, and PARAGRAPH_SEPARATOR characters.",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029][^\u0000-\u001F\u007F-\u009F\u2028\u2029]*$"
+    },
+    "v3Labels": {
+      "type": "object",
+      "description": "Optional custom labels keyed by v3 target IDs (at most 256 entries).",
+      "maxProperties": 256,
+      "propertyNames": {
+        "$ref": "#/$defs/v3Target"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/labelText"
+      }
+    },
+    "v4Labels": {
+      "type": "object",
+      "description": "Optional custom labels keyed by v4 target IDs (at most 256 entries).",
+      "maxProperties": 256,
+      "propertyNames": {
+        "$ref": "#/$defs/v4Target"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/labelText"
+      }
+    },
+    "canonicalTheme": {
+      "type": "string",
+      "description": "Canonical Mirror theme identifier.",
+      "enum": [
+        "lumen",
+        "hearth",
+        "glade",
+        "filament"
+      ]
+    },
+    "topLevelTheme": {
+      "type": "string",
+      "description": "Top-level theme identifier, including legacy v2 aliases spruce-night and warm-paper.",
+      "enum": [
+        "lumen",
+        "hearth",
+        "glade",
+        "filament",
+        "spruce-night",
+        "warm-paper"
+      ]
+    },
+    "colorMode": {
+      "type": "string",
+      "enum": [
+        "dark",
+        "light"
+      ]
+    },
+    "layout": {
+      "type": "string",
+      "enum": [
+        "grid",
+        "list"
+      ]
+    },
+    "railPosition": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right"
+      ]
+    },
+    "panelPlacement": {
+      "type": "string",
+      "enum": [
+        "top",
+        "rail"
+      ]
+    },
+    "deviceOrPanelId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "panelTitle": {
+      "type": "string",
+      "description": "Non-blank plain Unicode panel title (at most 32 characters).",
+      "$comment": "PanelJson.plain enforces 1..32 UTF-16 code units and rejects ISO control, FORMAT (Cf), SURROGATE (Cs), LINE_SEPARATOR, and PARAGRAPH_SEPARATOR characters.",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029][^\u0000-\u001F\u007F-\u009F\u2028\u2029]*$"
+    },
+    "panelSource": {
+      "type": "string",
+      "description": "Plain http or https endpoint targeting a canonical RFC 1918 private IPv4 address without userinfo, query, or fragment.",
+      "$comment": "PanelJson.source additionally rejects '.' and '..' path segments and verifies java.net.URI parsing and UTF-16 length <= 180.",
+      "minLength": 15,
+      "maxLength": 180,
+      "pattern": "^https?://(?:10\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])|192\\.168\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])|172\\.(?:1[6-9]|2[0-9]|3[01])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5]))(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:/[A-Za-z0-9._~-]+)*/?$"
+    },
+    "hookPanel": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "template",
+        "source",
+        "refreshSeconds"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/deviceOrPanelId"
+        },
+        "title": {
+          "$ref": "#/$defs/panelTitle"
+        },
+        "template": {
+          "type": "string",
+          "enum": [
+            "agenda",
+            "chips"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/panelSource"
+        },
+        "refreshSeconds": {
+          "type": "integer",
+          "$comment": "PanelJson.panels requires an exact integer JSON token (for example 30, not 30.0).",
+          "minimum": 30,
+          "maximum": 900
+        }
+      }
+    },
+    "panels": {
+      "type": "array",
+      "description": "Up to two optional read-only LAN panels.",
+      "$comment": "PanelJson.panels also requires every panel id in the array to be unique.",
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/hookPanel"
+      }
+    },
+    "ambient": {
+      "type": "object",
+      "description": "OLED-safe Screen Rest configuration.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "idleMinutes": {
+          "type": "integer",
+          "$comment": "LayoutProfile.read requires an exact integer JSON token (0, 5, 10, 15, or 30).",
+          "enum": [
+            0,
+            5,
+            10,
+            15,
+            30
+          ]
+        },
+        "showClock": {
+          "type": "boolean"
+        },
+        "showPanels": {
+          "type": "boolean"
+        }
+      }
+    },
+    "newApps": {
+      "type": "object",
+      "description": "Declarative v4 policy for installed apps not named in the profile.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "tv": {
+          "type": "string",
+          "enum": [
+            "show",
+            "hide"
+          ]
+        },
+        "standard": {
+          "type": "string",
+          "enum": [
+            "show",
+            "hide"
+          ]
+        },
+        "position": {
+          "type": "string",
+          "enum": [
+            "end",
+            "start"
+          ]
+        }
+      }
+    },
+    "schemaUrl": {
+      "type": "string",
+      "description": "Optional https:// JSON Schema reference URL (at most 256 characters; accepted and preserved without network fetch).",
+      "$comment": "FleetProfile.isValidSchemaUrl additionally checks java.net.URI(value).host != null, UTF-16 length <= 256, and ProfileLabels.isPlainUnicode.",
+      "minLength": 9,
+      "maxLength": 256,
+      "pattern": "^https://[^@ \t\r\n/?#\u0000-\u001F\u007F-\u009F\u2028\u2029]+(?:[/?#][^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029]*)?$"
+    },
+    "metaText": {
+      "type": "string",
+      "description": "Non-blank plain Unicode metadata string (at most 64 characters).",
+      "$comment": "FleetProfile.isValidMetaText enforces 1..64 UTF-16 code units and ProfileLabels.isPlainUnicode.",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029][^\u0000-\u001F\u007F-\u009F\u2028\u2029]*$"
+    },
+    "metaSource": {
+      "description": "Optional non-blank plain Unicode source description or URL without userinfo.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/metaText"
+        },
+        {
+          "not": {
+            "pattern": "://[^/?#]*@"
+          }
+        }
+      ]
+    },
+    "meta": {
+      "type": "object",
+      "description": "Optional v4 fleet metadata.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/metaText"
+        },
+        "revision": {
+          "$ref": "#/$defs/metaText"
+        },
+        "source": {
+          "$ref": "#/$defs/metaSource"
+        }
+      }
+    },
+    "deviceCodename": {
+      "type": "string",
+      "description": "Trimmed non-blank plain Unicode Build.DEVICE codename (at most 64 characters).",
+      "$comment": "FleetProfile.isValidDeviceCodename checks value == value.trim(), UTF-16 length <= 64, and ProfileLabels.isPlainUnicode.",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029](?:[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*[^ \t\r\n\u0000-\u001F\u007F-\u009F\u2028\u2029])?$"
+    },
+    "deviceMatch": {
+      "type": "object",
+      "description": "Local TV matcher; at least one of tvName or deviceCodename is required, and both are ANDed when present.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "tvName": {
+          "$ref": "#/$defs/deviceOrPanelId"
+        },
+        "deviceCodename": {
+          "$ref": "#/$defs/deviceCodename"
+        }
+      }
+    },
+    "profilePatch": {
+      "type": "object",
+      "description": "Per-TV overlay patch. Replaces base keys wholesale except labels, which merges by key.",
+      "$comment": "LayoutProfile.read rejects hidden/shown overlap and pkg: package conflicts within the same set object.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "order": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/v4Target"
+          }
+        },
+        "hidden": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/v4Target"
+          }
+        },
+        "shown": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/v4ShownTarget"
+          }
+        },
+        "labels": {
+          "$ref": "#/$defs/v4Labels"
+        },
+        "newApps": {
+          "$ref": "#/$defs/newApps"
+        },
+        "theme": {
+          "$ref": "#/$defs/canonicalTheme"
+        },
+        "colorMode": {
+          "$ref": "#/$defs/colorMode"
+        },
+        "layout": {
+          "$ref": "#/$defs/layout"
+        },
+        "railPosition": {
+          "$ref": "#/$defs/railPosition"
+        },
+        "panelPlacement": {
+          "$ref": "#/$defs/panelPlacement"
+        },
+        "panels": {
+          "$ref": "#/$defs/panels"
+        },
+        "ambient": {
+          "$ref": "#/$defs/ambient"
+        }
+      }
+    },
+    "deviceOverlay": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "match",
+        "set"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/deviceOrPanelId"
+        },
+        "match": {
+          "$ref": "#/$defs/deviceMatch"
+        },
+        "set": {
+          "$ref": "#/$defs/profilePatch"
+        }
+      }
+    },
+    "devices": {
+      "type": "array",
+      "description": "Up to eight per-TV overlays evaluated in array order (first match wins).",
+      "$comment": "LayoutProfile.read also requires every overlay id in devices to be unique.",
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/deviceOverlay"
+      }
+    },
+    "v1Profile": {
+      "type": "object",
+      "description": "Version 1 profile (app component order only).",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "order"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "order": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/componentId"
+          }
+        }
+      }
+    },
+    "v2Profile": {
+      "type": "object",
+      "description": "Version 2 profile (component order plus appearance).",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "order"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 2
+        },
+        "order": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/componentId"
+          }
+        },
+        "theme": {
+          "$ref": "#/$defs/topLevelTheme"
+        },
+        "colorMode": {
+          "$ref": "#/$defs/colorMode"
+        },
+        "layout": {
+          "$ref": "#/$defs/layout"
+        }
+      }
+    },
+    "v3Profile": {
+      "type": "object",
+      "description": "Version 3 profile (order, hidden/shown masks, TV inputs, custom labels, panels, and Screen Rest).",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "order"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 3
+        },
+        "order": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/v3Target"
+          }
+        },
+        "hidden": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/v3Target"
+          }
+        },
+        "shown": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/componentId"
+          }
+        },
+        "labels": {
+          "$ref": "#/$defs/v3Labels"
+        },
+        "theme": {
+          "$ref": "#/$defs/topLevelTheme"
+        },
+        "colorMode": {
+          "$ref": "#/$defs/colorMode"
+        },
+        "layout": {
+          "$ref": "#/$defs/layout"
+        },
+        "railPosition": {
+          "$ref": "#/$defs/railPosition"
+        },
+        "panelPlacement": {
+          "$ref": "#/$defs/panelPlacement"
+        },
+        "panels": {
+          "$ref": "#/$defs/panels"
+        },
+        "ambient": {
+          "$ref": "#/$defs/ambient"
+        }
+      }
+    },
+    "v4Profile": {
+      "type": "object",
+      "description": "Version 4 profile and household fleet manifest (adds pkg: targets, newApps, $schema, meta, and devices overlays).",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "order"
+      ],
+      "properties": {
+        "$schema": {
+          "$ref": "#/$defs/schemaUrl"
+        },
+        "version": {
+          "type": "integer",
+          "const": 4
+        },
+        "meta": {
+          "$ref": "#/$defs/meta"
+        },
+        "order": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/v4Target"
+          }
+        },
+        "hidden": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/v4Target"
+          }
+        },
+        "shown": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/v4ShownTarget"
+          }
+        },
+        "labels": {
+          "$ref": "#/$defs/v4Labels"
+        },
+        "newApps": {
+          "$ref": "#/$defs/newApps"
+        },
+        "theme": {
+          "$ref": "#/$defs/topLevelTheme"
+        },
+        "colorMode": {
+          "$ref": "#/$defs/colorMode"
+        },
+        "layout": {
+          "$ref": "#/$defs/layout"
+        },
+        "railPosition": {
+          "$ref": "#/$defs/railPosition"
+        },
+        "panelPlacement": {
+          "$ref": "#/$defs/panelPlacement"
+        },
+        "panels": {
+          "$ref": "#/$defs/panels"
+        },
+        "ambient": {
+          "$ref": "#/$defs/ambient"
+        },
+        "devices": {
+          "$ref": "#/$defs/devices"
+        }
+      }
+    }
+  }
+}

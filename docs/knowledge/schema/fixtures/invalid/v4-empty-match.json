@@ -1,0 +1,11 @@
+{
+  "version": 4,
+  "order": [],
+  "devices": [
+    {
+      "id": "office",
+      "match": {},
+      "set": {}
+    }
+  ]
+}

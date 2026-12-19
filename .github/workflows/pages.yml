@@ -4,12 +4,16 @@ on:
   pull_request:
     paths:
       - 'landing/**'
+      - 'docs/knowledge/schema/**'
+      - 'scripts/validate-profile-schema.py'
       - '.github/workflows/pages.yml'
   push:
     branches:
       - main
     paths:
       - 'landing/**'
+      - 'docs/knowledge/schema/**'
+      - 'scripts/validate-profile-schema.py'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -46,6 +50,7 @@ jobs:
               "favicon-32.png",
               "apple-touch-icon.png",
               "og.png",
+              "schema/mirror-profile.v4.json",
           ]
           for rel in required:
               p = root / rel
@@ -79,6 +84,12 @@ jobs:
 
           print("Landing validation passed.")
           PY
+
+      - name: Validate published v4 JSON Schema and fixture corpus
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-jsonschema
+          python3 scripts/validate-profile-schema.py --require-jsonschema
 
       - name: Upload landing artifact
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
