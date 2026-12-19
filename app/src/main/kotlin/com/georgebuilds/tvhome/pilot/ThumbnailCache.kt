@@ -143,6 +143,26 @@ internal class ThumbnailCache internal constructor(
         index[cacheKey]
     }
 
+    fun hasCachedFile(cacheKey: String): Boolean {
+        if (cacheKey.startsWith(ThumbnailRules.LOCAL_PREFIX)) {
+            val id = cacheKey.substring(ThumbnailRules.LOCAL_PREFIX.length)
+            if (!LOCAL_ID_REGEX.matches(id)) return false
+            val file = File(localDir, "$id.webp")
+            return synchronized(ioLock) { file.isFile }
+        }
+        return synchronized(ioLock) {
+            ensureIndexLoadedLocked()
+            val meta = index[cacheKey] ?: return@synchronized false
+            if (File(cacheDir, meta.fileName).isFile) {
+                true
+            } else {
+                index.remove(cacheKey)
+                saveIndexLocked()
+                false
+            }
+        }
+    }
+
     fun readBytes(cacheKey: String): ByteArray? {
         if (cacheKey.startsWith(ThumbnailRules.LOCAL_PREFIX)) {
             return readLocal(cacheKey.substring(ThumbnailRules.LOCAL_PREFIX.length))

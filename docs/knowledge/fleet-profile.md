@@ -1,13 +1,13 @@
 ---
 type: guide
 title: "Household fleet profiles and per-TV overlays"
-description: "Single-file v4 household manifests with meta, $schema, per-TV device overlays, storage v3, and device-local TV identity."
+description: "Single-file unified v1 household manifests with meta, $schema, per-TV device overlays, storage v4, and device-local TV identity."
 tags: [android-tv, profiles, fleet, overlays]
 ---
 
 # Household fleet profiles and per-TV overlays
 
-Mirror version 1 (unified format) extends [offline TV layout profiles](layout-profile.md) so one grouped JSON file can describe a single TV or a shared household baseline together with up to 16 per-TV device overlays. Pre-launch `profiles_v3` and `profiles_v2` local storage migrates automatically on first launch via `LegacyV3StorageMigrator` into `profiles_v4` without losing local layout state, `tvName`, or Keystore credentials.
+Mirror version 1 (unified format) extends [offline TV layout profiles](layout-profile.md) so one grouped JSON file can describe a single TV or a shared household baseline together with up to 8 per-TV device overlays. Pre-launch `profiles_v3` and `profiles_v2` local storage migrates automatically on first launch via `LegacyV3StorageMigrator` into `profiles_v4` without losing local layout state, `tvName`, or Keystore credentials.
 
 ## Fleet manifest fields in unified v1
 
@@ -15,23 +15,23 @@ Top-level keys are grouped cleanly into `$schema`, `version` (`1`), `meta`, `hom
 
 - **`$schema`**: Optional `https://` URL up to 256 UTF-16 code units without whitespace, control characters, or URL userinfo. Mirror accepts and preserves `$schema` on export and does not fetch it over the network.
 - **`meta`**: Optional object with closed keys `name`, `revision`, and `source`. Each value must be non-blank plain Unicode text of at most 64 UTF-16 code units. `meta.source` rejects URLs that include userinfo (`scheme://user@host`).
-- **`devices`**: Optional array of at most 16 `DeviceOverlay` entries. Each overlay requires closed keys:
+- **`devices`**: Optional array of at most 8 `DeviceOverlay` entries. Each overlay requires closed keys:
   - `id`: Unique identifier matching `[a-z][a-z0-9-]{0,31}` (the same rule as LAN panel, section, and schedule window IDs).
   - `match`: Closed object with `tvName` (same `[a-z][a-z0-9-]{0,31}` rule) and/or `deviceCodename` (non-blank trimmed plain Unicode up to 64 UTF-16 code units). At least one field is required, and both are ANDed when both are present.
   - `set`: Grouped patch object mirroring `home` (including `order` or `sections`, `startFocus` with `null` clear, `header` field-merged with `title`/`subtitle` `null` clear, `hidden`, `shown`, `newApps`), `items` (merged by target key and by field with `null` clears), `appearance` (field-merged including `font` and `tiles`), `panels`, `screenRest` (field-merged), and `schedule`. Canonical theme names (`lumen`, `hearth`, `glade`, `filament`) are required everywhere.
 
 ### Credential-key guard
 
-Across all profile versions, Mirror rejects any JSON object key outside `labels` whose case-insensitive name matches `token`, `pat`, `secret`, `password`, `apikey`, `api_key`, `authorization`, or `bearer` (`Credential fields are not allowed in profile files.`). This check applies at the top level and inside `meta`, `devices`, `match`, `set`, `ambient`, `newApps`, and `panels`.
+In unified v1 profiles, Mirror rejects any JSON object key whose case-insensitive name matches `token`, `pat`, `secret`, `password`, `apikey`, `api_key`, `authorization`, or `bearer` (`Credential fields are not allowed in profile files.`). This check applies at the top level and inside `meta`, `home` (including `sections`, `header`, and `newApps`), `items` (including nested thumbnail objects), `appearance` (including `tiles`), `panels`, `screenRest`, `schedule` (including `set`), and `devices` (including `match` and `set`).
 
 ## Overlay resolution and the device-local override layer
 
 `FleetProfile` in `:core` evaluates each fleet document against `DeviceIdentity(tvName, deviceCodename)`:
 
 - **Matching (`FleetProfile.match`)**: Overlays are checked in array order and the first matching overlay wins. If no overlay matches, the TV uses the document's `base` profile.
-- **Resolution (`FleetProfile.resolve` and `FleetProfile.apply`)**: Effective settings are computed as `base` with the matched overlay's `set` applied, followed by any device-local override patch (`ProfilePatch`). Every key in a patch replaces the previous value wholesale except `labels`, which merges by key so a TV can override individual HDMI labels without losing shared labels from `base`.
+- **Resolution (`FleetProfile.resolve` and `FleetProfile.apply`)**: Effective settings are computed as `base` with the matched overlay's `set` applied, followed by any device-local override patch (`ProfilePatch`). Every key in a patch replaces the previous value wholesale except field-merged domains (`home.header`, `appearance`, `screenRest`) and `items`, which merges by target key and by field (`label`, `thumbnail`, `showLabel`) with explicit `null` clears so a TV can override individual HDMI labels or thumbnails without losing shared entries from `base`.
 - **Couch edits with Profile Sync off (`FleetProfile.fold`)**: When Profile Sync is off, on-TV edits (Hold-OK reorder, All apps hide/show, Theme/Mode, and Screen Rest) fold eagerly into the matched overlay's `set` (creating that key in `set` if needed so editing one TV does not alter other TVs in the household file) or into `base` when no overlay matches.
-- **Pruning and diffing (`FleetProfile.prune`, `FleetProfile.changedKeys`)**: Pure helpers in `:core` compute changed keys across all 12 `ProfileKey` values and drop override entries whose values already match a remote effective profile (per key for `labels`), preparing the storage format for pull-based Profile Sync.
+- **Pruning and diffing (`FleetProfile.prune`, `FleetProfile.changedKeys`)**: Pure helpers in `:core` compute changed keys across all 20 `ProfileKey` values and drop override entries whose values already match a remote effective profile (per target key and per field for `items`), preparing the storage format for pull-based Profile Sync.
 
 ## Storage v4 (`profiles_v4`) and lossless export
 

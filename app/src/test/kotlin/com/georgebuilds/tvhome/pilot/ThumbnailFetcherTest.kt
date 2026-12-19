@@ -97,4 +97,90 @@ class ThumbnailFetcherTest {
         assertEquals(1, second.notModified) // HEAD matched x-gitlab-blob-id -> skipped GET!
         assertTrue(calls.filter { it.url.contains("gitlab.com") }.all { it.method == "HEAD" })
     }
+
+    @Test fun overlappingPrefetchAsyncCallsCompleteWithoutDeadlockAndWipeSecrets() {
+        val cache = ThumbnailCache(temp.newFolder("fetch-overlap"))
+        val fakeWebp = "RIFFxxxxWEBPVP8 0123456789".toByteArray()
+        val completedCallbacks = java.util.concurrent.CountDownLatch(2)
+        val gh = GitHubSource("georgebuilds", "home-config", "main", "tvs/office.json")
+        val fetcher = ThumbnailFetcher(
+            cache = cache,
+            transport = { call ->
+                Thread.sleep(25)
+                HttpReply(200, mapOf("etag" to "\"${call.url.hashCode()}\""), fakeWebp)
+            },
+            normalizer = { it },
+        )
+        val profileA = HomeProfile(
+            items = mapOf(
+                "pkg:com.a1" to ItemConfig(thumbnail = ThumbnailSpec("assets/a1.webp")),
+                "pkg:com.a2" to ItemConfig(thumbnail = ThumbnailSpec("assets/a2.webp")),
+                "pkg:com.a3" to ItemConfig(thumbnail = ThumbnailSpec("assets/a3.webp")),
+            ),
+        )
+        val profileB = HomeProfile(
+            items = mapOf(
+                "pkg:com.b1" to ItemConfig(thumbnail = ThumbnailSpec("assets/b1.webp")),
+                "pkg:com.b2" to ItemConfig(thumbnail = ThumbnailSpec("assets/b2.webp")),
+                "pkg:com.b3" to ItemConfig(thumbnail = ThumbnailSpec("assets/b3.webp")),
+            ),
+        )
+        val secretA = SyncSecret("ghp_overlap_secret_A".toCharArray())
+        val secretB = SyncSecret("ghp_overlap_secret_B".toCharArray())
+
+        // Previously two overlapping prefetchAsync calls starved the 2-thread pool forever.
+        fetcher.prefetchAsync(profileA, null, gh, secretA) { completedCallbacks.countDown() }
+        fetcher.prefetchAsync(profileB, null, gh, secretB) { completedCallbacks.countDown() }
+
+        assertTrue(
+            "Overlapping prefetchAsync calls deadlocked",
+            completedCallbacks.await(5, java.util.concurrent.TimeUnit.SECONDS),
+        )
+        assertTrue(cache.hasCachedFile(ThumbnailCache.cacheKeyFor("assets/b3.webp", gh.identity())))
+        // Give coordinator finally block a brief moment to finish wiping secretB after onAnyUpdated.
+        val deadline = System.currentTimeMillis() + 1_000L
+        while ((!secretA.reveal().all { it == '\u0000' } || !secretB.reveal().all { it == '\u0000' }) &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Thread.sleep(10)
+        }
+        assertTrue("secretA should be wiped after prefetchAsync", secretA.reveal().all { it == '\u0000' })
+        assertTrue("secretB should be wiped after prefetchAsync", secretB.reveal().all { it == '\u0000' })
+    }
+
+    @Test fun manualRevalidationUsesIfNoneMatchAndHasCachedFileDetectsDeletedFiles() {
+        val root = temp.newFolder("fetch-reval")
+        val cache = ThumbnailCache(root)
+        val fakeWebp = "RIFFxxxxWEBPVP8 0123456789".toByteArray()
+        val seenIfNoneMatch = mutableListOf<String?>()
+        val gh = GitHubSource("georgebuilds", "home-config", "main", "tvs/office.json")
+        val profile = HomeProfile(
+            items = mapOf("pkg:com.a" to ItemConfig(thumbnail = ThumbnailSpec("assets/a.webp"))),
+        )
+        val fetcher = ThumbnailFetcher(
+            cache = cache,
+            transport = { call ->
+                val inm = call.headers.firstOrNull { it.first.equals("If-None-Match", ignoreCase = true) }?.second
+                synchronized(seenIfNoneMatch) { seenIfNoneMatch += inm }
+                if (inm == "\"v1\"") HttpReply(304, mapOf("etag" to "\"v1\""), null)
+                else HttpReply(200, mapOf("etag" to "\"v1\""), fakeWebp)
+            },
+            normalizer = { it },
+        )
+
+        assertEquals(1, fetcher.fetchBlocking(profile, null, gh, null).fetched)
+        val key = ThumbnailCache.cacheKeyFor("assets/a.webp", gh.identity())
+        assertTrue(cache.hasCachedFile(key))
+
+        val reval = fetcher.fetchBlocking(profile, null, gh, null)
+        assertEquals(0, reval.fetched)
+        assertEquals(1, reval.notModified)
+        assertEquals("\"v1\"", seenIfNoneMatch.last())
+
+        // Delete cached webp file on disk: hasCachedFile must detect absence and drop stale index metadata.
+        val meta = cache.metaFor(key)!!
+        assertTrue(java.io.File(java.io.File(root, "cache"), meta.fileName).delete())
+        assertFalse(cache.hasCachedFile(key))
+        assertNull(cache.metaFor(key))
+    }
 }

@@ -37,6 +37,7 @@ import com.georgebuilds.tvhome.core.profilesync.SyncError
 import com.georgebuilds.tvhome.core.profilesync.SyncHolds
 import com.georgebuilds.tvhome.core.profilesync.SyncHttp
 import com.georgebuilds.tvhome.core.profilesync.SyncSchedule
+import com.georgebuilds.tvhome.core.profilesync.SyncSecret
 import com.georgebuilds.tvhome.core.profilesync.SyncSource
 import com.georgebuilds.tvhome.core.profilesync.SyncSourceKind
 import com.georgebuilds.tvhome.core.profilesync.Validators
@@ -424,7 +425,7 @@ internal class ProfileSyncCoordinator internal constructor(
                         consecutiveFailures = 0
                     }
                     scheduleNextAttempt(config, nextTick, now)
-                    prefetchThumbnailsForActive(config)
+                    prefetchThumbnailsForActive(config, manual = true)
                     notifyStateChanged()
                 }
                 result
@@ -804,6 +805,7 @@ internal class ProfileSyncCoordinator internal constructor(
             prevStatus = prevStatus,
             ignoreProfileScreenHold = manual,
             ignorePhoneEditorHold = ignorePhoneEditorHold,
+            manual = manual,
         )
     }
 
@@ -817,6 +819,7 @@ internal class ProfileSyncCoordinator internal constructor(
         prevStatus: ProfileSyncStatus,
         ignoreProfileScreenHold: Boolean,
         ignorePhoneEditorHold: Boolean = false,
+        manual: Boolean = false,
     ): PullOutcome {
         val nextTick = SyncBackoff.afterSuccess(config.intervalMinutes, now)
         val shortFp = GitBlob.short(fingerprint)
@@ -879,6 +882,9 @@ internal class ProfileSyncCoordinator internal constructor(
                         layoutStore.saveSyncStatus(nextStatus)
                     }
                     scheduleNextAttempt(config, nextTick, now)
+                    if (manual) {
+                        prefetchThumbnailsForActive(config, manual = true)
+                    }
                     notifyStateChanged()
                     return if (isDismissed) PullOutcome.DIVERGED else PullOutcome.UP_TO_DATE
                 }
@@ -915,7 +921,7 @@ internal class ProfileSyncCoordinator internal constructor(
                             synchronized(stateLock) { deferredFetch = null }
                             configStore.clearStaged()
                             scheduleNextAttempt(config, nextTick, now)
-                            prefetchThumbnailsForActive(config)
+                            prefetchThumbnailsForActive(config, manual = manual)
                             notifyStateChanged()
                             notifyRemoteAutoApplied(providerShortName(source))
                             return PullOutcome.AUTO_APPLIED
@@ -965,25 +971,21 @@ internal class ProfileSyncCoordinator internal constructor(
 
     fun prefetchThumbnailsForCurrentState() {
         syncHandler.post {
-            prefetchThumbnailsForActive(configStore.load())
+            prefetchThumbnailsForActive(configStore.load(), manual = false)
         }
     }
 
-    private fun prefetchThumbnailsForActive(config: ProfileSyncConfig) {
+    private fun prefetchThumbnailsForActive(config: ProfileSyncConfig, manual: Boolean = false) {
         val state = runCatching { layoutStore.state() }.getOrNull() ?: return
         if (state.active.thumbnails.isEmpty()) return
-        val source = config.source
-        val secretCopy = if (source != null && config.credential.state == StoredCredentialState.STORED) {
-            (secretBox.read(source.credentialScope()) as? SecretBox.ReadResult.Found)?.secret
-        } else {
-            null
-        }
+        val (source, secretCopy) = resolveThumbnailPrefetchAuth(config, manual, secretBox::read)
         thumbnailFetcher.prefetchAsync(
             profile = state.active,
             undoProfile = state.undo,
             syncSource = source,
             secretCopy = secretCopy,
             onAnyUpdated = ::notifyStateChanged,
+            cacheSyncId = config.source?.identity(),
         )
     }
 
@@ -1115,6 +1117,20 @@ internal class ProfileSyncCoordinator internal constructor(
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             info.versionName?.takeIf { it.isNotBlank() } ?: "dev"
         }.getOrDefault("dev")
+
+        internal fun resolveThumbnailPrefetchAuth(
+            config: ProfileSyncConfig,
+            manual: Boolean,
+            readSecret: (String) -> SecretBox.ReadResult,
+        ): Pair<SyncSource?, SyncSecret?> {
+            val source = if (config.enabled || manual) config.source else null
+            val secretCopy = if (source != null && config.credential.state == StoredCredentialState.STORED) {
+                (readSecret(source.credentialScope()) as? SecretBox.ReadResult.Found)?.secret
+            } else {
+                null
+            }
+            return source to secretCopy
+        }
 
         internal fun requiresLocalNetworkPermission(source: SyncSource): Boolean {
             if (source !is HttpSource) return false

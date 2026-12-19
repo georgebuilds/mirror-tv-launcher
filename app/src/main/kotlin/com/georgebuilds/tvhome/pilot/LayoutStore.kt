@@ -109,7 +109,7 @@ internal class LayoutStore(
         }
     }
 
-    private data class Snapshot(val active: StoredSlot, val undo: UndoEntry?)
+    internal data class Snapshot(val active: StoredSlot, val undo: UndoEntry?)
 
     private data class SyncCommitPatch(
         val applied: AppliedRemote? = null,
@@ -146,6 +146,91 @@ internal class LayoutStore(
             KEY_SYNC_STAGED,
         )
         private val lock = Any()
+
+        internal fun slotJson(slot: StoredSlot): JSONObject = JSONObject()
+            .put("document", LayoutProfile.document(slot.document))
+            .put("override", LayoutProfile.patchDocument(slot.override))
+
+        internal fun readSlot(obj: JSONObject): StoredSlot = StoredSlot(
+            document = LayoutProfile.readStoredDocument(obj.getJSONObject("document")),
+            override = obj.optJSONObject("override")?.let(LayoutProfile::readStoredPatch) ?: ProfilePatch.EMPTY,
+        )
+
+        internal fun undoJson(undo: UndoEntry): JSONObject = slotJson(undo.slot).apply {
+            if (undo.restoreTvName) {
+                put("restoreTvName", true)
+                undo.previousTvName?.let { put("tvName", it) }
+            }
+        }
+
+        internal fun readUndo(obj: JSONObject): UndoEntry {
+            val restoreTvName = obj.optBoolean("restoreTvName", false)
+            val previousTvName = if (restoreTvName && obj.has("tvName") && !obj.isNull("tvName")) {
+                obj.getString("tvName").takeIf(FleetProfile::isValidDeviceId)
+            } else {
+                null
+            }
+            return UndoEntry(
+                slot = readSlot(obj),
+                restoreTvName = restoreTvName,
+                previousTvName = previousTvName,
+            )
+        }
+
+        internal fun decodeStoredRoot(doc: JSONObject): Snapshot? {
+            val activeObj = doc.optJSONObject("active") ?: return null
+            val activeSlot = runCatching { readSlot(activeObj) }.getOrNull() ?: return null
+            val undoEntry = doc.optJSONObject("undo")?.let { undoObj ->
+                runCatching { readUndo(undoObj) }.getOrNull()
+            }
+            return Snapshot(active = activeSlot, undo = undoEntry)
+        }
+
+        internal fun encodeSnapshot(snapshot: Snapshot): String =
+            JSONObject().put("active", slotJson(snapshot.active)).apply {
+                snapshot.undo?.let { put("undo", undoJson(it)) }
+            }.toString()
+
+        internal fun readOrMigrate(
+            readKey: (String) -> String?,
+            commitV4: (String) -> Boolean,
+            removeLegacyKeys: () -> Boolean,
+        ): Snapshot {
+            val rawV4 = readKey(PROFILE_V4)
+            if (rawV4 != null) {
+                val parsed = runCatching { JSONObject(rawV4) }.getOrNull()
+                val snapshot = parsed?.let(::decodeStoredRoot)
+                if (snapshot != null) return snapshot
+            }
+            val rawV3 = readKey(PROFILE_V3)
+            if (rawV3 != null) {
+                val migrated = runCatching { LegacyV3StorageMigrator.migrateV3Root(rawV3) }.getOrNull()
+                val snapshot = migrated?.let(::decodeStoredRoot)
+                if (snapshot != null) {
+                    val committed = runCatching { commitV4(encodeSnapshot(snapshot)) }.getOrDefault(false)
+                    if (committed) {
+                        runCatching { removeLegacyKeys() }
+                    }
+                    return snapshot
+                }
+            }
+            val rawV2 = readKey(PROFILE_V2)
+            if (rawV2 != null) {
+                val migrated = runCatching { LegacyV3StorageMigrator.migrateV2Root(rawV2) }.getOrNull()
+                val snapshot = migrated?.let(::decodeStoredRoot)
+                if (snapshot != null) {
+                    val committed = runCatching { commitV4(encodeSnapshot(snapshot)) }.getOrDefault(false)
+                    if (committed) {
+                        runCatching { removeLegacyKeys() }
+                    }
+                    return snapshot
+                }
+            }
+            return Snapshot(
+                active = StoredSlot(FleetDocument(base = HomeProfile())),
+                undo = null,
+            )
+        }
     }
 
     private fun <T> transaction(block: () -> T): T {
@@ -153,82 +238,22 @@ internal class LayoutStore(
         return synchronized(lock, block)
     }
 
-    private fun slotJson(slot: StoredSlot): JSONObject = JSONObject()
-        .put("document", LayoutProfile.document(slot.document))
-        .put("override", LayoutProfile.patchDocument(slot.override))
-
-    private fun readSlot(obj: JSONObject): StoredSlot = StoredSlot(
-        document = LayoutProfile.readStoredDocument(obj.getJSONObject("document")),
-        override = obj.optJSONObject("override")?.let(LayoutProfile::readStoredPatch) ?: ProfilePatch.EMPTY,
+    private fun read(): Snapshot = readOrMigrate(
+        readKey = { key -> prefs.getString(key, null) },
+        commitV4 = { payload ->
+            prefs.edit()
+                .putString(PROFILE_V4, payload)
+                .remove(KEY_SYNC_STAGED)
+                .remove(KEY_SYNC_VALIDATORS)
+                .commit()
+        },
+        removeLegacyKeys = {
+            prefs.edit()
+                .remove(PROFILE_V3)
+                .remove(PROFILE_V2)
+                .commit()
+        },
     )
-
-    private fun undoJson(undo: UndoEntry): JSONObject = slotJson(undo.slot).apply {
-        if (undo.restoreTvName) {
-            put("restoreTvName", true)
-            undo.previousTvName?.let { put("tvName", it) }
-        }
-    }
-
-    private fun readUndo(obj: JSONObject): UndoEntry {
-        val restoreTvName = obj.optBoolean("restoreTvName", false)
-        val previousTvName = if (restoreTvName && obj.has("tvName") && !obj.isNull("tvName")) {
-            obj.getString("tvName").takeIf(FleetProfile::isValidDeviceId)
-        } else {
-            null
-        }
-        return UndoEntry(
-            slot = readSlot(obj),
-            restoreTvName = restoreTvName,
-            previousTvName = previousTvName,
-        )
-    }
-
-    private fun read(): Snapshot {
-        val rawV4 = prefs.getString(PROFILE_V4, null)
-        if (rawV4 != null) {
-            val doc = JSONObject(rawV4)
-            return Snapshot(
-                active = readSlot(doc.getJSONObject("active")),
-                undo = doc.optJSONObject("undo")?.let(::readUndo),
-            )
-        }
-        val rawV3 = prefs.getString(PROFILE_V3, null)
-        if (rawV3 != null) {
-            val migratedDoc = LegacyV3StorageMigrator.migrateV3Root(rawV3)
-            val snapshot = Snapshot(
-                active = readSlot(migratedDoc.getJSONObject("active")),
-                undo = migratedDoc.optJSONObject("undo")?.let(::readUndo),
-            )
-            runCatching {
-                prefs.edit()
-                    .putString(PROFILE_V4, migratedDoc.toString())
-                    .remove(KEY_SYNC_STAGED)
-                    .remove(KEY_SYNC_VALIDATORS)
-                    .commit()
-            }
-            return snapshot
-        }
-        val rawV2 = prefs.getString(PROFILE_V2, null)
-        if (rawV2 != null) {
-            val migratedDoc = LegacyV3StorageMigrator.migrateV2Root(rawV2)
-            val snapshot = Snapshot(
-                active = readSlot(migratedDoc.getJSONObject("active")),
-                undo = migratedDoc.optJSONObject("undo")?.let(::readUndo),
-            )
-            runCatching {
-                prefs.edit()
-                    .putString(PROFILE_V4, migratedDoc.toString())
-                    .remove(KEY_SYNC_STAGED)
-                    .remove(KEY_SYNC_VALIDATORS)
-                    .commit()
-            }
-            return snapshot
-        }
-        return Snapshot(
-            active = StoredSlot(FleetDocument(base = HomeProfile())),
-            undo = null,
-        )
-    }
 
     data class PanelScope(
         val profile: HomeProfile,

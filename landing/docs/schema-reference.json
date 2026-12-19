@@ -602,7 +602,7 @@
           "default": "\"rounded\"",
           "merge": "Field merge",
           "editable": "TV / Phone / JSON",
-          "summary": "Concentric outer/inner corner radius token for tiles: sharp (0/0dp), subtle (6/3dp), rounded (12/8dp), soft (18/13dp), or large (24/19dp).",
+          "summary": "Concentric outer/inner corner radius token for tiles: sharp (0/0dp), subtle (4/2dp), rounded (8/5dp), soft (14/10dp), or large (20/15dp).",
           "example": "\"radius\": \"soft\""
         },
         {
@@ -620,7 +620,7 @@
           "default": "\"none\"",
           "merge": "Field merge",
           "editable": "TV / Phone / JSON",
-          "summary": "Hardware-accelerated GPU elevation shadow on tiles (rest/focused): none (0/0dp), subtle (2/6dp), medium (5/12dp), or deep (10/20dp), tinted on Android 9+.",
+          "summary": "Hardware-accelerated GPU elevation shadow on tiles (rest/focused): none (0/0dp), subtle (2/6dp), medium (4/10dp), or deep (8/16dp), tinted on Android 9+.",
           "example": "\"shadow\": \"subtle\""
         },
         {
@@ -934,11 +934,11 @@
           "group": "devices",
           "type": "array",
           "enum": [],
-          "bounds": "0..16 items",
+          "bounds": "0..8 items",
           "default": "[]",
           "merge": "Evaluated in order",
           "editable": "JSON / Copy as overlay",
-          "summary": "Up to 16 conditional per-TV overlays evaluated in order on each TV so one Git repository manifest can configure an entire household.",
+          "summary": "Up to 8 conditional per-TV overlays evaluated in order on each TV so one Git repository manifest can configure an entire household.",
           "example": "\"devices\": [{ \"id\": \"office\", \"match\": { \"tvName\": \"office\" }, \"set\": { \"appearance\": { \"railPosition\": \"right\" } } }]"
         },
         {

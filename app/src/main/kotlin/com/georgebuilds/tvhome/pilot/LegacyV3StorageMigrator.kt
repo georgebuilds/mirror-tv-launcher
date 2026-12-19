@@ -1,6 +1,16 @@
 package com.georgebuilds.tvhome.pilot
 
+import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.CANONICAL_PROFILE_VERSION
+import com.georgebuilds.tvhome.core.FleetProfile
+import com.georgebuilds.tvhome.core.HomeColorMode
+import com.georgebuilds.tvhome.core.HomeLayout
+import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.NewAppPosition
+import com.georgebuilds.tvhome.core.NewAppVisibility
+import com.georgebuilds.tvhome.core.PanelPlacement
+import com.georgebuilds.tvhome.core.ProfileLabels
+import com.georgebuilds.tvhome.core.RailPosition
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -10,52 +20,71 @@ import org.json.JSONObject
  *
  * Preserves local `order`, `hidden`, `shown`, `labels` (-> `items`), `newApps`, `appearance`
  * (including legacy `spruce-night` -> `glade`/`dark` and `warm-paper` -> `hearth`/`light`),
- * `panels`, `ambient` (-> `screenRest`), `meta`, and `devices[]` overlays.
+ * `panels`, `ambient` (-> `screenRest`), `meta`, and `devices[]` overlays while sanitizing
+ * malformed or unsupported legacy fields safely.
  */
 internal object LegacyV3StorageMigrator {
     private const val LEGACY_SCHEMA_SUFFIX = "/mirror-profile.v4.json"
     private const val V1_SCHEMA_SUFFIX = "/mirror-profile.v1.json"
 
+    private val VALID_THEMES = HomeTheme.entries.mapTo(hashSetOf()) { it.value }
+    private val VALID_COLOR_MODES = HomeColorMode.entries.mapTo(hashSetOf()) { it.value }
+    private val VALID_LAYOUTS = HomeLayout.entries.mapTo(hashSetOf()) { it.value }
+    private val VALID_RAILS = RailPosition.entries.mapTo(hashSetOf()) { it.value }
+    private val VALID_PANEL_PLACEMENTS = PanelPlacement.entries.mapTo(hashSetOf()) { it.value }
+    private val VALID_NEW_APP_VIS = NewAppVisibility.entries.mapTo(hashSetOf()) { it.value }
+    private val VALID_NEW_APP_POS = NewAppPosition.entries.mapTo(hashSetOf()) { it.value }
+
     fun migrateV3Root(rawV3Json: String): JSONObject {
         val src = JSONObject(rawV3Json)
+        val activeObj = src.optJSONObject("active") ?: throw IllegalArgumentException("Missing active slot.")
         val out = JSONObject()
-        out.put("active", migrateSlot(src.getJSONObject("active")))
+        out.put("active", migrateSlot(activeObj))
         src.optJSONObject("undo")?.let { undoObj ->
-            val migratedUndo = migrateSlot(undoObj)
-            if (undoObj.optBoolean("restoreTvName", false)) {
-                migratedUndo.put("restoreTvName", true)
-                if (undoObj.has("tvName") && !undoObj.isNull("tvName")) {
-                    migratedUndo.put("tvName", undoObj.getString("tvName"))
+            val migratedUndo = runCatching {
+                migrateSlot(undoObj).apply {
+                    if (undoObj.optBoolean("restoreTvName", false)) {
+                        put("restoreTvName", true)
+                        optStringOrNull(undoObj, "tvName")?.takeIf(FleetProfile::isValidDeviceId)?.let {
+                            put("tvName", it)
+                        }
+                    }
                 }
+            }.getOrNull()
+            if (migratedUndo != null) {
+                out.put("undo", migratedUndo)
             }
-            out.put("undo", migratedUndo)
         }
         return out
     }
 
     fun migrateV2Root(rawV2Json: String): JSONObject {
         val src = JSONObject(rawV2Json)
+        val activeObj = src.optJSONObject("active") ?: throw IllegalArgumentException("Missing active profile.")
         val out = JSONObject()
         out.put(
             "active",
             JSONObject()
-                .put("document", migrateFlatDocument(src.getJSONObject("active")))
+                .put("document", migrateFlatDocument(activeObj))
                 .put("override", JSONObject()),
         )
         src.optJSONObject("undo")?.let { undoObj ->
-            out.put(
-                "undo",
+            val migratedUndo = runCatching {
                 JSONObject()
                     .put("document", migrateFlatDocument(undoObj))
-                    .put("override", JSONObject()),
-            )
+                    .put("override", JSONObject())
+            }.getOrNull()
+            if (migratedUndo != null) {
+                out.put("undo", migratedUndo)
+            }
         }
         return out
     }
 
     private fun migrateSlot(slot: JSONObject): JSONObject {
-        val doc = migrateFlatDocument(slot.getJSONObject("document"))
-        val override = slot.optJSONObject("override")?.let(::migrateFlatPatch) ?: JSONObject()
+        val docObj = slot.optJSONObject("document") ?: throw IllegalArgumentException("Missing slot document.")
+        val doc = migrateFlatDocument(docObj)
+        val override = runCatching { slot.optJSONObject("override")?.let(::migrateFlatPatch) }.getOrNull() ?: JSONObject()
         return JSONObject()
             .put("document", doc)
             .put("override", override)
@@ -63,23 +92,24 @@ internal object LegacyV3StorageMigrator {
 
     internal fun migrateFlatDocument(src: JSONObject): JSONObject {
         val out = JSONObject()
-        if (src.has("\$schema") && !src.isNull("\$schema")) {
-            val rawSchema = src.getString("\$schema")
+        optStringOrNull(src, "\$schema")?.let { rawSchema ->
             val nextSchema = if (rawSchema.endsWith(LEGACY_SCHEMA_SUFFIX)) {
                 rawSchema.removeSuffix(LEGACY_SCHEMA_SUFFIX) + V1_SCHEMA_SUFFIX
             } else {
                 rawSchema
             }
-            out.put("\$schema", nextSchema)
+            if (FleetProfile.isValidSchemaUrl(nextSchema)) {
+                out.put("\$schema", nextSchema)
+            }
         }
         out.put("version", CANONICAL_PROFILE_VERSION)
-        src.optJSONObject("meta")?.let { out.put("meta", JSONObject(it.toString())) }
+        src.optJSONObject("meta")?.let(::sanitizeMeta)?.takeIf { it.length() > 0 }?.let { out.put("meta", it) }
 
         val homeObj = JSONObject()
-        copyNonEmptyArray(src, "order", homeObj, "order")
-        copyNonEmptyArray(src, "hidden", homeObj, "hidden")
-        copyNonEmptyArray(src, "shown", homeObj, "shown")
-        src.optJSONObject("newApps")?.let { homeObj.put("newApps", JSONObject(it.toString())) }
+        copyNonEmptyStringArray(src, "order", homeObj, "order")
+        copyNonEmptyStringArray(src, "hidden", homeObj, "hidden")
+        copyNonEmptyStringArray(src, "shown", homeObj, "shown")
+        src.optJSONObject("newApps")?.let(::sanitizeNewApps)?.takeIf { it.length() > 0 }?.let { homeObj.put("newApps", it) }
         if (homeObj.length() > 0) out.put("home", homeObj)
 
         src.optJSONObject("labels")?.let { labels ->
@@ -90,22 +120,38 @@ internal object LegacyV3StorageMigrator {
         val appObj = migrateAppearance(src, fillDefaults = true)
         out.put("appearance", appObj)
 
-        copyNonEmptyArray(src, "panels", out, "panels")
-        src.optJSONObject("ambient")?.let { out.put("screenRest", JSONObject(it.toString())) }
+        sanitizePanels(src.optJSONArray("panels"))?.takeIf { it.length() > 0 }?.let { out.put("panels", it) }
+        src.optJSONObject("ambient")?.let { sanitizeScreenRest(it, fillDefaults = true) }?.takeIf { it.length() > 0 }?.let {
+            out.put("screenRest", it)
+        }
 
         src.optJSONArray("devices")?.let { devicesArr ->
-            if (devicesArr.length() > 0) {
-                val migratedDevices = JSONArray()
-                for (i in 0 until devicesArr.length()) {
-                    val overlay = devicesArr.getJSONObject(i)
-                    val migratedOverlay = JSONObject()
-                        .put("id", overlay.getString("id"))
-                        .put("match", JSONObject(overlay.getJSONObject("match").toString()))
-                        .put("set", migrateFlatPatch(overlay.getJSONObject("set")))
+            val migratedDevices = JSONArray()
+            val seenIds = hashSetOf<String>()
+            for (i in 0 until devicesArr.length()) {
+                if (migratedDevices.length() >= FleetProfile.MAX_OVERLAYS) break
+                val overlay = devicesArr.optJSONObject(i) ?: continue
+                val migratedOverlay = runCatching {
+                    val id = optStringOrNull(overlay, "id")?.takeIf(FleetProfile::isValidDeviceId) ?: return@runCatching null
+                    if (!seenIds.add(id)) return@runCatching null
+                    val rawMatch = overlay.optJSONObject("match") ?: return@runCatching null
+                    val matchObj = JSONObject()
+                    optStringOrNull(rawMatch, "tvName")?.takeIf(FleetProfile::isValidDeviceId)?.let { matchObj.put("tvName", it) }
+                    optStringOrNull(rawMatch, "deviceCodename")?.takeIf(FleetProfile::isValidDeviceCodename)?.let {
+                        matchObj.put("deviceCodename", it)
+                    }
+                    if (matchObj.length() == 0) return@runCatching null
+                    val rawSet = overlay.optJSONObject("set") ?: JSONObject()
+                    JSONObject()
+                        .put("id", id)
+                        .put("match", matchObj)
+                        .put("set", migrateFlatPatch(rawSet))
+                }.getOrNull()
+                if (migratedOverlay != null) {
                     migratedDevices.put(migratedOverlay)
                 }
-                out.put("devices", migratedDevices)
             }
+            if (migratedDevices.length() > 0) out.put("devices", migratedDevices)
         }
         return out
     }
@@ -114,10 +160,10 @@ internal object LegacyV3StorageMigrator {
         val out = JSONObject()
 
         val homeObj = JSONObject()
-        if (src.has("order") && !src.isNull("order")) homeObj.put("order", JSONArray(src.getJSONArray("order").toString()))
-        if (src.has("hidden") && !src.isNull("hidden")) homeObj.put("hidden", JSONArray(src.getJSONArray("hidden").toString()))
-        if (src.has("shown") && !src.isNull("shown")) homeObj.put("shown", JSONArray(src.getJSONArray("shown").toString()))
-        src.optJSONObject("newApps")?.let { homeObj.put("newApps", JSONObject(it.toString())) }
+        copyStringArrayIfPresent(src, "order", homeObj, "order")
+        copyStringArrayIfPresent(src, "hidden", homeObj, "hidden")
+        copyStringArrayIfPresent(src, "shown", homeObj, "shown")
+        src.optJSONObject("newApps")?.let(::sanitizeNewApps)?.takeIf { it.length() > 0 }?.let { homeObj.put("newApps", it) }
         if (homeObj.length() > 0) out.put("home", homeObj)
 
         src.optJSONObject("labels")?.let { labels ->
@@ -128,8 +174,12 @@ internal object LegacyV3StorageMigrator {
         val appObj = migrateAppearance(src, fillDefaults = false)
         if (appObj.length() > 0) out.put("appearance", appObj)
 
-        if (src.has("panels") && !src.isNull("panels")) out.put("panels", JSONArray(src.getJSONArray("panels").toString()))
-        src.optJSONObject("ambient")?.let { out.put("screenRest", JSONObject(it.toString())) }
+        if (src.has("panels") && !src.isNull("panels")) {
+            sanitizePanels(src.optJSONArray("panels"))?.let { out.put("panels", it) }
+        }
+        src.optJSONObject("ambient")?.let { sanitizeScreenRest(it, fillDefaults = false) }?.takeIf { it.length() > 0 }?.let {
+            out.put("screenRest", it)
+        }
         return out
     }
 
@@ -138,8 +188,9 @@ internal object LegacyV3StorageMigrator {
         val keys = labels.keys()
         while (keys.hasNext()) {
             val key = keys.next()
-            if (!labels.isNull(key)) {
-                items.put(key, JSONObject().put("label", labels.getString(key)))
+            val value = optStringOrNull(labels, key) ?: continue
+            if (value.isNotEmpty() && ProfileLabels.isPlainUnicode(value)) {
+                items.put(key, JSONObject().put("label", value))
             }
         }
         return items
@@ -149,8 +200,9 @@ internal object LegacyV3StorageMigrator {
         val app = JSONObject()
         var theme: String? = null
         var impliedMode: String? = null
-        if (src.has("theme") && !src.isNull("theme")) {
-            when (val rawTheme = src.getString("theme")) {
+        val rawTheme = optStringOrNull(src, "theme")
+        if (rawTheme != null) {
+            when (rawTheme) {
                 "spruce-night" -> {
                     theme = "glade"
                     impliedMode = "dark"
@@ -159,38 +211,98 @@ internal object LegacyV3StorageMigrator {
                     theme = "hearth"
                     impliedMode = "light"
                 }
-                "lumen", "hearth", "glade", "filament" -> theme = rawTheme
+                in VALID_THEMES -> theme = rawTheme
                 else -> theme = if (fillDefaults) "lumen" else null
             }
         } else if (fillDefaults) {
             theme = "lumen"
         }
-        val explicitMode = if (src.has("colorMode") && !src.isNull("colorMode")) src.getString("colorMode") else null
+
+        val explicitMode = optStringOrNull(src, "colorMode")?.takeIf { it in VALID_COLOR_MODES }
         val mode = explicitMode ?: impliedMode ?: if (fillDefaults) "dark" else null
 
         theme?.let { app.put("theme", it) }
         mode?.let { app.put("colorMode", it) }
-        if (src.has("layout") && !src.isNull("layout")) {
-            app.put("layout", src.getString("layout"))
+
+        val rawLayout = optStringOrNull(src, "layout")?.takeIf { it in VALID_LAYOUTS }
+        if (rawLayout != null) {
+            app.put("layout", rawLayout)
         } else if (fillDefaults) {
             app.put("layout", "grid")
         }
-        if (src.has("railPosition") && !src.isNull("railPosition")) {
-            app.put("railPosition", src.getString("railPosition"))
+
+        val rawRail = optStringOrNull(src, "railPosition")?.takeIf { it in VALID_RAILS }
+        if (rawRail != null) {
+            app.put("railPosition", rawRail)
         } else if (fillDefaults) {
             app.put("railPosition", "left")
         }
-        if (src.has("panelPlacement") && !src.isNull("panelPlacement")) {
-            val placement = src.getString("panelPlacement")
-            if (!fillDefaults || placement != "top") {
-                app.put("panelPlacement", placement)
-            }
+
+        val rawPlacement = optStringOrNull(src, "panelPlacement")?.takeIf { it in VALID_PANEL_PLACEMENTS }
+        if (rawPlacement != null && (!fillDefaults || rawPlacement != "top")) {
+            app.put("panelPlacement", rawPlacement)
         }
         return app
     }
 
-    private fun copyNonEmptyArray(src: JSONObject, srcKey: String, dst: JSONObject, dstKey: String) {
+    private fun sanitizeMeta(meta: JSONObject): JSONObject = JSONObject().apply {
+        optStringOrNull(meta, "name")?.takeIf(FleetProfile::isValidMetaText)?.let { put("name", it) }
+        optStringOrNull(meta, "revision")?.takeIf(FleetProfile::isValidMetaText)?.let { put("revision", it) }
+        optStringOrNull(meta, "source")?.takeIf(FleetProfile::isValidMetaSource)?.let { put("source", it) }
+    }
+
+    private fun sanitizeNewApps(obj: JSONObject): JSONObject = JSONObject().apply {
+        optStringOrNull(obj, "tv")?.takeIf { it in VALID_NEW_APP_VIS }?.let { put("tv", it) }
+        optStringOrNull(obj, "standard")?.takeIf { it in VALID_NEW_APP_VIS }?.let { put("standard", it) }
+        optStringOrNull(obj, "position")?.takeIf { it in VALID_NEW_APP_POS }?.let { put("position", it) }
+    }
+
+    private fun sanitizeScreenRest(obj: JSONObject, fillDefaults: Boolean): JSONObject = JSONObject().apply {
+        if (obj.has("idleMinutes") && !obj.isNull("idleMinutes")) {
+            val raw = obj.opt("idleMinutes")
+            val minutes = (raw as? Number)?.toInt()?.takeIf(AmbientConfig::isAllowedIdleMinutes)
+            if (minutes != null) {
+                put("idleMinutes", minutes)
+            } else if (fillDefaults) {
+                put("idleMinutes", 0)
+            }
+        }
+        if (obj.has("showClock") && !obj.isNull("showClock")) {
+            (obj.opt("showClock") as? Boolean)?.let { put("showClock", it) }
+        }
+        if (obj.has("showPanels") && !obj.isNull("showPanels")) {
+            (obj.opt("showPanels") as? Boolean)?.let { put("showPanels", it) }
+        }
+    }
+
+    private fun sanitizePanels(arr: JSONArray?): JSONArray? {
+        if (arr == null) return null
+        val valid = runCatching { PanelJson.readStoredPanels(arr) }.getOrNull() ?: return null
+        return JSONArray(valid.map(PanelJson::document))
+    }
+
+    private fun optStringOrNull(obj: JSONObject, key: String): String? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        return obj.opt(key) as? String
+    }
+
+    private fun copyNonEmptyStringArray(src: JSONObject, srcKey: String, dst: JSONObject, dstKey: String) {
         val arr = src.optJSONArray(srcKey) ?: return
-        if (arr.length() > 0) dst.put(dstKey, JSONArray(arr.toString()))
+        val filtered = JSONArray()
+        for (i in 0 until arr.length()) {
+            val item = arr.opt(i) as? String ?: continue
+            filtered.put(item)
+        }
+        if (filtered.length() > 0) dst.put(dstKey, filtered)
+    }
+
+    private fun copyStringArrayIfPresent(src: JSONObject, srcKey: String, dst: JSONObject, dstKey: String) {
+        val arr = src.optJSONArray(srcKey) ?: return
+        val filtered = JSONArray()
+        for (i in 0 until arr.length()) {
+            val item = arr.opt(i) as? String ?: continue
+            filtered.put(item)
+        }
+        dst.put(dstKey, filtered)
     }
 }

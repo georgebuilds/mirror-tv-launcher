@@ -132,8 +132,15 @@ object ProfileSyncReconciler {
             for (key in remoteChanged) {
                 if (key == ProfileKey.ITEMS) {
                     if (conflictingItemKeys.isNotEmpty()) add(ProfileKey.ITEMS)
-                } else if (key in prunedKeys) {
-                    add(key)
+                } else {
+                    if (key in prunedKeys) add(key)
+                    if (key == ProfileKey.ORDER && ProfileKey.SECTIONS in prunedKeys) {
+                        add(ProfileKey.ORDER)
+                        add(ProfileKey.SECTIONS)
+                    } else if (key == ProfileKey.SECTIONS && ProfileKey.ORDER in prunedKeys) {
+                        add(ProfileKey.SECTIONS)
+                        add(ProfileKey.ORDER)
+                    }
                 }
             }
         }

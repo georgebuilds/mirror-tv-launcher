@@ -1000,8 +1000,8 @@
     },
     "devicesList": {
       "type": "array",
-      "description": "Up to 16 conditional per-TV overlays evaluated in order on the TV.",
-      "maxItems": 16,
+      "description": "Up to 8 conditional per-TV overlays evaluated in order on the TV.",
+      "maxItems": 8,
       "items": {
         "$ref": "#/$defs/deviceOverlay"
       }

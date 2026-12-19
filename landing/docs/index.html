@@ -825,7 +825,7 @@
                 </dl>
                 <pre class="ref-example"><code>&quot;tiles&quot;: { &quot;radius&quot;: &quot;soft&quot;, &quot;shadow&quot;: &quot;subtle&quot;, &quot;showLabels&quot;: true }</code></pre>
               </article>
-              <article class="ref-card" id="key-appearance-tiles-radius" data-key-path="appearance.tiles.radius" data-search="appearance.tiles.radius string enum sharp subtle rounded soft large concentric outer/inner corner radius token for tiles: sharp (0/0dp), subtle (6/3dp), rounded (12/8dp), soft (18/13dp), or large (24/19dp). field merge">
+              <article class="ref-card" id="key-appearance-tiles-radius" data-key-path="appearance.tiles.radius" data-search="appearance.tiles.radius string enum sharp subtle rounded soft large concentric outer/inner corner radius token for tiles: sharp (0/0dp), subtle (4/2dp), rounded (8/5dp), soft (14/10dp), or large (20/15dp). field merge">
                 <div class="ref-card-top">
                   <a class="ref-key" href="#key-appearance-tiles-radius"><code>appearance.tiles.radius</code></a>
                   <div class="ref-badges">
@@ -834,14 +834,14 @@
                     <span class="badge badge-edit">TV / Phone / JSON</span>
                   </div>
                 </div>
-                <p class="ref-summary">Concentric outer/inner corner radius token for tiles: sharp (0/0dp), subtle (6/3dp), rounded (12/8dp), soft (18/13dp), or large (24/19dp).</p>
+                <p class="ref-summary">Concentric outer/inner corner radius token for tiles: sharp (0/0dp), subtle (4/2dp), rounded (8/5dp), soft (14/10dp), or large (20/15dp).</p>
                 <dl class="ref-facts">
                   <div><dt>Default</dt><dd><code>&quot;rounded&quot;</code></dd></div>
                   <div><dt>Allowed values</dt><dd class="ref-enum"><code>sharp</code> <code>subtle</code> <code>rounded</code> <code>soft</code> <code>large</code></dd></div>
                 </dl>
                 <pre class="ref-example"><code>&quot;radius&quot;: &quot;soft&quot;</code></pre>
               </article>
-              <article class="ref-card" id="key-appearance-tiles-shadow" data-key-path="appearance.tiles.shadow" data-search="appearance.tiles.shadow string enum none subtle medium deep hardware-accelerated gpu elevation shadow on tiles (rest/focused): none (0/0dp), subtle (2/6dp), medium (5/12dp), or deep (10/20dp), tinted on android 9+. field merge">
+              <article class="ref-card" id="key-appearance-tiles-shadow" data-key-path="appearance.tiles.shadow" data-search="appearance.tiles.shadow string enum none subtle medium deep hardware-accelerated gpu elevation shadow on tiles (rest/focused): none (0/0dp), subtle (2/6dp), medium (4/10dp), or deep (8/16dp), tinted on android 9+. field merge">
                 <div class="ref-card-top">
                   <a class="ref-key" href="#key-appearance-tiles-shadow"><code>appearance.tiles.shadow</code></a>
                   <div class="ref-badges">
@@ -850,7 +850,7 @@
                     <span class="badge badge-edit">TV / Phone / JSON</span>
                   </div>
                 </div>
-                <p class="ref-summary">Hardware-accelerated GPU elevation shadow on tiles (rest/focused): none (0/0dp), subtle (2/6dp), medium (5/12dp), or deep (10/20dp), tinted on Android 9+.</p>
+                <p class="ref-summary">Hardware-accelerated GPU elevation shadow on tiles (rest/focused): none (0/0dp), subtle (2/6dp), medium (4/10dp), or deep (8/16dp), tinted on Android 9+.</p>
                 <dl class="ref-facts">
                   <div><dt>Default</dt><dd><code>&quot;none&quot;</code></dd></div>
                   <div><dt>Allowed values</dt><dd class="ref-enum"><code>none</code> <code>subtle</code> <code>medium</code> <code>deep</code></dd></div>
@@ -1201,7 +1201,7 @@
               <p>Per-TV overrides matched locally by tvName and Android Build.DEVICE codename.</p>
             </header>
             <div class="ref-cards">
-              <article class="ref-card" id="key-devices" data-key-path="devices" data-search="devices array  up to 16 conditional per-tv overlays evaluated in order on each tv so one git repository manifest can configure an entire household. evaluated in order">
+              <article class="ref-card" id="key-devices" data-key-path="devices" data-search="devices array  up to 8 conditional per-tv overlays evaluated in order on each tv so one git repository manifest can configure an entire household. evaluated in order">
                 <div class="ref-card-top">
                   <a class="ref-key" href="#key-devices"><code>devices</code></a>
                   <div class="ref-badges">
@@ -1210,10 +1210,10 @@
                     <span class="badge badge-edit">JSON / Copy as overlay</span>
                   </div>
                 </div>
-                <p class="ref-summary">Up to 16 conditional per-TV overlays evaluated in order on each TV so one Git repository manifest can configure an entire household.</p>
+                <p class="ref-summary">Up to 8 conditional per-TV overlays evaluated in order on each TV so one Git repository manifest can configure an entire household.</p>
                 <dl class="ref-facts">
                   <div><dt>Default</dt><dd><code>[]</code></dd></div>
-                  <div><dt>Bounds</dt><dd><code>0..16 items</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>0..8 items</code></dd></div>
                 </dl>
                 <pre class="ref-example"><code>&quot;devices&quot;: [{ &quot;id&quot;: &quot;office&quot;, &quot;match&quot;: { &quot;tvName&quot;: &quot;office&quot; }, &quot;set&quot;: { &quot;appearance&quot;: { &quot;railPosition&quot;: &quot;right&quot; } } }]</code></pre>
               </article>
@@ -1315,25 +1315,25 @@
               <div class="spec-cap">sharp</div>
               <div class="spec-sub">0dp / 0dp</div>
             </div>
-            <div class="spec-tile" style="border-radius:6px">
-              <div class="spec-art" style="border-radius:3px">JF</div>
+            <div class="spec-tile" style="border-radius:4px">
+              <div class="spec-art" style="border-radius:2px">JF</div>
               <div class="spec-cap">subtle</div>
-              <div class="spec-sub">6dp / 3dp</div>
+              <div class="spec-sub">4dp / 2dp</div>
             </div>
-            <div class="spec-tile" style="border-radius:12px">
-              <div class="spec-art" style="border-radius:8px">JF</div>
+            <div class="spec-tile" style="border-radius:8px">
+              <div class="spec-art" style="border-radius:5px">JF</div>
               <div class="spec-cap">rounded (default)</div>
-              <div class="spec-sub">12dp / 8dp</div>
+              <div class="spec-sub">8dp / 5dp</div>
             </div>
-            <div class="spec-tile" style="border-radius:18px">
-              <div class="spec-art" style="border-radius:13px">JF</div>
+            <div class="spec-tile" style="border-radius:14px">
+              <div class="spec-art" style="border-radius:10px">JF</div>
               <div class="spec-cap">soft</div>
-              <div class="spec-sub">18dp / 13dp</div>
+              <div class="spec-sub">14dp / 10dp</div>
             </div>
-            <div class="spec-tile" style="border-radius:24px">
-              <div class="spec-art" style="border-radius:19px">JF</div>
+            <div class="spec-tile" style="border-radius:20px">
+              <div class="spec-art" style="border-radius:15px">JF</div>
               <div class="spec-cap">large</div>
-              <div class="spec-sub">24dp / 19dp</div>
+              <div class="spec-sub">20dp / 15dp</div>
             </div>
           </div>
         </div>
@@ -1341,25 +1341,25 @@
         <div class="specimen-board">
           <div class="specimen-title">appearance.tiles.shadow (rest / focused GPU elevation dp)</div>
           <div class="specimen-strip">
-            <div class="spec-tile" style="border-radius:12px;box-shadow:none">
-              <div class="spec-art" style="border-radius:8px">JF</div>
+            <div class="spec-tile" style="border-radius:8px;box-shadow:none">
+              <div class="spec-art" style="border-radius:5px">JF</div>
               <div class="spec-cap">none (default)</div>
               <div class="spec-sub">0dp / 0dp</div>
             </div>
-            <div class="spec-tile" style="border-radius:12px;box-shadow:0 4px 10px rgba(0,0,0,0.34)">
-              <div class="spec-art" style="border-radius:8px">JF</div>
+            <div class="spec-tile" style="border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.34)">
+              <div class="spec-art" style="border-radius:5px">JF</div>
               <div class="spec-cap">subtle</div>
               <div class="spec-sub">2dp / 6dp</div>
             </div>
-            <div class="spec-tile" style="border-radius:12px;box-shadow:0 8px 18px rgba(0,0,0,0.46)">
-              <div class="spec-art" style="border-radius:8px">JF</div>
+            <div class="spec-tile" style="border-radius:8px;box-shadow:0 4px 10px rgba(0,0,0,0.46)">
+              <div class="spec-art" style="border-radius:5px">JF</div>
               <div class="spec-cap">medium</div>
-              <div class="spec-sub">5dp / 12dp</div>
+              <div class="spec-sub">4dp / 10dp</div>
             </div>
-            <div class="spec-tile" style="border-radius:12px;box-shadow:0 14px 28px rgba(0,0,0,0.62)">
-              <div class="spec-art" style="border-radius:8px">JF</div>
+            <div class="spec-tile" style="border-radius:8px;box-shadow:0 8px 16px rgba(0,0,0,0.62)">
+              <div class="spec-art" style="border-radius:5px">JF</div>
               <div class="spec-cap">deep</div>
-              <div class="spec-sub">10dp / 20dp</div>
+              <div class="spec-sub">8dp / 16dp</div>
             </div>
           </div>
         </div>

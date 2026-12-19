@@ -221,20 +221,20 @@ class ProfileSyncRegressionTest {
         }.joinToString(",")
         return """
             {
-              "version": 4,
+              "version": 1,
               "meta": {"name": "household", "revision": "$revision"},
-              "order": [$orderJson],
-              "hidden": [],
-              "theme": "$baseTheme",
-              "colorMode": "$baseMode",
-              "layout": "grid",
-              "railPosition": "left",
-              "panels": [],
+              "home": {"order": [$orderJson]},
+              "appearance": {
+                "theme": "$baseTheme",
+                "colorMode": "$baseMode",
+                "layout": "grid",
+                "railPosition": "left"
+              },
               "devices": [
                 {
                   "id": "office",
                   "match": {"tvName": "office", "deviceCodename": "lushan"},
-                  "set": {$officeSet}
+                  "set": {"appearance": {$officeSet}}
                 }
               ]
             }
@@ -405,7 +405,7 @@ class ProfileSyncRegressionTest {
         val validValidators = h.layoutStore.validators(sourceId)
         assertEquals("\"v1\"", validValidators.etag)
 
-        val badJson = """{"version": 4, "order": [], "theme": "not-a-theme", "layout": "grid"}"""
+        val badJson = """{"version": 1, "appearance": {"theme": "not-a-theme", "layout": "grid"}}"""
         server.body.set(badJson)
         server.etag.set("\"bad\"")
         assertEquals(ProfileSyncCoordinator.PullOutcome.INVALID, h.coordinator.pullOnceBlocking(manual = false))

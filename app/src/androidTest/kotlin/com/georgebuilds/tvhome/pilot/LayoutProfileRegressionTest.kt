@@ -328,38 +328,38 @@ class LayoutProfileRegressionTest {
     }
 
     @Test fun ambientSchemaValidationRoundTripDiffsAndSessionUndoWorkEndToEnd() = withStore { store, _, _ ->
-        val versionRejected = listOf(
-            """{"version":1,"order":[],"ambient":{"idleMinutes":10}}""",
-            """{"version":2,"order":[],"ambient":{"idleMinutes":10}}""",
+        val retiredCases = listOf(
+            """{"version":2,"screenRest":{"idleMinutes":10}}""",
+            """{"version":3,"screenRest":{"idleMinutes":10}}""",
+            """{"version":1,"ambient":{"idleMinutes":10}}""",
         )
-        for (json in versionRejected) {
+        for (json in retiredCases) {
             val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
             assertTrue(json, error != null)
-            assertEquals("Ambient rest requires v3.", error?.message)
         }
 
-        val malformedAmbient = listOf(
-            """{"version":3,"order":[],"ambient":null}""",
-            """{"version":3,"order":[],"ambient":[]}""",
-            """{"version":3,"order":[],"ambient":10}""",
-            """{"version":3,"order":[],"ambient":"off"}""",
-            """{"version":3,"order":[],"ambient":{},"ambient":{}}""",
-            """{"version":3,"order":[],"ambient":{"unknown":true}}""",
-            """{"version":3,"order":[],"ambient":{"idleMinutes":5,"idleMinutes":10}}""",
-            """{"version":3,"order":[],"ambient":{"idleMinutes":7}}""",
-            """{"version":3,"order":[],"ambient":{"idleMinutes":-5}}""",
-            """{"version":3,"order":[],"ambient":{"idleMinutes":10.0}}""",
-            """{"version":3,"order":[],"ambient":{"idleMinutes":1e1}}""",
-            """{"version":3,"order":[],"ambient":{"idleMinutes":"10"}}""",
-            """{"version":3,"order":[],"ambient":{"idleMinutes":null}}""",
-            """{"version":3,"order":[],"ambient":{"showClock":"true"}}""",
-            """{"version":3,"order":[],"ambient":{"showClock":1}}""",
-            """{"version":3,"order":[],"ambient":{"showClock":null}}""",
-            """{"version":3,"order":[],"ambient":{"showPanels":"false"}}""",
-            """{"version":3,"order":[],"ambient":{"showPanels":0}}""",
-            """{"version":3,"order":[],"ambient":{"showPanels":null}}""",
+        val malformedScreenRest = listOf(
+            """{"version":1,"screenRest":null}""",
+            """{"version":1,"screenRest":[]}""",
+            """{"version":1,"screenRest":10}""",
+            """{"version":1,"screenRest":"off"}""",
+            """{"version":1,"screenRest":{},"screenRest":{}}""",
+            """{"version":1,"screenRest":{"unknown":true}}""",
+            """{"version":1,"screenRest":{"idleMinutes":5,"idleMinutes":10}}""",
+            """{"version":1,"screenRest":{"idleMinutes":7}}""",
+            """{"version":1,"screenRest":{"idleMinutes":-5}}""",
+            """{"version":1,"screenRest":{"idleMinutes":10.0}}""",
+            """{"version":1,"screenRest":{"idleMinutes":1e1}}""",
+            """{"version":1,"screenRest":{"idleMinutes":"10"}}""",
+            """{"version":1,"screenRest":{"idleMinutes":null}}""",
+            """{"version":1,"screenRest":{"showClock":"true"}}""",
+            """{"version":1,"screenRest":{"showClock":1}}""",
+            """{"version":1,"screenRest":{"showClock":null}}""",
+            """{"version":1,"screenRest":{"showPanels":"false"}}""",
+            """{"version":1,"screenRest":{"showPanels":0}}""",
+            """{"version":1,"screenRest":{"showPanels":null}}""",
         )
-        for (json in malformedAmbient) {
+        for (json in malformedScreenRest) {
             assertTrue(json, runCatching { LayoutProfile.read(json.byteInputStream()) }.isFailure)
         }
 
@@ -496,6 +496,8 @@ class LayoutProfileRegressionTest {
         assertEquals(RailPosition.RIGHT, active.appearance.railPosition)
         assertEquals(PanelPlacement.RAIL, active.appearance.panelPlacement)
         assertEquals(listOf(officePanel), active.panels)
+        assertTrue(prefs.contains(LayoutStore.PROFILE_V4))
+        assertFalse(prefs.contains(LayoutStore.PROFILE_V2))
 
         val undo = checkNotNull(store.undoSnapshot())
         assertEquals(listOf(b, a), undo.order)
@@ -503,35 +505,51 @@ class LayoutProfileRegressionTest {
         assertEquals(HomeColorMode.LIGHT, undo.appearance.colorMode)
         assertEquals(HomeLayout.LIST, undo.appearance.layout)
 
-        val importedOffice = LayoutProfile.read(officeJson.byteInputStream()).propose(HomeProfile(), listOf(a, b))
+        val officeV1Json = """
+            {
+              "version": 1,
+              "home": { "order": ["$a", "$b"] },
+              "appearance": {
+                "theme": "glade",
+                "colorMode": "dark",
+                "layout": "grid",
+                "railPosition": "right",
+                "panelPlacement": "rail"
+              },
+              "panels": [
+                {
+                  "id": "office-agenda",
+                  "title": "Office agenda",
+                  "template": "agenda",
+                  "source": "http://192.168.50.20:8080/agenda.json",
+                  "refreshSeconds": 30
+                }
+              ]
+            }
+        """.trimIndent()
+        val importedOffice = LayoutProfile.read(officeV1Json.byteInputStream()).propose(HomeProfile(), listOf(a, b))
         assertEquals(active, importedOffice)
 
         val exportedOffice = JSONObject(LayoutProfile.encode(importedOffice).toString(Charsets.UTF_8))
-        assertEquals("glade", exportedOffice.getString("theme"))
-        assertEquals("dark", exportedOffice.getString("colorMode"))
-        assertEquals("right", exportedOffice.getString("railPosition"))
-        assertEquals("rail", exportedOffice.getString("panelPlacement"))
-        assertEquals(0, exportedOffice.getJSONArray("hidden").length())
+        assertEquals(1, exportedOffice.getInt("version"))
+        val exportedApp = exportedOffice.getJSONObject("appearance")
+        assertEquals("glade", exportedApp.getString("theme"))
+        assertEquals("dark", exportedApp.getString("colorMode"))
+        assertEquals("right", exportedApp.getString("railPosition"))
+        assertEquals("rail", exportedApp.getString("panelPlacement"))
+        assertFalse(exportedOffice.getJSONObject("home").has("hidden"))
 
-        val warmV2 = LayoutProfile.read("""{"version":2,"order":[],"theme":"warm-paper"}""".byteInputStream())
-        assertEquals(HomeTheme.HEARTH, warmV2.appearance?.theme)
-        assertEquals(HomeColorMode.LIGHT, warmV2.appearance?.colorMode)
+        // Retired legacy theme aliases are rejected by unified v1 LayoutProfile.read.
+        assertTrue(runCatching { LayoutProfile.read("""{"version":1,"appearance":{"theme":"warm-paper"}}""".byteInputStream()) }.isFailure)
+        assertTrue(runCatching { LayoutProfile.read("""{"version":1,"appearance":{"theme":"spruce-night"}}""".byteInputStream()) }.isFailure)
 
-        val warmExplicitDark = LayoutProfile.read("""{"version":3,"order":[],"theme":"warm-paper","colorMode":"dark"}""".byteInputStream())
-        assertEquals(HomeTheme.HEARTH, warmExplicitDark.appearance?.theme)
-        assertEquals(HomeColorMode.DARK, warmExplicitDark.appearance?.colorMode)
+        val omitted = LayoutProfile.read("""{"version":1}""".byteInputStream())
+        assertEquals(HomeTheme.LUMEN, omitted.appearance.theme)
+        assertEquals(HomeColorMode.DARK, omitted.appearance.colorMode)
 
-        val spruceExplicitLight = LayoutProfile.read("""{"version":3,"order":[],"theme":"spruce-night","colorMode":"light"}""".byteInputStream())
-        assertEquals(HomeTheme.GLADE, spruceExplicitLight.appearance?.theme)
-        assertEquals(HomeColorMode.LIGHT, spruceExplicitLight.appearance?.colorMode)
-
-        val omitted = LayoutProfile.read("""{"version":3,"order":[]}""".byteInputStream())
-        assertEquals(HomeTheme.LUMEN, omitted.appearance?.theme)
-        assertEquals(HomeColorMode.DARK, omitted.appearance?.colorMode)
-
-        val omittedThemeLight = LayoutProfile.read("""{"version":2,"order":[],"colorMode":"light"}""".byteInputStream())
-        assertEquals(HomeTheme.LUMEN, omittedThemeLight.appearance?.theme)
-        assertEquals(HomeColorMode.LIGHT, omittedThemeLight.appearance?.colorMode)
+        val omittedThemeLight = LayoutProfile.read("""{"version":1,"appearance":{"colorMode":"light"}}""".byteInputStream())
+        assertEquals(HomeTheme.LUMEN, omittedThemeLight.appearance.theme)
+        assertEquals(HomeColorMode.LIGHT, omittedThemeLight.appearance.colorMode)
     }
 
     @Test fun saveAppearanceUsesSessionAwareUndoAndRotatesRevision() = withStore { store, _, _ ->
@@ -818,15 +836,14 @@ class LayoutProfileRegressionTest {
 
     @Test fun shownSchemaValidationRoundTripAndSaveVisibilityWorkEndToEnd() = withStore { store, _, _ ->
         val malformedShown = listOf(
-            """{"version":1,"order":["$a"],"shown":["$b"]}""" to "Shown apps require v3.",
-            """{"version":2,"order":["$a"],"shown":["$b"]}""" to "Shown apps require v3.",
-            """{"version":3,"order":[],"shown":null}""" to null,
-            """{"version":3,"order":[],"shown":123}""" to null,
-            """{"version":3,"order":[],"shown":[123]}""" to null,
-            """{"version":3,"order":[],"shown":["bad"]}""" to null,
-            """{"version":3,"order":[],"shown":["$a","$a"]}""" to null,
-            """{"version":3,"order":[],"shown":["$a"],"shown":["$b"]}""" to null,
-            """{"version":3,"order":[],"hidden":["$a"],"shown":["$a"]}""" to "A component ID cannot appear in both hidden and shown.",
+            """{"version":2,"home":{"order":["$a"],"shown":["$b"]}}""" to "Expected profile version 1.",
+            """{"version":1,"home":{"shown":null}}""" to null,
+            """{"version":1,"home":{"shown":123}}""" to null,
+            """{"version":1,"home":{"shown":[123]}}""" to null,
+            """{"version":1,"home":{"shown":["bad"]}}""" to null,
+            """{"version":1,"home":{"shown":["$a","$a"]}}""" to null,
+            """{"version":1,"home":{"shown":["$a"],"shown":["$b"]}}""" to null,
+            """{"version":1,"home":{"hidden":["$a"],"shown":["$a"]}}""" to "A component ID cannot appear in both hidden and shown.",
         )
         for ((json, expectedMessage) in malformedShown) {
             val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
@@ -838,23 +855,22 @@ class LayoutProfileRegressionTest {
 
         // Canonical export omits "shown" when empty
         val emptyShownJson = JSONObject(LayoutProfile.encode(HomeProfile(order = listOf(a))).toString(Charsets.UTF_8))
-        assertFalse("Empty shown must be omitted from canonical export", emptyShownJson.has("shown"))
+        assertFalse("Empty shown must be omitted from canonical export", emptyShownJson.getJSONObject("home").has("shown"))
 
         // Non-empty shown exports lexicographically sorted and round-trips cleanly
         val missing = "com.example.absent/com.example.absent.Std"
         val profile = HomeProfile(order = listOf(a, b), hidden = setOf(a), shown = linkedSetOf(b, missing))
         val encodedJson = JSONObject(LayoutProfile.encode(profile).toString(Charsets.UTF_8))
-        assertTrue(encodedJson.has("shown"))
-        val shownArray = encodedJson.getJSONArray("shown")
+        val homeObj = encodedJson.getJSONObject("home")
+        assertTrue(homeObj.has("shown"))
+        val shownArray = homeObj.getJSONArray("shown")
         assertEquals(listOf(missing, b), List(shownArray.length(), shownArray::getString))
         val decoded = LayoutProfile.read(LayoutProfile.encode(profile).inputStream())
         assertEquals(profile, decoded.propose(HomeProfile(), listOf(a, b)))
 
-        // Omitting shown in v1, v2, v3 clears shown on propose
-        for (version in 1..3) {
-            val omitted = LayoutProfile.read("""{"version":$version,"order":["$a","$b"]}""".byteInputStream())
-            assertEquals(emptySet<String>(), omitted.propose(profile, listOf(a, b)).shown)
-        }
+        // Omitting home.shown in v1 clears shown on propose
+        val omitted = LayoutProfile.read("""{"version":1,"home":{"order":["$a","$b"]}}""".byteInputStream())
+        assertEquals(emptySet<String>(), omitted.propose(profile, listOf(a, b)).shown)
 
         // saveVisibility: optimistic concurrency, mixed hide+promote SessionUndo, revision rotation
         val panel = HookPanel("demo", "Demo", PanelTemplate.CHIPS, "http://10.0.2.2/chips", 30)
@@ -925,20 +941,19 @@ class LayoutProfileRegressionTest {
 
     @Test fun hiddenSchemaValidationRoundTripAndSessionUndoWorkEndToEnd() = withStore { store, _, _ ->
         val malformedHidden = listOf(
-            """{"version":1,"order":["$a"],"hidden":["$b"]}""",
-            """{"version":2,"order":["$a"],"hidden":["$b"]}""",
-            """{"version":3,"order":[],"hidden":null}""",
-            """{"version":3,"order":[],"hidden":123}""",
-            """{"version":3,"order":[],"hidden":[123]}""",
-            """{"version":3,"order":[],"hidden":["bad"]}""",
-            """{"version":3,"order":[],"hidden":["$a","$a"]}""",
-            """{"version":3,"order":[],"hidden":["$a"],"hidden":["$b"]}""",
+            """{"version":2,"home":{"order":["$a"],"hidden":["$b"]}}""",
+            """{"version":1,"home":{"hidden":null}}""",
+            """{"version":1,"home":{"hidden":123}}""",
+            """{"version":1,"home":{"hidden":[123]}}""",
+            """{"version":1,"home":{"hidden":["bad"]}}""",
+            """{"version":1,"home":{"hidden":["$a","$a"]}}""",
+            """{"version":1,"home":{"hidden":["$a"],"hidden":["$b"]}}""",
         )
         for (json in malformedHidden) {
             val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
             assertTrue(json, error != null)
-            if (json.contains(""""version":1""") || json.contains(""""version":2""")) {
-                assertEquals("Hidden apps, panels, placement and rail position require v3.", error?.message)
+            if (json.contains(""""version":2""")) {
+                assertEquals("Expected profile version 1.", error?.message)
             }
         }
 
@@ -946,17 +961,15 @@ class LayoutProfileRegressionTest {
         val missing = "com.example.absent/com.example.absent.Entry"
         val profile = HomeProfile(order = listOf(b, a), hidden = linkedSetOf(b, missing, a))
         val encodedJson = JSONObject(LayoutProfile.encode(profile).toString(Charsets.UTF_8))
-        val hiddenArray = encodedJson.getJSONArray("hidden")
+        val hiddenArray = encodedJson.getJSONObject("home").getJSONArray("hidden")
         assertEquals(listOf(missing, a, b), List(hiddenArray.length(), hiddenArray::getString))
         val decoded = LayoutProfile.read(LayoutProfile.encode(profile).inputStream())
         val proposed = decoded.propose(HomeProfile(), listOf(a, b))
         assertEquals(profile, proposed)
 
-        // Omitting hidden in v1, v2, v3 clears hidden on propose
-        for (version in 1..3) {
-            val omitted = LayoutProfile.read("""{"version":$version,"order":["$a","$b"]}""".byteInputStream())
-            assertEquals(emptySet<String>(), omitted.propose(profile, listOf(a, b)).hidden)
-        }
+        // Omitting home.hidden in v1 clears hidden on propose
+        val omitted = LayoutProfile.read("""{"version":1,"home":{"order":["$a","$b"]}}""".byteInputStream())
+        assertEquals(emptySet<String>(), omitted.propose(profile, listOf(a, b)).hidden)
 
         // saveHidden: session-aware Undo, optimistic concurrency, revision rotation + panel cache invalidation
         val panel = HookPanel("demo", "Demo", PanelTemplate.CHIPS, "http://10.0.2.2/chips", 30)
@@ -1029,9 +1042,9 @@ class LayoutProfileRegressionTest {
     @Test fun unsupportedRailPositionAndPanelTemplateExplainTheProblem() {
         val panel = """{"id":"demo","title":"Demo","template":"ticker","source":"http://10.0.2.2/chips","refreshSeconds":30}"""
         val cases = listOf(
-            """{"version":3,"order":[],"railPosition":"top"}""" to "Unknown rail position.",
-            """{"version":3,"order":[],"railPosition":1}""" to "Expected a rail position name.",
-            """{"version":3,"order":[],"panels":[$panel]}""" to "Unknown panel template.",
+            """{"version":1,"appearance":{"railPosition":"top"}}""" to "Unknown rail position.",
+            """{"version":1,"appearance":{"railPosition":1}}""" to "Expected a rail position name.",
+            """{"version":1,"panels":[$panel]}""" to "Unknown panel template.",
         )
         for ((json, expectedMessage) in cases) {
             val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
@@ -1041,7 +1054,7 @@ class LayoutProfileRegressionTest {
     }
 
     @Test fun cacheIsScopedToCommittedRevisionEvenAfterUndo() = withStore { store, _, _ ->
-        val doc = """{"version":3,"railPosition":"right","order":[],"panels":[{"id":"demo","title":"Demo","template":"chips","source":"http://10.0.2.2/chips","refreshSeconds":30}]}"""
+        val doc = """{"version":1,"appearance":{"railPosition":"right"},"panels":[{"id":"demo","title":"Demo","template":"chips","source":"http://10.0.2.2/chips","refreshSeconds":30}]}"""
         val active = LayoutProfile.read(doc.byteInputStream()).propose(HomeProfile(), emptyList())
         assertEquals(LayoutStore.Result.SAVED, store.apply(HomeProfile(), active))
         val first = store.panelScope()
@@ -1054,20 +1067,18 @@ class LayoutProfileRegressionTest {
         assertTrue(store.undo())
         store.cache(first, "demo", feed)
         assertNull(store.cached(store.panelScope(), "demo"))
-        val legacy = LayoutProfile.read("""{"version":1,"order":[]}""".byteInputStream()).propose(active, emptyList())
-        assertEquals(HomeProfile(), legacy)
+        val minimal = LayoutProfile.read("""{"version":1}""".byteInputStream()).propose(active, emptyList())
+        assertEquals(HomeProfile(), minimal)
     }
 
     @Test fun placementDefaultsAndOptInSurviveStorageAndExport() {
-        val top = """{"version":3,"order":[],"theme":"spruce-night","layout":"grid"}"""
+        val top = """{"version":1,"appearance":{"theme":"glade","layout":"grid"}}"""
         val rail = HomeProfile(appearance = HomeAppearance(panelPlacement = PanelPlacement.RAIL))
         assertEquals(PanelPlacement.TOP, LayoutProfile.readStored(JSONObject(top)).appearance.panelPlacement)
-        for (version in 1..3) {
-            val imported = LayoutProfile.read("""{"order":[],"version":$version}""".byteInputStream())
-            assertEquals(PanelPlacement.TOP, imported.propose(rail, emptyList()).appearance.panelPlacement)
-        }
-        val explicit = LayoutProfile.read("""{"order":[],"panelPlacement":"top","version":3}""".byteInputStream())
-        assertEquals(PanelPlacement.TOP, explicit.appearance?.panelPlacement)
+        val imported = LayoutProfile.read("""{"version":1}""".byteInputStream())
+        assertEquals(PanelPlacement.TOP, imported.propose(rail, emptyList()).appearance.panelPlacement)
+        val explicit = LayoutProfile.read("""{"version":1,"appearance":{"panelPlacement":"top"}}""".byteInputStream())
+        assertEquals(PanelPlacement.TOP, explicit.appearance.panelPlacement)
         assertEquals(rail, LayoutProfile.readStored(LayoutProfile.document(rail)))
         val exported = LayoutProfile.read(LayoutProfile.encode(rail).inputStream())
         assertEquals(rail, exported.propose(HomeProfile(), emptyList()))
@@ -1075,32 +1086,32 @@ class LayoutProfileRegressionTest {
 
     @Test fun malformedProfileDoesNotReachPreview() {
         val malformed = listOf(
-            """{"version":1,"order":[],"panelPlacement":"rail"}""",
-            """{"version":2,"order":[],"panelPlacement":"rail"}""",
-            """{"version":3,"order":[],"panelPlacement":"side"}""",
-            """{"version":3,"order":[],"panelPlacement":null}""",
-            """{"version":3,"order":[],"panelPlacement":"rail","panelPlacement":"top"}""",
-            """{"version":1,"order":["com.example/3Player"]}""",
-            """{"version":1,"order":["com.example/Activity\u0001Name"]}""",
-            """{"version":5,"order":[]}""",
-            """{"version":2,"order":[],"theme":"unexpected"}""",
-            """{"version":2,"order":[],"theme":"warm-paper","theme":"spruce-night"}""",
-            """{"version":1,"order":[],"colorMode":"light"}""",
-            """{"version":2,"order":[],"colorMode":"sepia"}""",
-            """{"version":2,"order":[],"colorMode":null}""",
-            """{"version":3,"order":[],"colorMode":"dark","colorMode":"light"}""",
-            """{"version":2,"order":["$a","$a"]}""",
-            """{"version":2,"order":[],"layout":false}""",
-            """{"version":1,"order":[],"layout":"list"}""",
+            """{"version":1,"panelPlacement":"rail"}""",
+            """{"version":2,"home":{"order":[]}}""",
+            """{"version":1,"appearance":{"panelPlacement":"side"}}""",
+            """{"version":1,"appearance":{"panelPlacement":null}}""",
+            """{"version":1,"appearance":{"panelPlacement":"rail","panelPlacement":"top"}}""",
+            """{"version":1,"home":{"order":["com.example/3Player"]}}""",
+            """{"version":1,"home":{"order":["com.example/Activity\u0001Name"]}}""",
+            """{"version":5,"home":{"order":[]}}""",
+            """{"version":1,"appearance":{"theme":"unexpected"}}""",
+            """{"version":1,"appearance":{"theme":"hearth","theme":"glade"}}""",
+            """{"version":1,"colorMode":"light"}""",
+            """{"version":1,"appearance":{"colorMode":"sepia"}}""",
+            """{"version":1,"appearance":{"colorMode":null}}""",
+            """{"version":1,"appearance":{"colorMode":"dark","colorMode":"light"}}""",
+            """{"version":1,"home":{"order":["$a","$a"]}}""",
+            """{"version":1,"appearance":{"layout":false}}""",
+            """{"version":1,"layout":"list"}""",
         )
         malformed.forEach { json -> assertTrue(json, runCatching { LayoutProfile.read(json.byteInputStream()) }.isFailure) }
         val valid = "com.example/com.example.Écran\$Entry"
         val v1 = LayoutProfile.read("""{"version":1,"home":{"order":["$valid"]}}""".byteInputStream())
         assertEquals(listOf(valid), v1.order)
         assertEquals(HomeAppearance(), v1.appearance)
-        val v2 = HomeProfile(order = listOf(a, b), appearance = daylight)
-        val decoded = LayoutProfile.read(LayoutProfile.encode(v2).inputStream())
-        assertEquals(v2, HomeProfile(order = decoded.order, appearance = decoded.appearance))
+        val styled = HomeProfile(order = listOf(a, b), appearance = daylight)
+        val decoded = LayoutProfile.read(LayoutProfile.encode(styled).inputStream())
+        assertEquals(styled, HomeProfile(order = decoded.order, appearance = decoded.appearance))
     }
 
     private fun withStore(test: (LayoutStore, android.content.SharedPreferences, File) -> Unit) {
@@ -1121,7 +1132,10 @@ class LayoutProfileRegressionTest {
     }
 
     @Test fun legacyStateAndUndoMigrateAndNoOpKeepsUndo() = withStore { store, prefs, _ ->
-        assertTrue(prefs.edit().putString("order", """["$a","$b"]""").putString("undo", """["$b","$a"]""").commit())
+        val seededV2 = JSONObject()
+            .put("active", JSONObject().put("version", 3).put("order", JSONArray(listOf(a, b))))
+            .put("undo", JSONObject().put("version", 3).put("order", JSONArray(listOf(b, a))))
+        assertTrue(prefs.edit().putString(LayoutStore.PROFILE_V2, seededV2.toString()).commit())
         val previous = HomeProfile(listOf(a, b))
         assertEquals(previous, store.active())
         assertTrue(store.canUndo())
@@ -1373,85 +1387,68 @@ class LayoutProfileRegressionTest {
         assertFalse(LabelsDiff.compute(mapOf(netflixMain to "Movies"), mapOf("pkg:com.netflix.ninja" to "Movies"), installedIds, keys).changed)
     }
 
-    @Test fun v4PackageTargetsAndNewAppsRejectInvalidAndLowerVersions() {
-        val requireV4 = "Package targets and newApps require v4."
-        val lowerVersionCases = listOf(
-            """{"version":1,"order":["pkg:com.netflix.ninja"]}""",
-            """{"version":2,"order":["pkg:com.netflix.ninja"]}""",
-            """{"version":3,"order":["pkg:com.netflix.ninja"]}""",
-            """{"version":3,"order":[],"hidden":["pkg:com.netflix.ninja"]}""",
-            """{"version":3,"order":[],"shown":["pkg:com.netflix.ninja"]}""",
-            """{"version":3,"order":[],"labels":{"pkg:com.netflix.ninja":"Movies"}}""",
-            """{"version":1,"order":[],"newApps":{}}""",
-            """{"version":2,"order":[],"newApps":{"tv":"show"}}""",
-            """{"version":3,"order":[],"newApps":{"tv":"show","standard":"hide","position":"end"}}""",
-            """{"version":3,"order":[],"newApps":{"tv":"hide"}}""",
-        )
-        for (json in lowerVersionCases) {
-            val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
-            assertTrue(json, error is IllegalArgumentException)
-            assertEquals(json, requireV4, error?.message)
-        }
-
+    @Test fun v1PackageTargetsAndNewAppsRejectInvalidAndNonV1Versions() {
         val badVersions = listOf(
-            """{"version":0,"order":[]}""",
-            """{"version":5,"order":[]}""",
-            """{"version":"4","order":[]}""",
-            """{"version":4.5,"order":[]}""",
+            """{"version":0}""",
+            """{"version":2}""",
+            """{"version":3}""",
+            """{"version":4}""",
+            """{"version":"1"}""",
+            """{"version":1.5}""",
         )
         for (json in badVersions) {
             val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
             assertTrue(json, error is IllegalArgumentException)
-            assertEquals(json, "Expected profile version 1, 2, 3 or 4.", error?.message)
+            assertEquals(json, "Expected profile version 1.", error?.message)
         }
 
         val tooLongPkg = "pkg:" + "a".repeat(252)
-        val invalidV4 = listOf(
+        val invalidV1 = listOf(
             // Malformed pkg: targets across all four fields.
-            """{"version":4,"order":["pkg:"]}""",
-            """{"version":4,"order":["pkg:com..bad"]}""",
-            """{"version":4,"order":["pkg:1bad"]}""",
-            """{"version":4,"order":["pkg:com/Act"]}""",
-            """{"version":4,"order":["$tooLongPkg"]}""",
-            """{"version":4,"order":[],"hidden":["pkg:"]}""",
-            """{"version":4,"order":[],"shown":["pkg:com..bad"]}""",
-            """{"version":4,"order":[],"shown":["input:com.oem/.Hdmi1/HW1"]}""",
-            """{"version":4,"order":[],"labels":{"pkg:1bad":"Bad"}}""",
-            // Duplicate pkg: entries in the same list or labels object.
-            """{"version":4,"order":["pkg:com.a","pkg:com.a"]}""",
-            """{"version":4,"order":[],"hidden":["pkg:com.a","pkg:com.a"]}""",
-            """{"version":4,"order":[],"shown":["pkg:com.a","pkg:com.a"]}""",
-            """{"version":4,"order":[],"labels":{"pkg:com.a":"A","pkg:com.a":"B"}}""",
+            """{"version":1,"home":{"order":["pkg:"]}}""",
+            """{"version":1,"home":{"order":["pkg:com..bad"]}}""",
+            """{"version":1,"home":{"order":["pkg:1bad"]}}""",
+            """{"version":1,"home":{"order":["pkg:com/Act"]}}""",
+            """{"version":1,"home":{"order":["$tooLongPkg"]}}""",
+            """{"version":1,"home":{"hidden":["pkg:"]}}""",
+            """{"version":1,"home":{"shown":["pkg:com..bad"]}}""",
+            """{"version":1,"home":{"shown":["input:com.oem/.Hdmi1/HW1"]}}""",
+            """{"version":1,"items":{"pkg:1bad":{"label":"Bad"}}}""",
+            // Duplicate pkg: entries in the same list or items object.
+            """{"version":1,"home":{"order":["pkg:com.a","pkg:com.a"]}}""",
+            """{"version":1,"home":{"hidden":["pkg:com.a","pkg:com.a"]}}""",
+            """{"version":1,"home":{"shown":["pkg:com.a","pkg:com.a"]}}""",
+            """{"version":1,"items":{"pkg:com.a":{"label":"A"},"pkg:com.a":{"label":"B"}}}""",
             // Contradictory hidden/shown conflicts involving pkg: targets.
-            """{"version":4,"order":[],"hidden":["pkg:com.a"],"shown":["pkg:com.a"]}""",
-            """{"version":4,"order":[],"hidden":["pkg:com.a"],"shown":["com.a/com.a.Main"]}""",
-            """{"version":4,"order":[],"hidden":["com.a/com.a.Main"],"shown":["pkg:com.a"]}""",
+            """{"version":1,"home":{"hidden":["pkg:com.a"],"shown":["pkg:com.a"]}}""",
+            """{"version":1,"home":{"hidden":["pkg:com.a"],"shown":["com.a/com.a.Main"]}}""",
+            """{"version":1,"home":{"hidden":["com.a/com.a.Main"],"shown":["pkg:com.a"]}}""",
             // Malformed newApps objects, unknown or duplicate keys, and bad enum values.
-            """{"version":4,"order":[],"newApps":null}""",
-            """{"version":4,"order":[],"newApps":[]}""",
-            """{"version":4,"order":[],"newApps":"hide"}""",
-            """{"version":4,"order":[],"newApps":{"unknown":"show"}}""",
-            """{"version":4,"order":[],"newApps":{"tv":"show","tv":"hide"}}""",
-            """{"version":4,"order":[],"newApps":{"tv":"yes"}}""",
-            """{"version":4,"order":[],"newApps":{"tv":true}}""",
-            """{"version":4,"order":[],"newApps":{"standard":"always"}}""",
-            """{"version":4,"order":[],"newApps":{"standard":1}}""",
-            """{"version":4,"order":[],"newApps":{"position":"top"}}""",
-            """{"version":4,"order":[],"newApps":{"position":null}}""",
-            """{"version":4,"order":[],"unexpected":true}""",
+            """{"version":1,"home":{"newApps":null}}""",
+            """{"version":1,"home":{"newApps":[]}}""",
+            """{"version":1,"home":{"newApps":"hide"}}""",
+            """{"version":1,"home":{"newApps":{"unknown":"show"}}}""",
+            """{"version":1,"home":{"newApps":{"tv":"show","tv":"hide"}}}""",
+            """{"version":1,"home":{"newApps":{"tv":"yes"}}}""",
+            """{"version":1,"home":{"newApps":{"tv":true}}}""",
+            """{"version":1,"home":{"newApps":{"standard":"always"}}}""",
+            """{"version":1,"home":{"newApps":{"standard":1}}}""",
+            """{"version":1,"home":{"newApps":{"position":"top"}}}""",
+            """{"version":1,"home":{"newApps":{"position":null}}}""",
+            """{"version":1,"unexpected":true}""",
         )
-        for (json in invalidV4) {
+        for (json in invalidV1) {
             assertTrue(json, runCatching { LayoutProfile.read(json.byteInputStream()) }.isFailure)
         }
 
         // Non-contradictory exact + pkg: in the same list (exact wins; review notes shadow) and
-        // distinct exact components of the same package across hidden/shown remain valid in v4.
+        // distinct exact components of the same package across hidden/shown remain valid in v1.
         val shadowed = LayoutProfile.read(
-            """{"version":4,"order":["pkg:example.tv","$a"],"hidden":["pkg:com.x","com.x/com.x.A"],"shown":["com.y/com.y.B"],"labels":{"pkg:example.tv":"Pkg","$a":"Exact"}}""".byteInputStream(),
+            """{"version":1,"home":{"order":["pkg:example.tv","$a"],"hidden":["pkg:com.x","com.x/com.x.A"],"shown":["com.y/com.y.B"]},"items":{"pkg:example.tv":{"label":"Pkg"},"$a":{"label":"Exact"}}}""".byteInputStream(),
         )
         assertEquals(listOf("pkg:example.tv", a), shadowed.order)
         val distinctExact = LayoutProfile.read(
-            """{"version":4,"order":[],"hidden":["$a"],"shown":["$b"]}""".byteInputStream(),
+            """{"version":1,"home":{"hidden":["$a"],"shown":["$b"]}}""".byteInputStream(),
         )
         assertEquals(listOf(a), distinctExact.hidden)
         assertEquals(listOf(b), distinctExact.shown)
@@ -1535,33 +1532,18 @@ class LayoutProfileRegressionTest {
         }
     }
 
-    @Test fun fleetParserRejectsCredentialsLowerVersionsAndInvalidFields() {
-        val requireV4 = "Schema, meta and device overlays require v4."
-        val lowerVersionCases = listOf(
-            """{"version":1,"order":[],"${'$'}schema":"https://example.com/s.json"}""",
-            """{"version":2,"order":[],"meta":{"name":"home"}}""",
-            """{"version":3,"order":[],"${'$'}schema":"https://example.com/s.json"}""",
-            """{"version":3,"order":[],"meta":{"name":"home"}}""",
-            """{"version":3,"order":[],"meta":{}}""",
-            """{"version":3,"order":[],"devices":[]}""",
-        )
-        for (json in lowerVersionCases) {
-            val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
-            assertTrue(json, error is IllegalArgumentException)
-            assertEquals(json, requireV4, error?.message)
-        }
-
+    @Test fun fleetParserRejectsCredentialsAndInvalidFields() {
         val credMsg = "Credential fields are not allowed in profile files."
         val credentialCases = listOf(
-            """{"version":4,"order":[],"token":"ghp_abc"}""",
-            """{"version":3,"order":[],"PAT":"secret"}""",
-            """{"version":4,"order":[],"meta":{"Secret":"x"}}""",
-            """{"version":4,"order":[],"ambient":{"password":"x"}}""",
-            """{"version":4,"order":[],"newApps":{"apiKey":"x"}}""",
-            """{"version":4,"order":[],"panels":[{"id":"a","title":"A","template":"chips","source":"http://10.0.0.1/c","refreshSeconds":30,"API_KEY":"x"}]}""",
-            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"},"set":{},"Authorization":"x"}]}""",
-            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office","Bearer":"x"},"set":{}}]}""",
-            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"},"set":{"token":"x"}}]}""",
+            """{"version":1,"token":"ghp_abc"}""",
+            """{"version":1,"PAT":"secret"}""",
+            """{"version":1,"meta":{"Secret":"x"}}""",
+            """{"version":1,"screenRest":{"password":"x"}}""",
+            """{"version":1,"home":{"newApps":{"apiKey":"x"}}}""",
+            """{"version":1,"panels":[{"id":"a","title":"A","template":"chips","source":"http://10.0.0.1/c","refreshSeconds":30,"API_KEY":"x"}]}""",
+            """{"version":1,"devices":[{"id":"office","match":{"tvName":"office"},"set":{},"Authorization":"x"}]}""",
+            """{"version":1,"devices":[{"id":"office","match":{"tvName":"office","Bearer":"x"},"set":{}}]}""",
+            """{"version":1,"devices":[{"id":"office","match":{"tvName":"office"},"set":{"token":"x"}}]}""",
         )
         for (json in credentialCases) {
             val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
@@ -1573,84 +1555,102 @@ class LayoutProfileRegressionTest {
             """{"id":"tv-$i","match":{"tvName":"tv-$i"},"set":{}}"""
         }
         val invalidFleetCases = listOf(
-            """{"version":4,"order":[],"${'$'}schema":"http://example.com/s.json"}""",
-            """{"version":4,"order":[],"${'$'}schema":"https://user:pass@example.com/s.json"}""",
-            """{"version":4,"order":[],"${'$'}schema":123}""",
-            """{"version":4,"order":[],"meta":null}""",
-            """{"version":4,"order":[],"meta":{"unknown":"x"}}""",
-            """{"version":4,"order":[],"meta":{"name":"a","name":"b"}}""",
-            """{"version":4,"order":[],"meta":{"name":""}}""",
-            """{"version":4,"order":[],"meta":{"source":"https://user:pass@github.com/o/r"}}""",
-            """{"version":4,"order":[],"devices":null}""",
-            """{"version":4,"order":[],"devices":[$nineOverlays]}""",
-            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"}}]}""",
-            """{"version":4,"order":[],"devices":[{"id":"Bad_Id","match":{"tvName":"office"},"set":{}}]}""",
-            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"},"set":{}},{"id":"office","match":{"deviceCodename":"lushan"},"set":{}}]}""",
-            """{"version":4,"order":[],"devices":[{"id":"office","match":{},"set":{}}]}""",
-            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"Bad_Name"},"set":{}}]}""",
-            """{"version":4,"order":[],"devices":[{"id":"office","match":{"deviceCodename":"  "},"set":{}}]}""",
-            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"},"set":{"version":4}}]}""",
-            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"},"set":{"theme":"spruce-night"}}]}""",
-            """{"version":4,"order":[],"devices":[{"id":"office","match":{"tvName":"office"},"set":{"hidden":["pkg:com.a"],"shown":["com.a/com.a.Main"]}}]}""",
+            """{"version":1,"${'$'}schema":"http://example.com/s.json"}""",
+            """{"version":1,"${'$'}schema":"https://user:pass@example.com/s.json"}""",
+            """{"version":1,"${'$'}schema":123}""",
+            """{"version":1,"meta":null}""",
+            """{"version":1,"meta":{"unknown":"x"}}""",
+            """{"version":1,"meta":{"name":"a","name":"b"}}""",
+            """{"version":1,"meta":{"name":""}}""",
+            """{"version":1,"meta":{"source":"https://user:pass@github.com/o/r"}}""",
+            """{"version":1,"devices":null}""",
+            """{"version":1,"devices":[$nineOverlays]}""",
+            """{"version":1,"devices":[{"id":"office","match":{"tvName":"office"}}]}""",
+            """{"version":1,"devices":[{"id":"Bad_Id","match":{"tvName":"office"},"set":{}}]}""",
+            """{"version":1,"devices":[{"id":"office","match":{"tvName":"office"},"set":{}},{"id":"office","match":{"deviceCodename":"lushan"},"set":{}}]}""",
+            """{"version":1,"devices":[{"id":"office","match":{},"set":{}}]}""",
+            """{"version":1,"devices":[{"id":"office","match":{"tvName":"Bad_Name"},"set":{}}]}""",
+            """{"version":1,"devices":[{"id":"office","match":{"deviceCodename":"  "},"set":{}}]}""",
+            """{"version":1,"devices":[{"id":"office","match":{"tvName":"office"},"set":{"version":1}}]}""",
+            """{"version":1,"devices":[{"id":"office","match":{"tvName":"office"},"set":{"appearance":{"theme":"spruce-night"}}}]}""",
+            """{"version":1,"devices":[{"id":"office","match":{"tvName":"office"},"set":{"home":{"hidden":["pkg:com.a"],"shown":["com.a/com.a.Main"]}}}]}""",
         )
         for (json in invalidFleetCases) {
             assertTrue(json, runCatching { LayoutProfile.read(json.byteInputStream()) }.isFailure)
         }
     }
 
-    @Test fun profilesV2MigratesToV3AndMirrorsResolvedV2ForRollback() = withIsolatedFleetStore("lushan") { store, _, layoutPrefs, _ ->
+    @Test fun profilesV2MigratesToV4AndCleansUpLegacyKeys() = withIsolatedFleetStore("lushan") { store, _, layoutPrefs, _ ->
         val activeV2 = HomeProfile(order = listOf(a, b), appearance = daylight)
         val undoV2 = HomeProfile(order = listOf(b, a), appearance = HomeAppearance(HomeTheme.GLADE))
         val seededV2 = JSONObject()
-            .put("active", LayoutProfile.document(activeV2))
-            .put("undo", LayoutProfile.document(undoV2))
-        assertTrue(layoutPrefs.edit().putString("profiles_v2", seededV2.toString()).commit())
-        assertFalse(layoutPrefs.contains("profiles_v3"))
+            .put(
+                "active",
+                JSONObject()
+                    .put("version", 3)
+                    .put("order", JSONArray(listOf(a, b)))
+                    .put("theme", "hearth")
+                    .put("colorMode", "light")
+                    .put("layout", "list"),
+            )
+            .put(
+                "undo",
+                JSONObject()
+                    .put("version", 3)
+                    .put("order", JSONArray(listOf(b, a)))
+                    .put("theme", "glade"),
+            )
+        assertTrue(layoutPrefs.edit().putString(LayoutStore.PROFILE_V2, seededV2.toString()).commit())
+        assertFalse(layoutPrefs.contains(LayoutStore.PROFILE_V4))
 
-        // First read migrates profiles_v2 -> profiles_v3 one-way with empty overrides.
+        // First read migrates profiles_v2 -> profiles_v4 one-way with empty overrides and cleans up legacy key.
         val state = store.state()
         assertEquals(activeV2, state.active)
         assertEquals(undoV2, state.undo)
         assertEquals(ProfilePatch.EMPTY, state.activeSlot.override)
         assertEquals(ProfilePatch.EMPTY, state.undoEntry?.slot?.override)
-        assertTrue(layoutPrefs.contains("profiles_v3"))
+        assertTrue(layoutPrefs.contains(LayoutStore.PROFILE_V4))
+        assertFalse(layoutPrefs.contains(LayoutStore.PROFILE_V2))
 
-        val v3Stored = JSONObject(requireNotNull(layoutPrefs.getString("profiles_v3", null)))
-        assertEquals(0, v3Stored.getJSONObject("active").getJSONObject("override").length())
-        assertEquals(0, v3Stored.getJSONObject("undo").getJSONObject("override").length())
+        val v4Stored = JSONObject(requireNotNull(layoutPrefs.getString(LayoutStore.PROFILE_V4, null)))
+        assertEquals(0, v4Stored.getJSONObject("active").getJSONObject("override").length())
+        assertEquals(0, v4Stored.getJSONObject("undo").getJSONObject("override").length())
 
-        // Undo restores the migrated undo snapshot and keeps mirroring profiles_v2.
+        // Undo restores the migrated undo snapshot and updates profiles_v4 cleanly.
         assertTrue(store.undo())
         assertEquals(undoV2, store.active())
         assertFalse(store.canUndo())
-        val mirroredV2 = JSONObject(requireNotNull(layoutPrefs.getString("profiles_v2", null)))
-        assertEquals(undoV2, LayoutProfile.readStored(mirroredV2.getJSONObject("active")))
-        assertFalse(mirroredV2.has("undo"))
+        val afterUndoV4 = JSONObject(requireNotNull(layoutPrefs.getString(LayoutStore.PROFILE_V4, null)))
+        assertEquals(undoV2, LayoutProfile.readStored(afterUndoV4.getJSONObject("active").getJSONObject("document")))
+        assertFalse(afterUndoV4.has("undo"))
     }
 
     @Test fun fleetOverlaysEagerFoldExportUndoAndTvNameLifecycleWorkEndToEnd() = withIsolatedFleetStore("lushan") { store, identityPrefs, layoutPrefs, setupPrefs ->
         val hdmi1 = "input:com.oem/.Hdmi1/HW1"
         val hdmi2 = "input:com.oem/.Hdmi2/HW2"
-        val schema = "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json"
+        val schema = "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json"
         val fleetJson = """
             {
               "${'$'}schema": "$schema",
-              "version": 4,
+              "version": 1,
               "meta": {
                 "name": "fernandez-household",
                 "revision": "2026-12-18.1",
                 "source": "https://github.com/georgebuilds/home-config"
               },
-              "order": ["pkg:com.netflix.ninja", "$a", "$hdmi1"],
-              "labels": {
-                "$hdmi1": "Console",
-                "$hdmi2": "Switch"
+              "home": {
+                "order": ["pkg:com.netflix.ninja", "$a", "$hdmi1"]
               },
-              "theme": "lumen",
-              "colorMode": "dark",
-              "layout": "grid",
-              "railPosition": "left",
-              "panels": [],
+              "items": {
+                "$hdmi1": { "label": "Console" },
+                "$hdmi2": { "label": "Switch" }
+              },
+              "appearance": {
+                "theme": "lumen",
+                "colorMode": "dark",
+                "layout": "grid",
+                "railPosition": "left"
+              },
               "devices": [
                 {
                   "id": "office",
@@ -1659,13 +1659,17 @@ class LayoutProfileRegressionTest {
                     "deviceCodename": "lushan"
                   },
                   "set": {
-                    "theme": "hearth",
-                    "layout": "list",
-                    "labels": {
-                      "$hdmi1": "Office HDMI"
+                    "home": {
+                      "shown": []
                     },
-                    "panelPlacement": "top",
-                    "shown": []
+                    "items": {
+                      "$hdmi1": { "label": "Office HDMI" }
+                    },
+                    "appearance": {
+                      "theme": "hearth",
+                      "layout": "list",
+                      "panelPlacement": "top"
+                    }
                   }
                 },
                 {
@@ -1674,8 +1678,10 @@ class LayoutProfileRegressionTest {
                     "deviceCodename": "keoneae"
                   },
                   "set": {
-                    "theme": "glade",
-                    "ambient": {
+                    "appearance": {
+                      "theme": "glade"
+                    },
+                    "screenRest": {
                       "idleMinutes": 10,
                       "showClock": true,
                       "showPanels": false
@@ -1698,17 +1704,14 @@ class LayoutProfileRegressionTest {
         assertEquals(mapOf(hdmi1 to "Console", hdmi2 to "Switch"), store.active().labels)
 
         // Changing tvName to "office" via applyTvName matches the office overlay (name + codename),
-        // stores tvName only in home_setup prefs, mirrors effective profile to profiles_v2, and arms Undo.
+        // stores tvName only in home_setup prefs, persists profiles_v4, and arms Undo.
         assertEquals(LayoutStore.Result.SAVED, store.applyTvName(store.active(), null, "office"))
         assertEquals("office", identityPrefs.tvName())
         assertEquals("office", setupPrefs.getString(DeviceIdentityPrefs.KEY_TV_NAME, null))
         assertEquals(HomeTheme.HEARTH, store.active().appearance.theme)
         assertEquals(HomeLayout.LIST, store.active().appearance.layout)
         assertEquals(mapOf(hdmi1 to "Office HDMI", hdmi2 to "Switch"), store.active().labels)
-        val mirroredOfficeV2 = LayoutProfile.readStored(
-            JSONObject(requireNotNull(layoutPrefs.getString("profiles_v2", null))).getJSONObject("active"),
-        )
-        assertEquals(store.active(), mirroredOfficeV2)
+        assertTrue(layoutPrefs.contains(LayoutStore.PROFILE_V4))
 
         // Undo after tvName change restores previous tvName (null) and previous effective layout.
         assertTrue(store.undo())

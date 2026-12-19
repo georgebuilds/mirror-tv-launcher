@@ -336,6 +336,8 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 val cacheKey = ThumbnailCache.cacheKeyFor(thumbnailSpec.source, syncSourceIdentity)
                 val customImg = ImageView(context).apply {
                     scaleType = if (thumbnailSpec.fit == ThumbnailFit.CONTAIN) {
+                        val pad = dp(8)
+                        setPadding(pad, pad, pad, pad)
                         ImageView.ScaleType.FIT_CENTER
                     } else {
                         ImageView.ScaleType.CENTER_CROP

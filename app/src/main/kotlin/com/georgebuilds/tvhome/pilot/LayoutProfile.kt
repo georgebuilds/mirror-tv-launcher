@@ -515,7 +515,7 @@ internal object LayoutProfile {
                 showLabels = tilesObj?.optBoolean("showLabels", true) ?: true,
             ),
         )
-        val panels = document.optJSONArray("panels")?.let { JsonReader(it.toString().reader()).use(PanelJson::panels) }.orEmpty()
+        val panels = document.optJSONArray("panels")?.let(PanelJson::readStoredPanels).orEmpty()
         val screenRest = document.optJSONObject("screenRest")?.let(::readStoredScreenRest) ?: AmbientConfig.DEFAULT
         val schedule = document.optJSONArray("schedule")?.let(::readStoredSchedule).orEmpty()
         return HomeProfile(
@@ -566,7 +566,7 @@ internal object LayoutProfile {
 
         val appObj = obj.optJSONObject("appearance")
         val tilesObj = appObj?.optJSONObject("tiles")
-        val panels = obj.optJSONArray("panels")?.let { JsonReader(it.toString().reader()).use(PanelJson::panels) }
+        val panels = obj.optJSONArray("panels")?.let(PanelJson::readStoredPanels)
         val screenRest = obj.optJSONObject("screenRest")?.let(::readStoredScreenRestPatch)?.takeUnless { it.isEmpty }
         val schedule = obj.optJSONArray("schedule")?.let(::readStoredSchedule)
 

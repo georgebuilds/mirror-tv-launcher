@@ -40,6 +40,10 @@ internal class ThumbnailFetcher internal constructor(
         val failed: Int,
     )
 
+    private val coordinator = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "mirror-thumb-coord").apply { isDaemon = true }
+    }
+
     private val pool = Executors.newFixedThreadPool(MAX_CONCURRENT) { runnable ->
         Thread(runnable, "mirror-thumb-fetch").apply { isDaemon = true }
     }
@@ -54,11 +58,18 @@ internal class ThumbnailFetcher internal constructor(
         undoProfile: HomeProfile?,
         syncSource: SyncSource?,
         secretCopy: SyncSecret?,
+        cacheSyncId: String? = syncSource?.identity(),
         onAnyUpdated: () -> Unit = {},
     ) {
-        pool.execute {
+        coordinator.execute {
             try {
-                val summary = fetchBlocking(profile, undoProfile, syncSource, secretCopy)
+                val summary = fetchBlocking(
+                    profile = profile,
+                    undoProfile = undoProfile,
+                    syncSource = syncSource,
+                    secret = secretCopy,
+                    cacheSyncId = cacheSyncId,
+                )
                 if (summary.fetched > 0) {
                     onAnyUpdated()
                 }
@@ -74,8 +85,9 @@ internal class ThumbnailFetcher internal constructor(
         undoProfile: HomeProfile?,
         syncSource: SyncSource?,
         secret: SyncSecret?,
+        cacheSyncId: String? = syncSource?.identity(),
     ): FetchSummary {
-        val syncId = syncSource?.identity()
+        val syncId = cacheSyncId ?: syncSource?.identity()
         val uniqueSources = profile.thumbnails.values
             .map { it.source }
             .distinct()
@@ -139,8 +151,8 @@ internal class ThumbnailFetcher internal constructor(
         val parsed = ThumbnailRules.parseSource(rawSource) ?: return AssetOutcome.SKIPPED
         val cacheKey = ThumbnailCache.cacheKeyFor(rawSource, syncId)
         val existingMeta = cache.metaFor(cacheKey)
-        val hasCachedBytes = cache.readBytes(cacheKey) != null
-        val validators = if (hasCachedBytes && existingMeta != null) {
+        val hasCachedFile = existingMeta != null && cache.hasCachedFile(cacheKey)
+        val validators = if (hasCachedFile) {
             Validators(etag = existingMeta.etag, blobId = existingMeta.blobId)
         } else {
             Validators()

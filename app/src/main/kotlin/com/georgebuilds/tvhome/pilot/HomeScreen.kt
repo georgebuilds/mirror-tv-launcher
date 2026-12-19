@@ -48,6 +48,8 @@ import com.georgebuilds.tvhome.core.KeyDisposition
 import com.georgebuilds.tvhome.core.NativeSetupTarget
 import com.georgebuilds.tvhome.core.ResolvedKeys
 import com.georgebuilds.tvhome.core.ScheduleEvaluation
+import com.georgebuilds.tvhome.core.ThumbnailRules
+import com.georgebuilds.tvhome.core.ThumbnailSource
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -86,6 +88,7 @@ class HomeScreen : Activity() {
         val hideHomeSetup: Boolean,
         val syncRailHint: String?,
         val syncSourceIdentity: String?,
+        val hasMissingThumbnails: Boolean,
     )
 
     private lateinit var home: HomeView
@@ -612,32 +615,32 @@ class HomeScreen : Activity() {
         }
         if (from == to) return
         val isMove = beforeMove != null
-        if (isMove) {
-            val currentSections = movingSections
-            if (currentSections != null) {
-                val movedSections = HomeSections.moveVisibleItem(
-                    sections = currentSections,
-                    visibleKeys = apps.map { it.key },
-                    pages = pageLayout.pages,
-                    fromIndex = from,
-                    toIndex = to,
-                    keys = installedKeys,
-                )
-                movingSections = movedSections
-                rebuildPages(active.copy(order = emptyList(), sections = movedSections), apps)
-            } else {
-                val reordered = apps.toMutableList().apply { add(to, removeAt(from)) }
-                rebuildPages(active, reordered)
-            }
+        val landed = if (isMove) {
+            val step = applyHomeMoveStep(
+                active = active,
+                apps = apps,
+                pageLayout = pageLayout,
+                movingSections = movingSections,
+                installedKeys = installedKeys,
+                from = from,
+                to = to,
+                keyOf = Target::key,
+            )
+            movingSections = step.movingSections
+            pageLayout = step.pageLayout
+            apps = step.pageLayout.visibleItems
+            step.landedIndex
+        } else {
+            to
         }
-        if (!isSetupCardIndex(from) && isSetupCardIndex(to)) {
+        if (!isSetupCardIndex(from) && isSetupCardIndex(landed)) {
             cardOrigin = FocusAnchor(keyAt(from) ?: SETTINGS_KEY, resolvedLastApp())
         }
-        remember(to)
-        val targetPage = if (to >= 0) HomeSections.pageIndexOf(pageLayout.pages, to) else page
-        if (isMove || (to >= 0 && targetPage != page)) show(to)
+        remember(landed)
+        val targetPage = if (landed >= 0) HomeSections.pageIndexOf(pageLayout.pages, landed) else page
+        if (isMove || (landed >= 0 && targetPage != page)) show(landed)
         else {
-            home.select(to)
+            home.select(landed)
             syncBackHandler()
         }
     }
@@ -1252,6 +1255,13 @@ class HomeScreen : Activity() {
                         syncSnapshot.status.state == SyncStatusState.INVALID -> getString(R.string.home_rail_sync_attention)
                     else -> null
                 }
+                val syncSourceIdentity = syncSnapshot.config.source?.identity()
+                val hasMissingThumbnails = hasMissingRemoteThumbnails(
+                    profile = scope.profile,
+                    syncSourceIdentity = syncSourceIdentity,
+                    syncEnabled = syncSnapshot.config.enabled,
+                    cache = thumbCache,
+                )
                 RefreshPayload(
                     scope = scope,
                     installed = installed,
@@ -1261,7 +1271,8 @@ class HomeScreen : Activity() {
                     alternateSnapshot = alternateSnapshot,
                     hideHomeSetup = storedHidden,
                     syncRailHint = railHint,
-                    syncSourceIdentity = syncSnapshot.config.source?.identity(),
+                    syncSourceIdentity = syncSourceIdentity,
+                    hasMissingThumbnails = hasMissingThumbnails,
                 )
             }
             runOnUiThread {
@@ -1286,12 +1297,8 @@ class HomeScreen : Activity() {
                         )
                         if (startIdx != null) remember(startIdx)
                     }
-                    if (active.thumbnails.isNotEmpty()) {
-                        val anyMissing = active.thumbnails.values.any { spec ->
-                            val cacheKey = ThumbnailCache.cacheKeyFor(spec.source, activeSyncSourceId)
-                            thumbCache.metaFor(cacheKey) == null && !spec.source.startsWith("local:")
-                        }
-                        if (anyMissing) syncCoordinator.prefetchThumbnailsForCurrentState()
+                    if (payload.hasMissingThumbnails) {
+                        syncCoordinator.prefetchThumbnailsForCurrentState()
                     }
                     message = when (HomeEmptyState.of(installedApps.size, apps.size)) {
                         HomeEmptyState.NO_APPS_INSTALLED -> R.string.home_empty
@@ -1492,5 +1499,77 @@ class HomeScreen : Activity() {
         const val STATE_MANUAL_PROMPT = "manualPromptRequested"
         const val STATE_PENDING_HOME_SETTINGS_RETURN = "pendingHomeSettingsReturnCheck"
         const val STATE_PENDING_ACTION = "pendingAction"
+    }
+}
+
+internal data class HomeMoveStepResult<T>(
+    val pageLayout: HomePageLayout<T>,
+    val movingSections: List<HomeSection>?,
+    val landedIndex: Int,
+)
+
+internal fun <T> applyHomeMoveStep(
+    active: HomeProfile,
+    apps: List<T>,
+    pageLayout: HomePageLayout<T>,
+    movingSections: List<HomeSection>?,
+    installedKeys: ResolvedKeys,
+    from: Int,
+    to: Int,
+    keyOf: (T) -> String,
+): HomeMoveStepResult<T> {
+    val movedKey = apps.getOrNull(from)?.let(keyOf)
+    val nextSections: List<HomeSection>?
+    val nextLayout: HomePageLayout<T>
+    if (movingSections != null) {
+        val movedSections = HomeSections.moveVisibleItem(
+            sections = movingSections,
+            visibleKeys = apps.map(keyOf),
+            pages = pageLayout.pages,
+            fromIndex = from,
+            toIndex = to,
+            keys = installedKeys,
+        )
+        nextSections = movedSections
+        nextLayout = HomeSections.buildPages(
+            active.copy(order = emptyList(), sections = movedSections),
+            apps,
+            keyOf,
+            installedKeys,
+        )
+    } else {
+        val reordered = apps.toMutableList().apply { add(to, removeAt(from)) }
+        nextSections = null
+        nextLayout = HomePageLayout(reordered, HomeSections.flatPages(reordered.size), emptyMap())
+    }
+    val nextVisible = nextLayout.visibleItems
+    val landed = if (movedKey != null) {
+        nextVisible.indexOfFirst { keyOf(it) == movedKey }.takeIf { it >= 0 }
+            ?: if (nextVisible.isEmpty()) to else to.coerceIn(0, nextVisible.lastIndex)
+    } else {
+        to
+    }
+    return HomeMoveStepResult(nextLayout, nextSections, landed)
+}
+
+internal fun hasMissingRemoteThumbnails(
+    profile: HomeProfile,
+    syncSourceIdentity: String?,
+    syncEnabled: Boolean,
+    cache: ThumbnailCache,
+): Boolean {
+    if (profile.thumbnails.isEmpty()) return false
+    return profile.thumbnails.values.any { spec ->
+        val parsed = ThumbnailRules.parseSource(spec.source) ?: return@any false
+        when (parsed) {
+            is ThumbnailSource.LocalAsset -> false
+            is ThumbnailSource.RepoAsset -> {
+                if (!syncEnabled || syncSourceIdentity == null) return@any false
+                !cache.hasCachedFile(ThumbnailCache.cacheKeyFor(spec.source, syncSourceIdentity))
+            }
+            is ThumbnailSource.LanUrl -> {
+                !cache.hasCachedFile(ThumbnailCache.cacheKeyFor(spec.source, syncSourceIdentity))
+            }
+        }
     }
 }

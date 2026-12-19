@@ -46,17 +46,17 @@
 
   const RADII = {
     sharp: { outer: "0px", inner: "0px" },
-    subtle: { outer: "6px", inner: "3px" },
-    rounded: { outer: "12px", inner: "8px" },
-    soft: { outer: "18px", inner: "13px" },
-    large: { outer: "24px", inner: "19px" }
+    subtle: { outer: "4px", inner: "2px" },
+    rounded: { outer: "8px", inner: "5px" },
+    soft: { outer: "14px", inner: "10px" },
+    large: { outer: "20px", inner: "15px" }
   };
 
   const SHADOWS = {
     none: { rest: "none", focus: "none" },
     subtle: { rest: "0 2px 6px rgba(0,0,0,0.22)", focus: "0 6px 14px rgba(0,0,0,0.34)" },
-    medium: { rest: "0 5px 12px rgba(0,0,0,0.3)", focus: "0 11px 22px rgba(0,0,0,0.44)" },
-    deep: { rest: "0 9px 20px rgba(0,0,0,0.4)", focus: "0 16px 32px rgba(0,0,0,0.56)" }
+    medium: { rest: "0 4px 10px rgba(0,0,0,0.3)", focus: "0 10px 20px rgba(0,0,0,0.44)" },
+    deep: { rest: "0 8px 16px rgba(0,0,0,0.4)", focus: "0 16px 32px rgba(0,0,0,0.56)" }
   };
 
   const FONTS = {

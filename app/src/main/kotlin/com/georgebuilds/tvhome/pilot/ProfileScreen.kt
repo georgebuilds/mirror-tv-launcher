@@ -58,6 +58,8 @@ import com.georgebuilds.tvhome.core.ResolvedKeys
 import com.georgebuilds.tvhome.core.SessionUndo
 import com.georgebuilds.tvhome.core.ShownAppsDiff
 import com.georgebuilds.tvhome.core.TargetId
+import com.georgebuilds.tvhome.core.ThumbnailRules
+import com.georgebuilds.tvhome.core.ThumbnailSource
 import com.georgebuilds.tvhome.core.TileCornerRadius
 import com.georgebuilds.tvhome.core.TileShadow
 import com.georgebuilds.tvhome.core.WebThemeTokens
@@ -1822,7 +1824,16 @@ class ProfileScreen : Activity() {
             },
             uploadThumbnail = { bytes ->
                 val webp = ThumbnailDecoder.normalizeToWebp(bytes)
-                ThumbnailCache.get(this).putLocal(webp)
+                val state = runCatching { store.state() }.getOrNull()
+                val pinnedLocalIds = buildSet {
+                    state?.active?.thumbnails?.values?.forEach { spec ->
+                        (ThumbnailRules.parseSource(spec.source) as? ThumbnailSource.LocalAsset)?.let { add(it.id) }
+                    }
+                    state?.undo?.thumbnails?.values?.forEach { spec ->
+                        (ThumbnailRules.parseSource(spec.source) as? ThumbnailSource.LocalAsset)?.let { add(it.id) }
+                    }
+                }
+                ThumbnailCache.get(this).putLocal(webp, pinnedLocalIds)
             },
             readThumbnail = { id ->
                 ThumbnailCache.get(this).readLocal(id)
@@ -1866,15 +1877,25 @@ class ProfileScreen : Activity() {
         val proposed = FleetProfile.apply(remoteResolved, pruned)
         val proposedKeys = proposed.resolvedKeys(catalog)
         val orderedAfter = catalog.relabelFor(proposed, proposedKeys).orderedBy(proposed, proposedKeys)
-        val beforeVisible = orderedBefore.filter { current.isOnHome(it, keys) }
-        val afterVisible = orderedAfter.filter { proposed.isOnHome(it, proposedKeys) }
+        val beforeVisible = HomeSections.buildPages(
+            current,
+            orderedBefore.filter { current.isOnHome(it, keys) },
+            Target::key,
+            keys,
+        ).visibleItems
+        val afterVisible = HomeSections.buildPages(
+            proposed,
+            orderedAfter.filter { proposed.isOnHome(it, proposedKeys) },
+            Target::key,
+            proposedKeys,
+        ).visibleItems
         val installedSet = installedIds.toSet()
         val candidate = Proposal(
             current = current,
             proposed = proposed,
             before = beforeVisible,
             after = afterVisible,
-            unavailable = proposed.order.filter { proposedKeys.canonical(it) !in installedSet },
+            unavailable = orderedTargetsOf(proposed).distinct().filter { proposedKeys.canonical(it) !in installedSet },
             installed = orderedBefore,
             keys = proposedKeys,
             hiddenDiff = HiddenAppsDiff.compute(
@@ -2168,11 +2189,11 @@ class ProfileScreen : Activity() {
                 proposed = FleetProfile.resolve(proposedDocument, currentId)
                 fleetHeader = FleetProfile.reviewHeader(currentDoc, proposedDocument, currentId)
                 if (proposedDocument.devices.isNotEmpty()) {
-                    orderForUnavailable = proposed.order
+                    orderForUnavailable = orderedTargetsOf(proposed)
                     hiddenOrder = proposed.hidden.toList()
                     shownOrder = proposed.shown.toList()
                 } else {
-                    orderForUnavailable = target.imported.order
+                    orderForUnavailable = orderedTargetsOf(target.imported)
                     hiddenOrder = target.imported.hidden
                     shownOrder = target.imported.shown
                 }
@@ -2193,7 +2214,7 @@ class ProfileScreen : Activity() {
                 val newLabel = target.newTvName ?: getString(R.string.profile_this_tv_unset)
                 fleetHeader = listOf("This TV name: $oldLabel -> $newLabel") +
                     FleetProfile.reviewHeader(currentDoc, currentDoc, nextIdentity)
-                orderForUnavailable = proposed.order
+                orderForUnavailable = orderedTargetsOf(proposed)
                 hiddenOrder = proposed.hidden.toList()
                 shownOrder = proposed.shown.toList()
             }
@@ -2235,7 +2256,7 @@ class ProfileScreen : Activity() {
                         StageReason.CONFLICTING_OVERRIDES, StageReason.REVIEW_MODE -> Unit
                     }
                 }
-                orderForUnavailable = proposed.order
+                orderForUnavailable = orderedTargetsOf(proposed)
                 hiddenOrder = proposed.hidden.toList()
                 shownOrder = proposed.shown.toList()
             }
@@ -2279,7 +2300,7 @@ class ProfileScreen : Activity() {
                         }
                     }
                 }
-                orderForUnavailable = proposed.order
+                orderForUnavailable = orderedTargetsOf(proposed)
                 hiddenOrder = proposed.hidden.toList()
                 shownOrder = proposed.shown.toList()
             }
@@ -2287,15 +2308,25 @@ class ProfileScreen : Activity() {
         val proposedKeys = proposed.resolvedKeys(catalog)
         val catalogAfter = catalog.relabelFor(proposed, proposedKeys)
         val orderedAfter = catalogAfter.orderedBy(proposed, proposedKeys)
-        val beforeVisible = orderedBefore.filter { current.isOnHome(it, keys) }
-        val afterVisible = orderedAfter.filter { proposed.isOnHome(it, proposedKeys) }
+        val beforeVisible = HomeSections.buildPages(
+            current,
+            orderedBefore.filter { current.isOnHome(it, keys) },
+            Target::key,
+            keys,
+        ).visibleItems
+        val afterVisible = HomeSections.buildPages(
+            proposed,
+            orderedAfter.filter { proposed.isOnHome(it, proposedKeys) },
+            Target::key,
+            proposedKeys,
+        ).visibleItems
         val installedSet = installedIds.toSet()
         return Proposal(
             current = current,
             proposed = proposed,
             before = beforeVisible,
             after = afterVisible,
-            unavailable = orderForUnavailable.filter { proposedKeys.canonical(it) !in installedSet },
+            unavailable = orderForUnavailable.distinct().filter { proposedKeys.canonical(it) !in installedSet },
             installed = orderedBefore,
             keys = proposedKeys,
             hiddenDiff = HiddenAppsDiff.compute(
@@ -2503,7 +2534,7 @@ class ProfileScreen : Activity() {
                     // The application context keeps the message up after this screen closes onto Home.
                     Toast.makeText(applicationContext, R.string.profile_applied_from_phone, Toast.LENGTH_LONG).show()
                 }
-                if (latest.proposed.panels.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 37 &&
+                if (latest.proposed.usesLocalNetwork() && android.os.Build.VERSION.SDK_INT >= 37 &&
                     checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     syncSession(state)
                     renderMenu()
@@ -2565,7 +2596,7 @@ class ProfileScreen : Activity() {
                     focusedRowId = ROW_SYNC_NOW
                     renderMenu()
                     status.setText(R.string.profile_sync_dismissed)
-                } else if (state.active.panels.isNotEmpty() && Build.VERSION.SDK_INT >= 37 &&
+                } else if (state.active.usesLocalNetwork() && Build.VERSION.SDK_INT >= 37 &&
                     checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
                 ) {
                     renderMenu()
@@ -2682,7 +2713,7 @@ class ProfileScreen : Activity() {
                 syncCoordinator.onConfigChanged()
                 val needsLanPerm = Build.VERSION.SDK_INT >= 37 &&
                     checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED &&
-                    (state.active.panels.isNotEmpty() || ProfileSyncCoordinator.requiresLocalNetworkPermission(target.pending.source))
+                    (state.active.usesLocalNetwork() || ProfileSyncCoordinator.requiresLocalNetworkPermission(target.pending.source))
                 if (target.fetchedImport != null) {
                     Toast.makeText(applicationContext, R.string.profile_sync_connect_applied, Toast.LENGTH_LONG).show()
                     if (needsLanPerm) {
@@ -2904,3 +2935,12 @@ class ProfileScreen : Activity() {
         private const val ROW_DEFAULT_HOME = "default_home"
     }
 }
+
+internal fun orderedTargetsOf(profile: HomeProfile): List<String> =
+    if (profile.sections.isNotEmpty()) profile.sections.flatMap { it.items } else profile.order
+
+internal fun orderedTargetsOf(imported: ProfileImport): List<String> =
+    if (imported.sections.isNotEmpty()) imported.sections.flatMap { it.items } else imported.order
+
+internal fun HomeProfile.usesLocalNetwork(): Boolean =
+    panels.isNotEmpty() || thumbnails.values.any { ThumbnailRules.isLanThumbnailUrl(it.source) }

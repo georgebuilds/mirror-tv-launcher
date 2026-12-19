@@ -330,9 +330,9 @@ class LanTransferRegressionTest {
 
             // 5. Malformed JSON payloads return 400 and keep the session open for retry.
             for (badJson in listOf(
-                """{"version":5,"order":[]}""",
-                """{"version":2,"order":["example.tv/example.tv.First","example.tv/example.tv.First"]}""",
-                """{"ver\sion":1,"order":[]}""",
+                """{"version":2,"home":{"order":[]}}""",
+                """{"version":1,"home":{"order":["example.tv/example.tv.First","example.tv/example.tv.First"]}}""",
+                """{"ver\sion":1,"home":{"order":[]}}""",
             )) {
                 val (errStatus, errPair) = httpPost(
                     "$base/profile.json",
@@ -347,8 +347,8 @@ class LanTransferRegressionTest {
                 assertNotNull(listener.validationError.get())
             }
 
-            // 6. Valid POST triggers handoff (preserving v3 hidden field) and closes the listening socket immediately.
-            val editedJson = """{"version":3,"theme":"hearth","colorMode":"light","layout":"list","order":["example.tv/example.tv.Second","example.tv/example.tv.First"],"hidden":["example.tv/example.tv.First"]}"""
+            // 6. Valid POST triggers handoff (preserving unified v1 home.hidden field) and closes the listening socket immediately.
+            val editedJson = """{"version":1,"home":{"order":["example.tv/example.tv.Second","example.tv/example.tv.First"],"hidden":["example.tv/example.tv.First"]},"appearance":{"theme":"hearth","colorMode":"light","layout":"list"}}"""
             val (okStatus, okPair) = httpPost(
                 "$base/t/${creds.token}/profile.json",
                 editedJson,
@@ -394,7 +394,7 @@ class LanTransferRegressionTest {
         val pool = Executors.newFixedThreadPool(2)
         try {
             val url = "http://127.0.0.1:${server.port}/t/${creds.token}/profile.json"
-            val payload = """{"version":3,"theme":"glade","colorMode":"dark","layout":"grid","order":[]}"""
+            val payload = """{"version":1,"home":{"order":[]},"appearance":{"theme":"glade","colorMode":"dark","layout":"grid"}}"""
             val f1 = pool.submit<Int> { httpPost(url, payload, "application/json").first }
             val f2 = pool.submit<Int> { httpPost(url, payload, "application/json").first }
 
@@ -477,7 +477,7 @@ class LanTransferRegressionTest {
             parsed
         }
         try {
-            val payload = """{"version":3,"theme":"hearth","colorMode":"light","layout":"list","order":[]}"""
+            val payload = """{"version":1,"home":{"order":[]},"appearance":{"theme":"hearth","colorMode":"light","layout":"list"}}"""
             val raw = "POST /t/${creds.token}/profile.json HTTP/1.1\r\n" +
                 "Host: 127.0.0.1:${handoffServer.port}\r\n" +
                 "Content-Type: application/json\r\n" +
@@ -620,7 +620,7 @@ class LanTransferRegressionTest {
             val raw = bytes.toString(Charsets.UTF_8)
             bothParsing.countDown()
             assertTrue(bothParsing.await(5, TimeUnit.SECONDS))
-            if ("\"version\":5" in raw) {
+            if ("\"version\":2" in raw) {
                 assertTrue(allowInvalidThrow.await(5, TimeUnit.SECONDS))
             }
             LayoutProfile.read(ByteArrayInputStream(bytes))
@@ -628,8 +628,8 @@ class LanTransferRegressionTest {
         val pool = Executors.newFixedThreadPool(2)
         try {
             val url = "http://127.0.0.1:${server.port}/t/${creds.token}/profile.json"
-            val validPayload = """{"version":3,"theme":"glade","colorMode":"dark","layout":"grid","order":[]}"""
-            val invalidPayload = """{"version":5,"order":[]}"""
+            val validPayload = """{"version":1,"home":{"order":[]},"appearance":{"theme":"glade","colorMode":"dark","layout":"grid"}}"""
+            val invalidPayload = """{"version":2,"home":{"order":[]}}"""
 
             val validFuture = pool.submit<Int> { httpPost(url, validPayload, "application/json").first }
             val invalidFuture = pool.submit<Int> { httpPost(url, invalidPayload, "application/json").first }

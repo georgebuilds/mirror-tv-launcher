@@ -571,4 +571,86 @@ class ProfileSyncReconcilerTest {
         val noMetaHeader = ProfileSyncReconciler.reviewHeader("URL", fp3, FleetDocument(), FleetDocument(), identity)
         assertEquals(listOf("Update from URL · blob 3333333"), noMetaHeader)
     }
+
+    @Test fun orderAndSectionsCrossKeyConflictsStageInBothDirections() {
+        val ledger = SyncLedger(appliedFingerprint = fp1, sourceIdentity = sourceId)
+        val watchSection = HomeSection("watch", "Watch", listOf("pkg:com.alpha", "pkg:com.beta"))
+        val moviesSection = HomeSection("movies", "Movies", listOf("pkg:com.beta"))
+
+        // Direction 1: current has empty order and empty sections; local override sets flat order;
+        // remote introduces sections (only ProfileKey.SECTIONS is in remoteChanged).
+        val emptyDoc = FleetDocument(base = HomeProfile())
+        val remoteWithSections = FleetDocument(base = HomeProfile(sections = listOf(watchSection)))
+        val localOrderOverride = ProfilePatch(order = listOf("pkg:com.beta", "pkg:com.alpha"))
+        val dir1 = ProfileSyncReconciler.decide(
+            mode = ProfileSyncMode.AUTO,
+            ledger = ledger,
+            currentDoc = emptyDoc,
+            currentOverride = localOrderOverride,
+            remoteDoc = remoteWithSections,
+            remoteFingerprint = fp2,
+            identity = identity,
+            emptyHome = false,
+            panelSourcesChanged = false,
+            holds = SyncHolds(),
+        )
+        assertEquals(
+            ReconcileDecision.Stage(StageReason.CONFLICTING_OVERRIDES, setOf(ProfileKey.ORDER, ProfileKey.SECTIONS)),
+            dir1,
+        )
+        val dir1UseRepo = ProfileSyncReconciler.resolveConflictChoice(
+            choice = ConflictChoice.USE_REPO_VERSION,
+            currentOverride = localOrderOverride,
+            remoteDoc = remoteWithSections,
+            identity = identity,
+            conflictingKeys = (dir1 as ReconcileDecision.Stage).conflictingKeys,
+            remoteFingerprint = fp2,
+        )
+        assertEquals(ConflictResolution.Apply(ProfilePatch.EMPTY), dir1UseRepo)
+
+        // Direction 2: current has flat order; local override sets sections; remote updates flat order
+        // (only ProfileKey.ORDER is in remoteChanged).
+        val remoteReorderedFlat = baseDoc.copy(base = baseDoc.base.copy(order = listOf("pkg:com.beta", "pkg:com.alpha")))
+        val localSectionsOverride = ProfilePatch(sections = listOf(moviesSection))
+        val dir2 = ProfileSyncReconciler.decide(
+            mode = ProfileSyncMode.AUTO,
+            ledger = ledger,
+            currentDoc = baseDoc,
+            currentOverride = localSectionsOverride,
+            remoteDoc = remoteReorderedFlat,
+            remoteFingerprint = fp2,
+            identity = identity,
+            emptyHome = false,
+            panelSourcesChanged = false,
+            holds = SyncHolds(),
+        )
+        assertEquals(
+            ReconcileDecision.Stage(StageReason.CONFLICTING_OVERRIDES, setOf(ProfileKey.ORDER, ProfileKey.SECTIONS)),
+            dir2,
+        )
+        val dir2UseRepo = ProfileSyncReconciler.resolveConflictChoice(
+            choice = ConflictChoice.USE_REPO_VERSION,
+            currentOverride = localSectionsOverride,
+            remoteDoc = remoteReorderedFlat,
+            identity = identity,
+            conflictingKeys = (dir2 as ReconcileDecision.Stage).conflictingKeys,
+            remoteFingerprint = fp2,
+        )
+        assertEquals(ConflictResolution.Apply(ProfilePatch.EMPTY), dir2UseRepo)
+
+        // Non-conflicting remote sections update with no local order/sections override auto-applies cleanly.
+        val sectionsAutoApply = ProfileSyncReconciler.decide(
+            mode = ProfileSyncMode.AUTO,
+            ledger = ledger,
+            currentDoc = emptyDoc,
+            currentOverride = ProfilePatch(theme = HomeTheme.HEARTH),
+            remoteDoc = remoteWithSections,
+            remoteFingerprint = fp2,
+            identity = identity,
+            emptyHome = false,
+            panelSourcesChanged = false,
+            holds = SyncHolds(),
+        )
+        assertEquals(ReconcileDecision.AutoApply(ProfilePatch(theme = HomeTheme.HEARTH)), sectionsAutoApply)
+    }
 }
