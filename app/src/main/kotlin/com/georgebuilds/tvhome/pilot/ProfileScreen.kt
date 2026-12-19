@@ -128,6 +128,14 @@ class ProfileScreen : Activity() {
     internal val syncStatusText: String get() = syncStatusView?.text?.toString().orEmpty()
     internal val isBusy: Boolean get() = busy
     internal val isReviewShowing: Boolean get() = reviewDialog?.isShowing == true
+    internal val activeReviewDialog: AlertDialog? get() = reviewDialog
+    internal val activeHomePreviewDialog: Dialog? get() = homeDialog
+    internal val activeSyncActionDialog: AlertDialog? get() = syncActionDialog
+    internal val activeLanTransferDialog: LanTransferDialog? get() = lanTransferDialog
+    internal val focusedRowKey: String get() = focusedRowId
+    internal val focusedRowLabel: String? get() = rows[focusedRowId]?.label?.text?.toString()
+    internal val menuRowLabels: List<String> get() = rows.values.map { it.label.text.toString() }
+    internal val menuRowCards: List<Pair<String, LinearLayout>> get() = rows.values.map { it.label.text.toString() to it.card }
     internal val currentTvName: String? get() = currentIdentity.tvName
     private val debugTransfer get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 

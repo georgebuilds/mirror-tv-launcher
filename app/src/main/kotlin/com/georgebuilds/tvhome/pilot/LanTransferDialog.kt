@@ -67,6 +67,7 @@ internal class LanTransferDialog(
     private val random = SecureRandom()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val dialog = Dialog(activity, android.R.style.Theme_Material_NoActionBar)
+    internal val windowDialog: Dialog get() = dialog
 
     private lateinit var statusBar: View
     private lateinit var statusView: TextView

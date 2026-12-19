@@ -7,10 +7,10 @@ import subprocess
 import time
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location("hidden", Path(__file__).with_name("test-tv-hidden-apps.py"))
+spec = importlib.util.spec_from_file_location("helpers", Path(__file__).with_name("tv_emulator_helpers.py"))
 hidden = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hidden)
-layout = hidden.layout
+layout = hidden
 tv = hidden.tv
 
 SIDELOAD_PKG = "com.georgebuilds.tvhome.sideloadfixture"

@@ -1,17 +1,17 @@
 #!/bin/sh
 # Start a fresh TV image on the CI runner and run all suites or one self-contained shard.
 set -eu
-api=${1:?Usage: $0 <api> <arch> [all|smoke|layout|lan-foss|play]}
-arch=${2:?Usage: $0 <api> <arch> [all|smoke|layout|lan-foss|play]}
+api=${1:?Usage: $0 <api> <arch> [all|smoke|lan-foss|play]}
+arch=${2:?Usage: $0 <api> <arch> [all|smoke|lan-foss|play]}
 if [ "${3:-}" = "--shard" ]; then
-    shard=${4:?Usage: $0 <api> <arch> --shard <all|smoke|layout|lan-foss|play>}
+    shard=${4:?Usage: $0 <api> <arch> --shard <all|smoke|lan-foss|play>}
 else
     shard=${3:-all}
 fi
 case "$shard" in
-    all|smoke|layout|lan-foss|play) ;;
+    all|smoke|lan-foss|play) ;;
     *)
-        echo "Unknown TV emulator shard: $shard (expected all, smoke, layout, lan-foss, or play)" >&2
+        echo "Unknown TV emulator shard: $shard (expected all, smoke, lan-foss, or play)" >&2
         exit 2
         ;;
 esac
@@ -99,40 +99,26 @@ run_shard_smoke() {
     python3 -u scripts/test-tv-home-button.py
 }
 
-run_shard_layout() {
-    install_base_apks
-    python3 -u scripts/test-tv-layout.py
-    python3 -u scripts/test-tv-panels.py
-    python3 -u scripts/test-tv-hidden-apps.py
-}
-
 run_shard_lan_foss() {
     install_base_apks
     adb install -r test-sideload-fixture/build/outputs/apk/debug/test-sideload-fixture-debug.apk
     python3 -u scripts/test-tv-sideload-appinfo.py
     python3 -u scripts/test-tv-lan-transfer.py --flavor foss
     python3 -u scripts/test-tv-phone-editor.py --flavor foss
-    python3 -u scripts/test-tv-ambient.py --flavor foss
-    python3 -u scripts/test-tv-sync.py
 }
 
 run_shard_play() {
     install_base_apks
-    python3 -u scripts/test-tv-inputs.py
     if [ -f app/build/outputs/apk/play/debug/app-play-debug.apk ]; then
         adb install -r app/build/outputs/apk/play/debug/app-play-debug.apk
         python3 -u scripts/test-tv-lan-transfer.py --flavor play
         python3 -u scripts/test-tv-phone-editor.py --flavor play
-        python3 -u scripts/test-tv-ambient.py --flavor play
     fi
 }
 
 case "$shard" in
     smoke)
         run_shard_smoke
-        ;;
-    layout)
-        run_shard_layout
         ;;
     lan-foss)
         run_shard_lan_foss
@@ -142,8 +128,6 @@ case "$shard" in
         ;;
     all)
         run_shard_smoke
-        adb shell pm clear com.georgebuilds.tvhome.pilot
-        run_shard_layout
         adb shell pm clear com.georgebuilds.tvhome.pilot
         run_shard_lan_foss
         adb shell pm clear com.georgebuilds.tvhome.pilot
