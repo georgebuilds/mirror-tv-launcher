@@ -351,6 +351,66 @@ object FleetProfile {
     }
 
     /**
+     * The smallest patch that turns [before] into [after], so that `apply(before, diff(before, after))`
+     * equals [after]. The phone editor sends a whole resolved profile for this TV; diffing it against
+     * the profile the TV shows turns it back into an edit of this TV that leaves fleet fields alone.
+     */
+    fun diff(before: HomeProfile, after: HomeProfile): ProfilePatch {
+        val layoutChanged = before.order != after.order || before.sections != after.sections
+        val itemKeys = LinkedHashSet(before.items.keys).apply { addAll(after.items.keys) }
+        val items = buildMap {
+            for (key in itemKeys) {
+                val prior = before.items[key]
+                val next = after.items[key]
+                if (prior == next) continue
+                put(
+                    key,
+                    ItemPatch(
+                        label = diffField(prior?.label, next?.label),
+                        thumbnail = diffField(prior?.thumbnail, next?.thumbnail),
+                        showLabel = diffField(prior?.showLabel, next?.showLabel),
+                    ),
+                )
+            }
+        }
+        val a = before.appearance
+        val b = after.appearance
+        val rest = ScreenRestPatch(
+            idleMinutes = after.screenRest.idleMinutes.takeIf { it != before.screenRest.idleMinutes },
+            showClock = after.screenRest.showClock.takeIf { it != before.screenRest.showClock },
+            showPanels = after.screenRest.showPanels.takeIf { it != before.screenRest.showPanels },
+        )
+        return ProfilePatch(
+            order = after.order.takeIf { layoutChanged && after.sections.isEmpty() },
+            sections = after.sections.takeIf { layoutChanged && it.isNotEmpty() },
+            startFocus = diffField(before.startFocus, after.startFocus),
+            header = HomeHeaderPatch.diff(before.header, after.header),
+            hidden = after.hidden.takeIf { it != before.hidden },
+            shown = after.shown.takeIf { it != before.shown },
+            newApps = after.newApps.takeIf { it != before.newApps },
+            items = items.takeIf { it.isNotEmpty() },
+            theme = b.theme.takeIf { it != a.theme },
+            colorMode = b.colorMode.takeIf { it != a.colorMode },
+            layout = b.layout.takeIf { it != a.layout },
+            railPosition = b.railPosition.takeIf { it != a.railPosition },
+            panelPlacement = b.panelPlacement.takeIf { it != a.panelPlacement },
+            font = b.font.takeIf { it != a.font },
+            tileRadius = b.tiles.radius.takeIf { it != a.tiles.radius },
+            tileShadow = b.tiles.shadow.takeIf { it != a.tiles.shadow },
+            tileLabels = b.tiles.showLabels.takeIf { it != a.tiles.showLabels },
+            panels = after.panels.takeIf { it != before.panels },
+            screenRest = rest.takeUnless { it.isEmpty },
+            schedule = after.schedule.takeIf { it != before.schedule },
+        )
+    }
+
+    private fun <T> diffField(before: T?, after: T?): FieldPatch<T> = when {
+        before == after -> FieldPatch.Inherit
+        after == null -> FieldPatch.Clear
+        else -> FieldPatch.Set(after)
+    }
+
+    /**
      * Folds [override] into [doc] for [id]: if an overlay matches, each edited key is written
      * into that overlay's `set` so other TVs in the fleet remain untouched; otherwise it writes
      * into `base`.

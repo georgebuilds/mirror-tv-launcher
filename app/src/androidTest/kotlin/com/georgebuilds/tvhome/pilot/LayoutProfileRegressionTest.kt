@@ -40,6 +40,7 @@ import com.georgebuilds.tvhome.core.NewAppsPolicy
 import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.PanelTemplate
 import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.ProfileKey
 import com.georgebuilds.tvhome.core.ProfileMeta
 import com.georgebuilds.tvhome.core.ProfilePatch
 import com.georgebuilds.tvhome.core.RailPosition
@@ -1532,6 +1533,7 @@ class LayoutProfileRegressionTest {
 
     private fun withIsolatedFleetStore(
         codename: String = "lushan",
+        syncActive: (() -> Boolean)? = null,
         test: (LayoutStore, DeviceIdentityPrefs, android.content.SharedPreferences, android.content.SharedPreferences) -> Unit,
     ) {
         val layoutName = "test-layout-" + UUID.randomUUID()
@@ -1545,10 +1547,52 @@ class LayoutProfileRegressionTest {
         }
         try {
             val identityPrefs = DeviceIdentityPrefs(scoped) { codename }
-            test(LayoutStore(scoped, identityPrefs), identityPrefs, layoutPrefs, setupPrefs)
+            val store = if (syncActive == null) LayoutStore(scoped, identityPrefs) else LayoutStore(scoped, identityPrefs, syncActive)
+            test(store, identityPrefs, layoutPrefs, setupPrefs)
         } finally {
             context.deleteSharedPreferences(layoutName)
             context.deleteSharedPreferences(setupName)
+        }
+    }
+
+    @Test fun aPhoneEditPatchKeepsFleetFieldsAndTheSyncedDocument() {
+        val officeOverlay = DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch(theme = HomeTheme.GLADE))
+        val denOverlay = DeviceOverlay("den", DeviceMatch(tvName = "den"), ProfilePatch(layout = HomeLayout.LIST))
+        val doc = FleetDocument(
+            schemaUrl = "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json",
+            meta = ProfileMeta(name = "household", revision = "2026-12-18.1"),
+            base = HomeProfile(order = listOf("pkg:example.first", "pkg:example.second")),
+            devices = listOf(officeOverlay, denOverlay),
+        )
+        for (syncOn in listOf(false, true)) {
+            withIsolatedFleetStore(syncActive = { syncOn }) { store, identityPrefs, _, _ ->
+                assertTrue(identityPrefs.setTvName("office"))
+                assertEquals(LayoutStore.Result.SAVED, store.applyDocument(store.active(), doc))
+                val shown = store.active()
+                val sent = shown.copy(
+                    order = listOf("pkg:example.second", "pkg:example.first"),
+                    appearance = shown.appearance.copy(colorMode = HomeColorMode.LIGHT),
+                )
+                val patch = FleetProfile.diff(shown, sent)
+                assertEquals(LayoutStore.Result.SAVED, store.applyPatch(shown, patch))
+                assertEquals("sync=$syncOn", sent, store.active())
+                val slot = store.state().activeSlot
+                if (syncOn) {
+                    assertEquals("The synced document must stay as Git has it.", doc, slot.document)
+                    assertEquals(setOf(ProfileKey.ORDER, ProfileKey.COLOR_MODE), slot.override.keys)
+                } else {
+                    assertTrue(slot.override.isEmpty)
+                    assertEquals(doc.schemaUrl, slot.document.schemaUrl)
+                    assertEquals(doc.meta, slot.document.meta)
+                    assertEquals(doc.base, slot.document.base)
+                    assertEquals(denOverlay, slot.document.devices.single { it.id == "den" })
+                    assertEquals(HomeTheme.GLADE, slot.document.devices.single { it.id == "office" }.set.theme)
+                }
+                assertEquals(LayoutStore.Result.CHANGED, store.applyPatch(shown, patch))
+                assertEquals(LayoutStore.Result.SAVED, store.applyPatch(sent, ProfilePatch.EMPTY))
+                assertTrue(store.undo())
+                assertEquals(LayoutStore.StoredSlot(doc), store.state().activeSlot)
+            }
         }
     }
 

@@ -393,6 +393,25 @@ internal class LayoutStore(
     }
 
     /**
+     * Applies [patch], an edit of this TV from the phone editor, the way couch edits are applied:
+     * into `active.override` while Profile Sync is on, so `active.document` stays the synced file,
+     * and otherwise folded into this TV's matched overlay or the base, keeping `$schema`, `meta`
+     * and other TVs' overlays. Arms Undo with the prior slot.
+     */
+    fun applyPatch(expected: HomeProfile, patch: ProfilePatch): Result = transaction {
+        val current = read()
+        val identity = identityPrefs.identity()
+        val currentEffective = current.active.effective(identity)
+        if (expected != currentEffective) return@transaction Result.CHANGED
+        val nextSlot = if (patch.isEmpty) current.active else applyCouchEdit(current.active, identity, patch)
+        when {
+            nextSlot == current.active -> Result.SAVED
+            write(Snapshot(nextSlot, UndoEntry(current.active)), identity) -> Result.SAVED
+            else -> Result.FAILED
+        }
+    }
+
+    /**
      * Atomically applies a synced remote [remoteDoc] and [nextOverride], sets Undo to the prior slot,
      * bumps the panel revision, records [ledger] at `sync/applied`, clears `sync/dismissed` and
      * optionally `sync/staged`, and updates `sync/status` in one `commit()`.

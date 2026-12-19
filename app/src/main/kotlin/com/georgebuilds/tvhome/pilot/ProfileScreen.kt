@@ -137,6 +137,7 @@ class ProfileScreen : Activity() {
     internal val menuRowLabels: List<String> get() = rows.values.map { it.label.text.toString() }
     internal val menuRowCards: List<Pair<String, LinearLayout>> get() = rows.values.map { it.label.text.toString() to it.card }
     internal val currentTvName: String? get() = currentIdentity.tvName
+    internal val keptPhoneDraftJson: String? get() = phoneDraft?.json
     private val debugTransfer get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     private val syncListener = object : ProfileSyncCoordinator.Listener {
@@ -209,12 +210,18 @@ class ProfileScreen : Activity() {
         ),
         val fleetHeader: List<String> = emptyList(),
         val proposedDocument: FleetDocument = FleetDocument(base = proposed),
+        /**
+         * Set when the phone editor sent edits to this TV: Apply stores this delta through
+         * [LayoutStore.applyPatch] instead of replacing the stored document with [proposedDocument].
+         */
+        val phonePatch: ProfilePatch? = null,
         val currentTvName: String? = null,
         val unchangedSummary: String = "This file matches the current TV layout.",
     ) {
         fun matches(other: Proposal): Boolean =
             current == other.current && proposed == other.proposed &&
                 proposedDocument == other.proposedDocument &&
+                phonePatch == other.phonePatch &&
                 fleetHeader == other.fleetHeader &&
                 currentTvName == other.currentTvName &&
                 unchangedSummary == other.unchangedSummary &&
@@ -2191,11 +2198,19 @@ class ProfileScreen : Activity() {
         val orderForUnavailable: List<String>
         val hiddenOrder: List<String>
         val shownOrder: List<String>
+        var phonePatch: ProfilePatch? = null
         when (target) {
             is ReviewTarget.Import -> {
                 proposedDocument = target.imported.proposeDocument(current, installedIds, keys)
                 proposed = FleetProfile.resolve(proposedDocument, currentId)
-                fleetHeader = FleetProfile.reviewHeader(currentDoc, proposedDocument, currentId)
+                if (isPhoneEdit(target)) {
+                    // The editor shows this TV's resolved profile, so its send is an edit of this TV,
+                    // not a new fleet file: keep `$schema`, `meta`, other TVs' overlays and the synced document.
+                    phonePatch = FleetProfile.diff(current, proposed)
+                    fleetHeader = FleetProfile.reviewHeader(currentDoc, currentDoc, currentId)
+                } else {
+                    fleetHeader = FleetProfile.reviewHeader(currentDoc, proposedDocument, currentId)
+                }
                 if (proposedDocument.devices.isNotEmpty()) {
                     orderForUnavailable = orderedTargetsOf(proposed)
                     hiddenOrder = proposed.hidden.toList()
@@ -2359,6 +2374,7 @@ class ProfileScreen : Activity() {
             ),
             fleetHeader = fleetHeader,
             proposedDocument = proposedDocument,
+            phonePatch = phonePatch,
             currentTvName = currentId.tvName,
             unchangedSummary = if (target is ReviewTarget.TvNameChange) {
                 "This TV name change does not alter the current TV layout."
@@ -2441,8 +2457,16 @@ class ProfileScreen : Activity() {
     private fun isFromPhone(target: ReviewTarget): Boolean =
         target is ReviewTarget.Import && target.imported === phoneImport
 
+    /**
+     * A send from the phone editor without fleet fields edits this TV. A file with `$schema`, `meta`
+     * or `devices`, which the editor only sends after **Open in editor**, still replaces the profile.
+     */
+    private fun isPhoneEdit(target: ReviewTarget.Import): Boolean =
+        isFromPhone(target) && !target.imported.hasFleetFields
+
     private fun keepPhoneDraft(candidate: Proposal) {
-        phoneDraft = PhoneDraft(candidate.current, LayoutProfile.encode(candidate.proposed).toString(Charsets.UTF_8))
+        // Keep the whole document the phone sent, fleet fields included, for the next editor session.
+        phoneDraft = PhoneDraft(candidate.current, LayoutProfile.encode(candidate.proposedDocument).toString(Charsets.UTF_8))
         focusedRowId = ROW_LAN_TRANSFER
         status.setText(R.string.profile_phone_edits_kept)
         decorateRows()
@@ -2521,7 +2545,8 @@ class ProfileScreen : Activity() {
             LayoutStore.Result.CHANGED
         } else {
             when (target) {
-                is ReviewTarget.Import -> store.applyDocument(latest.current, latest.proposedDocument)
+                is ReviewTarget.Import -> latest.phonePatch?.let { store.applyPatch(latest.current, it) }
+                    ?: store.applyDocument(latest.current, latest.proposedDocument)
                 ReviewTarget.Reset -> store.applyDocument(latest.current, FleetDocument())
                 is ReviewTarget.TvNameChange -> store.applyTvName(latest.current, latest.currentTvName, target.newTvName)
                 is ReviewTarget.SyncStaged -> syncCoordinator.applyStagedChoice(

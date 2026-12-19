@@ -822,6 +822,96 @@ class LanTransferRegressionTest {
     }
 
     @Test
+    fun phoneEditsToAFleetTvKeepTheFleetFileAndACancelledFleetDraftKeepsItsFleetFields() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val officeOverlay = DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch(theme = HomeTheme.GLADE))
+        val denOverlay = DeviceOverlay("den", DeviceMatch(tvName = "den"), ProfilePatch(layout = HomeLayout.LIST))
+        val fleetDoc = FleetDocument(
+            schemaUrl = "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json",
+            meta = ProfileMeta(name = "household", revision = "2026-12-18.1"),
+            base = HomeProfile(),
+            devices = listOf(officeOverlay, denOverlay),
+        )
+
+        fun waitUi(label: String, predicate: () -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 15_000L
+            while (SystemClock.elapsedRealtime() < deadline) {
+                var ok = false
+                instrumentation.runOnMainSync { ok = predicate() }
+                if (ok) return
+                SystemClock.sleep(50)
+            }
+            fail(label)
+        }
+
+        fun openScreen(): ProfileScreen = (
+            instrumentation.startActivitySync(
+                Intent(context, ProfileScreen::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            ) as ProfileScreen
+        ).also { screen -> waitUi("ProfileScreen did not finish initial load") { !screen.isBusy } }
+
+        JourneyTestSupport.resetAppState()
+        try {
+            assertTrue(DeviceIdentityPrefs(context).setTvName("office"))
+            val store = LayoutStore(context)
+            assertEquals(LayoutStore.Result.SAVED, store.applyDocument(store.active(), fleetDoc))
+            val shown = store.active()
+            assertEquals(HomeTheme.GLADE, shown.appearance.theme)
+
+            // Edit on your phone sends this TV's resolved profile back, here with Light mode.
+            val edited = openScreen()
+            try {
+                instrumentation.runOnMainSync {
+                    edited.handleLanProfileReceived(
+                        ProfileImport(appearance = shown.appearance.copy(colorMode = HomeColorMode.LIGHT)),
+                        fromEditor = true,
+                    )
+                }
+                waitUi("The phone edits did not open Preview layout") { !edited.isBusy && edited.isReviewShowing }
+                instrumentation.runOnMainSync {
+                    edited.activeReviewDialog!!.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+                }
+                JourneyTestSupport.waitOffUi("Apply did not save the phone edits") {
+                    store.active().appearance.colorMode == HomeColorMode.LIGHT
+                }
+            } finally {
+                instrumentation.runOnMainSync { if (!edited.isFinishing) edited.finish() }
+            }
+            val saved = store.state().activeSlot.document
+            assertEquals(fleetDoc.schemaUrl, saved.schemaUrl)
+            assertEquals(fleetDoc.meta, saved.meta)
+            assertEquals(listOf("office", "den"), saved.devices.map { it.id })
+            assertEquals(denOverlay, saved.devices[1])
+            assertEquals(HomeTheme.GLADE, store.active().appearance.theme)
+
+            // A fleet file opened in the phone editor and then cancelled is kept whole.
+            val cancelled = openScreen()
+            try {
+                instrumentation.runOnMainSync {
+                    cancelled.handleLanProfileReceived(
+                        ProfileImport(meta = fleetDoc.meta, devices = fleetDoc.devices),
+                        fromEditor = true,
+                    )
+                }
+                waitUi("The fleet draft did not open Preview layout") {
+                    !cancelled.isBusy && cancelled.isReviewShowing
+                }
+                instrumentation.runOnMainSync { cancelled.activeReviewDialog!!.cancel() }
+                waitUi("Cancel did not keep the phone draft") { cancelled.keptPhoneDraftJson != null }
+                var draft = ""
+                instrumentation.runOnMainSync { draft = cancelled.keptPhoneDraftJson.orEmpty() }
+                val kept = LayoutProfile.read(draft.byteInputStream())
+                assertEquals(fleetDoc.meta, kept.meta)
+                assertEquals(fleetDoc.devices, kept.devices)
+            } finally {
+                instrumentation.runOnMainSync { cancelled.finish() }
+            }
+        } finally {
+            JourneyTestSupport.resetAppState()
+        }
+    }
+
+    @Test
     fun servesProfileSyncRoutesSealsTokensAndRoundTripsOverlaySnippet() {
         val listener = RecordingListener()
         val sealKey = ByteArray(16) { (it + 3).toByte() }
