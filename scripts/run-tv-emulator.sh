@@ -1,11 +1,26 @@
 #!/bin/sh
-# Start a fresh TV image on the CI runner.
+# Start a fresh TV image on the CI runner and run all suites or one self-contained shard.
 set -eu
+api=${1:?Usage: $0 <api> <arch> [all|smoke|layout|lan-foss|play]}
+arch=${2:?Usage: $0 <api> <arch> [all|smoke|layout|lan-foss|play]}
+if [ "${3:-}" = "--shard" ]; then
+    shard=${4:?Usage: $0 <api> <arch> --shard <all|smoke|layout|lan-foss|play>}
+else
+    shard=${3:-all}
+fi
+case "$shard" in
+    all|smoke|layout|lan-foss|play) ;;
+    *)
+        echo "Unknown TV emulator shard: $shard (expected all, smoke, layout, lan-foss, or play)" >&2
+        exit 2
+        ;;
+esac
+
 sdk=${ANDROID_HOME:?}
 export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$PATH"
 export ANDROID_AVD_HOME="$HOME/.android/avd"
-image="system-images;android-$1;android-tv;$2"
-avd=tv-home-layout-ci-api$1
+image="system-images;android-$api;android-tv;$arch"
+avd="tv-home-layout-ci-api$api"
 export ANDROID_SERIAL=emulator-5580
 export PILOT_TEST_AVD="$avd"
 
@@ -60,32 +75,78 @@ until prepare_device; do
     fi
     sleep 2
 done
-echo "Android TV API $1 is ready for remote input on $ANDROID_SERIAL."
+echo "Android TV API $api is ready for remote input on $ANDROID_SERIAL (shard: $shard)."
 
-./scripts/test-tv-settings.sh
-python3 -u scripts/test-tv-app-return.py
-python3 -u scripts/test-tv-layout.py
-python3 -u scripts/test-tv-panels.py
-python3 -u scripts/test-tv-hidden-apps.py
-python3 -u scripts/test-tv-inputs.py
-adb install -r test-sideload-fixture/build/outputs/apk/debug/test-sideload-fixture-debug.apk
-python3 -u scripts/test-tv-sideload-appinfo.py
-python3 -u scripts/test-tv-lan-transfer.py --flavor foss
-python3 -u scripts/test-tv-phone-editor.py --flavor foss
-python3 -u scripts/test-tv-ambient.py --flavor foss
-python3 -u scripts/test-tv-sync.py
-# Exercise the APKs signed and built together, with both fixtures still installed.
-adb install -r -t app/build/outputs/apk/androidTest/foss/debug/app-foss-debug-androidTest.apk
-result=$(adb shell am instrument -w com.georgebuilds.tvhome.pilot.test/androidx.test.runner.AndroidJUnitRunner)
-printf '%s\n' "$result"
-printf '%s\n' "$result" | grep -Eq '^OK \([0-9]+ tests?\)'
+install_base_apks() {
+    adb install -r app/build/outputs/apk/foss/debug/app-foss-debug.apk
+    adb install -r test-fixture/build/outputs/apk/debug/test-fixture-debug.apk
+}
 
-# Run Home-button journey on FOSS before switching to Play for LAN parity verification.
-python3 -u scripts/test-tv-home-button.py
+run_instrument_tests() {
+    # Exercise the APKs signed and built together, with both fixtures installed.
+    adb install -r test-sideload-fixture/build/outputs/apk/debug/test-sideload-fixture-debug.apk
+    adb install -r -t app/build/outputs/apk/androidTest/foss/debug/app-foss-debug-androidTest.apk
+    result=$(adb shell am instrument -w com.georgebuilds.tvhome.pilot.test/androidx.test.runner.AndroidJUnitRunner)
+    printf '%s\n' "$result"
+    printf '%s\n' "$result" | grep -Eq '^OK \([0-9]+ tests?\)'
+}
 
-if [ -f app/build/outputs/apk/play/debug/app-play-debug.apk ]; then
-    adb install -r app/build/outputs/apk/play/debug/app-play-debug.apk
-    python3 -u scripts/test-tv-lan-transfer.py --flavor play
-    python3 -u scripts/test-tv-phone-editor.py --flavor play
-    python3 -u scripts/test-tv-ambient.py --flavor play
-fi
+run_shard_smoke() {
+    ./scripts/test-tv-settings.sh
+    python3 -u scripts/test-tv-app-return.py
+    run_instrument_tests
+    adb shell pm clear com.georgebuilds.tvhome.pilot
+    python3 -u scripts/test-tv-home-button.py
+}
+
+run_shard_layout() {
+    install_base_apks
+    python3 -u scripts/test-tv-layout.py
+    python3 -u scripts/test-tv-panels.py
+    python3 -u scripts/test-tv-hidden-apps.py
+}
+
+run_shard_lan_foss() {
+    install_base_apks
+    adb install -r test-sideload-fixture/build/outputs/apk/debug/test-sideload-fixture-debug.apk
+    python3 -u scripts/test-tv-sideload-appinfo.py
+    python3 -u scripts/test-tv-lan-transfer.py --flavor foss
+    python3 -u scripts/test-tv-phone-editor.py --flavor foss
+    python3 -u scripts/test-tv-ambient.py --flavor foss
+    python3 -u scripts/test-tv-sync.py
+}
+
+run_shard_play() {
+    install_base_apks
+    python3 -u scripts/test-tv-inputs.py
+    if [ -f app/build/outputs/apk/play/debug/app-play-debug.apk ]; then
+        adb install -r app/build/outputs/apk/play/debug/app-play-debug.apk
+        python3 -u scripts/test-tv-lan-transfer.py --flavor play
+        python3 -u scripts/test-tv-phone-editor.py --flavor play
+        python3 -u scripts/test-tv-ambient.py --flavor play
+    fi
+}
+
+case "$shard" in
+    smoke)
+        run_shard_smoke
+        ;;
+    layout)
+        run_shard_layout
+        ;;
+    lan-foss)
+        run_shard_lan_foss
+        ;;
+    play)
+        run_shard_play
+        ;;
+    all)
+        run_shard_smoke
+        adb shell pm clear com.georgebuilds.tvhome.pilot
+        run_shard_layout
+        adb shell pm clear com.georgebuilds.tvhome.pilot
+        run_shard_lan_foss
+        adb shell pm clear com.georgebuilds.tvhome.pilot
+        run_shard_play
+        ;;
+esac

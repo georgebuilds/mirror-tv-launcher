@@ -1,6 +1,8 @@
 name: Pilot
 on:
   push:
+    branches:
+      - main
     paths-ignore:
       - 'landing/**'
       - '.github/workflows/pages.yml'
@@ -8,8 +10,14 @@ on:
     paths-ignore:
       - 'landing/**'
       - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -21,6 +29,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Test, lint and assemble the pilot
         run: ./gradlew :core:check :core:jacocoTestReport :app:testFossDebugUnitTest :app:testPlayDebugUnitTest :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug
       - name: Test the phone editor in Node and headless Chrome
@@ -44,23 +53,18 @@ jobs:
           tar -xzf "$RUNNER_TEMP/knopher.tar.gz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/knopher" --root docs/knowledge validate --strict --check-links-from AGENTS.md
 
-  tv-remote:
+  build-tv-apks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 70
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - api: 26
-            arch: x86
-          - api: 36
-            arch: x86_64
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.tv-matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: '21'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Provision one disposable debug signing key
         run: |
           key_root="${ANDROID_USER_HOME:-$HOME/.android}"
@@ -72,19 +76,87 @@ jobs:
           fi
       - name: Build the app, instrumentation, and fixture APKs
         run: ./gradlew :app:assembleFossDebug :app:assemblePlayDebug :app:assembleFossDebugAndroidTest :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug
+      - name: Verify all TV test APKs exist
+        run: |
+          for apk in \
+            app/build/outputs/apk/foss/debug/app-foss-debug.apk \
+            app/build/outputs/apk/play/debug/app-play-debug.apk \
+            app/build/outputs/apk/androidTest/foss/debug/app-foss-debug-androidTest.apk \
+            test-fixture/build/outputs/apk/debug/test-fixture-debug.apk \
+            test-sideload-fixture/build/outputs/apk/debug/test-sideload-fixture-debug.apk; do
+            test -f "$apk"
+          done
+      - name: Compute Android TV shard matrix
+        id: tv-matrix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          shards = ["smoke", "layout", "lan-foss", "play"]
+          matrix = [{"api": 36, "arch": "x86_64", "shard": shard} for shard in shards]
+          if os.environ["EVENT_NAME"] == "pull_request":
+              matrix.append({"api": 26, "arch": "x86", "shard": "smoke"})
+          else:
+              matrix.extend({"api": 26, "arch": "x86", "shard": shard} for shard in shards)
+
+          payload = json.dumps(matrix, separators=(",", ":"))
+          print("TV matrix:", payload)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"matrix={payload}\n")
+          PY
+      - name: Upload TV test APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tv-test-apks
+          path: |
+            app/build/outputs/apk/foss/debug/app-foss-debug.apk
+            app/build/outputs/apk/play/debug/app-play-debug.apk
+            app/build/outputs/apk/androidTest/foss/debug/app-foss-debug-androidTest.apk
+            test-fixture/build/outputs/apk/debug/test-fixture-debug.apk
+            test-sideload-fixture/build/outputs/apk/debug/test-sideload-fixture-debug.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  tv-remote:
+    name: TV API ${{ matrix.api }} (${{ matrix.shard }})
+    needs: build-tv-apks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.build-tv-apks.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download TV test APKs
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: tv-test-apks
       - name: Reclaim space from unused preinstalled native toolchains
         run: |
           sudo rm -rf -- "${ANDROID_HOME:?}/ndk"
           df -h "$HOME"
+      - name: Cache Android TV system image
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.ANDROID_HOME }}/system-images/android-${{ matrix.api }}/android-tv/${{ matrix.arch }}
+          key: android-tv-system-image-v1-${{ runner.os }}-api${{ matrix.api }}-${{ matrix.arch }}
       - name: Enable the hosted runner's emulator accelerator
         run: sudo chmod a+rw /dev/kvm
       - name: Run remote journeys and instrumentation on Android TV
-        run: sh scripts/run-tv-emulator.sh ${{ matrix.api }} ${{ matrix.arch }}
+        run: sh scripts/run-tv-emulator.sh ${{ matrix.api }} ${{ matrix.arch }} ${{ matrix.shard }}
       - name: Upload TV checks and screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mirror-android-tv-${{ matrix.api }}
+          name: mirror-android-tv-${{ matrix.api }}-${{ matrix.shard }}
           path: build/tv-evidence/
           if-no-files-found: ignore
           retention-days: 14
