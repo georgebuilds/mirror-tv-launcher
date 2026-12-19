@@ -108,7 +108,7 @@ def run():
     layout.restart()
     layout.profiles_menu()
     layout.export()
-    seed = {"version": 3, "order": [layout.ID_A, layout.ID_B], "hidden": []}
+    seed = {"version": 1, "home": {"order": [layout.ID_A, layout.ID_B], "hidden": []}}
     layout.push_profile(json.dumps(seed))
     layout.preview("hidden-seed", lambda s: any(f"1. {layout.A}" in t and f"2. {layout.B}" in t for t in s["visible"]))
     layout.applies()
@@ -180,12 +180,13 @@ def run():
         and all("hidden" not in t for t in s[0]),
     )
 
-    # 5. Export v3 profile, import profile hiding fixture A + unavailable ID, inspect diff & See on Home, Apply, restart, Undo.
+    # 5. Export v1 profile, import profile hiding fixture A + unavailable ID, inspect diff & See on Home, Apply, restart, Undo.
     layout.profiles_menu()
     exported = layout.export()
-    assert exported["hidden"] == [], exported
+    assert exported.get("home", {}).get("hidden", []) == [], exported
     missing = "com.vendor.absent/com.vendor.absent.Promo"
-    edited = dict(exported, hidden=[layout.ID_A, missing])
+    edited = json.loads(json.dumps(exported))
+    edited.setdefault("home", {})["hidden"] = [layout.ID_A, missing]
     layout.push_profile(json.dumps(edited, indent=2))
     layout.preview(
         "hidden-11-diff-preview",
@@ -232,7 +233,8 @@ def run():
     # 6. All apps hidden: verify calm empty-Home card, Unavailable hidden section, safe rail focus, All apps reachability, and Undo restore.
     layout.profiles_menu()
     full_export = layout.export()
-    all_hidden = dict(full_export, hidden=list(full_export["order"]) + [missing])
+    all_hidden = json.loads(json.dumps(full_export))
+    all_hidden.setdefault("home", {})["hidden"] = list(all_hidden.get("home", {}).get("order", [])) + [missing]
     layout.push_profile(json.dumps(all_hidden, indent=2))
     layout.preview(
         "hidden-18-all-hidden-preview",
@@ -294,11 +296,13 @@ def run():
     layout.profiles_menu()
     v4_pkg = f"pkg:{tv.FIXTURE}"
     v4_profile = {
-        "version": 4,
-        "order": [v4_pkg, layout.ID_B],
-        "hidden": [],
-        "shown": [v4_pkg],
-        "newApps": {"tv": "hide", "standard": "hide", "position": "end"},
+        "version": 1,
+        "home": {
+            "order": [v4_pkg, layout.ID_B],
+            "hidden": [],
+            "shown": [v4_pkg],
+            "newApps": {"tv": "hide", "standard": "hide", "position": "end"},
+        },
     }
     layout.push_profile(json.dumps(v4_profile, indent=2))
     layout.preview(
@@ -336,9 +340,9 @@ def run():
     )
     layout.profiles_menu()
     exported_v4 = layout.export()
-    assert exported_v4["version"] == 4, exported_v4
-    assert v4_pkg in exported_v4["order"], exported_v4
-    assert v4_pkg in exported_v4["shown"] and layout.ID_B in exported_v4["shown"], exported_v4
+    assert exported_v4["version"] == 1, exported_v4
+    assert v4_pkg in exported_v4["home"]["order"], exported_v4
+    assert v4_pkg in exported_v4["home"]["shown"] and layout.ID_B in exported_v4["home"]["shown"], exported_v4
     layout.choose("Reset to default layout")
     layout.profile_case("hidden-28-reset-after-v4", lambda s: [t.lower() for t in s["focused"]] == ["cancel"])
     layout.applies()

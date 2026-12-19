@@ -36,4 +36,9 @@
     <item name="profile_sync_interval" type="id" />
     <item name="profile_sync_pause" type="id" />
     <item name="profile_sync_disconnect" type="id" />
+    <item name="home_section_header" type="id" />
+    <item name="profile_font" type="id" />
+    <item name="profile_tile_corners" type="id" />
+    <item name="profile_tile_shadow" type="id" />
+    <item name="profile_tile_labels" type="id" />
 </resources>

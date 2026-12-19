@@ -152,12 +152,13 @@ def run_journey(flavor):
         assert status == 200, status
         assert 'filename="mirror-layout.json"' in headers.get("content-disposition", ""), headers
         current_profile = json.loads(profile_text)
-        assert (current_profile["version"], current_profile["theme"], current_profile["colorMode"]) == (
-            3,
+        app_cfg = current_profile["appearance"]
+        assert (current_profile["version"], app_cfg["theme"], app_cfg["colorMode"]) == (
+            1,
             "lumen",
             "dark",
-        ) and current_profile["layout"] in ("grid", "list") and isinstance(current_profile.get("hidden"), list), current_profile
-        next_layout = "list" if current_profile["layout"] == "grid" else "grid"
+        ) and app_cfg["layout"] in ("grid", "list"), current_profile
+        next_layout = "list" if app_cfg["layout"] == "grid" else "grid"
         expected_layout_diff = "Layout: Grid -> List" if next_layout == "list" else "Layout: List -> Grid"
         tv.wait_for(
             lan_nodes,
@@ -172,7 +173,7 @@ def run_journey(flavor):
             "POST",
             "/profile.json",
             headers={"X-Mirror-Code": code, "Content-Type": "application/json"},
-            body=json.dumps({"version": 3, "theme": "bogus", "order": []}),
+            body=json.dumps({"version": 1, "appearance": {"theme": "bogus"}}),
         )
         assert status == 400, status
         err_json = json.loads(err_body)
@@ -184,7 +185,8 @@ def run_journey(flavor):
         )
 
         # 6. Push valid edited profile -> HTTP 200, socket closes, Preview opens with Cancel focused.
-        edited = dict(current_profile, theme="hearth", colorMode="light", layout=next_layout)
+        edited = json.loads(json.dumps(current_profile))
+        edited["appearance"].update({"theme": "hearth", "colorMode": "light", "layout": next_layout})
         status, _, ok_body = request(
             local_port,
             host_header,

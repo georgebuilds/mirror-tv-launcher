@@ -100,6 +100,8 @@ internal class LanTransferServer(
     sealKey: ByteArray = SyncSeal.newKey(),
     private val initialTab: String? = null,
     private val profileSyncHandler: ProfileSyncLanHandler? = null,
+    private val uploadThumbnail: ((ByteArray) -> String)? = null,
+    private val readThumbnail: ((String) -> ByteArray?)? = null,
 ) : Closeable {
 
     interface Listener {
@@ -321,12 +323,57 @@ internal class LanTransferServer(
                         is BodyReadResult.Ok -> handleProfileSyncPost(socket, output, action.action, body.bytes)
                     }
                 }
+                is RouteAction.ReadThumbnailBody -> {
+                    if (action.expectContinue) {
+                        output.write(LanTransferHttp.CONTINUE_100_BYTES)
+                        output.flush()
+                    }
+                    when (
+                        val body = LanTransferHttp.readBody(
+                            input,
+                            action.framing,
+                            action.contentLength,
+                            LanTransferHttp.MAX_THUMBNAIL_BODY_BYTES,
+                        )
+                    ) {
+                        is BodyReadResult.Error -> writeResponse(socket, output, body.response)
+                        is BodyReadResult.Ok -> handleThumbnailUpload(socket, output, body.bytes)
+                    }
+                }
+                is RouteAction.SendThumbnail -> sendThumbnail(socket, output, action.id)
             }
         } catch (_: IOException) {
             // Peer closed early or timed out.
         } finally {
             synchronized(activeClients) { activeClients.remove(socket) }
             closeQuietly(socket)
+        }
+    }
+
+    private fun handleThumbnailUpload(socket: Socket, output: java.io.OutputStream, body: ByteArray) {
+        val uploader = uploadThumbnail ?: run {
+            writeResponse(socket, output, LanTransferHttp.jsonError(404, "Not Found", "Thumbnail upload unavailable."))
+            return
+        }
+        try {
+            val id = uploader(body)
+            val json = "{\"ok\":true,\"id\":\"$id\",\"source\":\"local:$id\"}"
+            writeResponse(socket, output, LanTransferHttp.jsonResponse(json))
+        } catch (error: IllegalArgumentException) {
+            val reason = LanTransferHtml.sanitizeError(error.message)
+            writeResponse(socket, output, LanTransferHttp.jsonError(400, "Bad Request", reason))
+        } catch (_: Exception) {
+            writeResponse(socket, output, LanTransferHttp.jsonError(500, "Internal Server Error", "Could not save thumbnail."))
+        }
+    }
+
+    private fun sendThumbnail(socket: Socket, output: java.io.OutputStream, id: String) {
+        val reader = readThumbnail
+        val bytes = if (reader != null) runCatching { reader(id) }.getOrNull() else null
+        if (bytes == null) {
+            writeResponse(socket, output, LanTransferHttp.jsonError(404, "Not Found", "Thumbnail not found."))
+        } else {
+            writeResponse(socket, output, LanTransferHttp.thumbnailResponse(bytes))
         }
     }
 

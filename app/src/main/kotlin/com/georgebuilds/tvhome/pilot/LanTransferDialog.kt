@@ -41,6 +41,8 @@ internal class LanTransferDialog(
     private val initialTab: String? = null,
     private val profileSyncHandler: ProfileSyncLanHandler? = null,
     private val onProfileSyncReceived: (PendingProfileSyncSave) -> Unit = { it.wipe() },
+    private val uploadThumbnail: ((ByteArray) -> String)? = null,
+    private val readThumbnail: ((String) -> ByteArray?)? = null,
 ) {
     private enum class UiState {
         STARTING,
@@ -461,6 +463,8 @@ internal class LanTransferDialog(
                     sealKey = sealKey,
                     initialTab = initialTab,
                     profileSyncHandler = profileSyncHandler,
+                    uploadThumbnail = uploadThumbnail,
+                    readThumbnail = readThumbnail,
                 ).also {
                     sealKey.fill(0)
                     serverRef = it

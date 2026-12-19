@@ -157,23 +157,29 @@ def click_dialog_button(label: str):
 def fleet_doc(revision: str, office_order: list[str], office_theme: str = "hearth") -> str:
     return json.dumps(
         {
-            "version": 4,
+            "version": 1,
             "meta": {"name": "household", "revision": revision},
-            "order": [layout.ID_A, layout.ID_B],
-            "hidden": [],
-            "theme": "lumen",
-            "colorMode": "dark",
-            "layout": "grid",
-            "railPosition": "left",
+            "home": {
+                "order": [layout.ID_A, layout.ID_B],
+                "hidden": [],
+            },
+            "appearance": {
+                "theme": "lumen",
+                "colorMode": "dark",
+                "layout": "grid",
+                "railPosition": "left",
+            },
             "panels": [],
             "devices": [
                 {
                     "id": "office",
                     "match": {"tvName": "office"},
                     "set": {
-                        "order": office_order,
-                        "theme": office_theme,
-                        "layout": "list",
+                        "home": {"order": office_order},
+                        "appearance": {
+                            "theme": office_theme,
+                            "layout": "list",
+                        },
                     },
                 }
             ],

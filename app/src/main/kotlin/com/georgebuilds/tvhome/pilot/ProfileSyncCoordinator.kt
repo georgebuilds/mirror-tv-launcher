@@ -87,6 +87,7 @@ internal class ProfileSyncCoordinator internal constructor(
     private val allowDebugLoopback: Boolean = isDebuggable(context),
     private val userAgent: String = SyncHttp.userAgent(readVersionName(context)),
     registerScreenReceiver: Boolean = true,
+    private val thumbnailCache: ThumbnailCache? = null,
 ) {
     interface Listener {
         fun onSyncStateChanged() {}
@@ -114,6 +115,15 @@ internal class ProfileSyncCoordinator internal constructor(
     )
 
     private val appContext = context.applicationContext
+    private val resolvedThumbCache by lazy { thumbnailCache ?: ThumbnailCache.get(appContext) }
+    private val thumbnailFetcher by lazy {
+        ThumbnailFetcher(
+            cache = resolvedThumbCache,
+            transport = transport.asTransport(),
+            userAgent = userAgent,
+            allowDebugLoopback = allowDebugLoopback,
+        )
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val workerThread = HandlerThread("mirror-profile-sync").apply { start() }
     private val syncHandler = Handler(workerThread.looper)
@@ -361,7 +371,7 @@ internal class ProfileSyncCoordinator internal constructor(
             remoteDoc = remoteDoc,
             identity = identity,
             conflictingKeys = staged.conflicts,
-            conflictingLabelKeys = staged.conflictingLabelKeys,
+            conflictingItemKeys = staged.conflictingItemKeys,
             remoteFingerprint = staged.fingerprint,
         )
         return when (resolution) {
@@ -414,6 +424,7 @@ internal class ProfileSyncCoordinator internal constructor(
                         consecutiveFailures = 0
                     }
                     scheduleNextAttempt(config, nextTick, now)
+                    prefetchThumbnailsForActive(config)
                     notifyStateChanged()
                 }
                 result
@@ -824,6 +835,7 @@ internal class ProfileSyncCoordinator internal constructor(
             val visibleCount = catalog.count { candidateEffective.isOnHome(it, candidateKeys) }
             val emptyHome = HomeEmptyState.of(catalog.size, visibleCount) == HomeEmptyState.ALL_APPS_HIDDEN
             val panelSourcesChanged = ProfileSyncReconciler.panelSourcesChanged(state.active, candidateEffective)
+            val thumbnailSourcesChanged = ProfileSyncReconciler.thumbnailSourcesChanged(state.active, candidateEffective)
             val activeHolds = synchronized(stateLock) {
                 holds.copy(
                     profileScreenResumed = if (ignoreProfileScreenHold) false else holds.profileScreenResumed,
@@ -844,6 +856,7 @@ internal class ProfileSyncCoordinator internal constructor(
                     panelSourcesChanged = panelSourcesChanged,
                     holds = activeHolds,
                     sourceIdentity = source.identity(),
+                    thumbnailSourcesChanged = thumbnailSourcesChanged,
                 )
             ) {
                 ReconcileDecision.Noop -> {
@@ -902,6 +915,7 @@ internal class ProfileSyncCoordinator internal constructor(
                             synchronized(stateLock) { deferredFetch = null }
                             configStore.clearStaged()
                             scheduleNextAttempt(config, nextTick, now)
+                            prefetchThumbnailsForActive(config)
                             notifyStateChanged()
                             notifyRemoteAutoApplied(providerShortName(source))
                             return PullOutcome.AUTO_APPLIED
@@ -925,7 +939,7 @@ internal class ProfileSyncCoordinator internal constructor(
                         fetchedAt = now,
                         reason = decision.reason,
                         conflicts = decision.conflictingKeys,
-                        conflictingLabelKeys = decision.conflictingLabelKeys,
+                        conflictingItemKeys = decision.conflictingItemKeys,
                         sourceIdentity = source.identity(),
                     )
                     val stagedStatus = ProfileSyncStatus(
@@ -947,6 +961,30 @@ internal class ProfileSyncCoordinator internal constructor(
             deferredFetch = DeferredFetch(source.identity(), bytes, fingerprint, now)
         }
         return PullOutcome.DEFERRED
+    }
+
+    fun prefetchThumbnailsForCurrentState() {
+        syncHandler.post {
+            prefetchThumbnailsForActive(configStore.load())
+        }
+    }
+
+    private fun prefetchThumbnailsForActive(config: ProfileSyncConfig) {
+        val state = runCatching { layoutStore.state() }.getOrNull() ?: return
+        if (state.active.thumbnails.isEmpty()) return
+        val source = config.source
+        val secretCopy = if (source != null && config.credential.state == StoredCredentialState.STORED) {
+            (secretBox.read(source.credentialScope()) as? SecretBox.ReadResult.Found)?.secret
+        } else {
+            null
+        }
+        thumbnailFetcher.prefetchAsync(
+            profile = state.active,
+            undoProfile = state.undo,
+            syncSource = source,
+            secretCopy = secretCopy,
+            onAnyUpdated = ::notifyStateChanged,
+        )
     }
 
     private fun ensurePeriodicScheduled(config: ProfileSyncConfig) {

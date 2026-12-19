@@ -540,8 +540,8 @@ class AllAppsRegressionTest {
         val fixturePkg = "pkg:com.georgebuilds.tvhome.fixture"
         val resolved = HomeProfile(order = listOf(fixturePkg)).resolvedKeys(catalog)
         assertEquals(fixtureA, resolved.canonical(fixturePkg))
-        assertEquals(fixturePkg, TargetResolver.preferredKey(fixtureA, resolved, 4))
-        assertEquals(fixtureB, TargetResolver.preferredKey(fixtureB, resolved, 4))
+        assertEquals(fixturePkg, TargetResolver.preferredKey(fixtureA, resolved))
+        assertEquals(fixtureB, TargetResolver.preferredKey(fixtureB, resolved))
 
         val newAppsHideTv = HomeProfile(
             order = listOf(fixtureB),

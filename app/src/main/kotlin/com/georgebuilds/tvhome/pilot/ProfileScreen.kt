@@ -27,6 +27,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.AppKind
+import com.georgebuilds.tvhome.core.AppearanceSchedule
 import com.georgebuilds.tvhome.core.DeviceIdentity
 import com.georgebuilds.tvhome.core.EditorCarried
 import com.georgebuilds.tvhome.core.EditorEntry
@@ -38,12 +39,15 @@ import com.georgebuilds.tvhome.core.HiddenAppsDiff
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeDirection
+import com.georgebuilds.tvhome.core.HomeFont
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeResolution
 import com.georgebuilds.tvhome.core.HomeRoleState
+import com.georgebuilds.tvhome.core.HomeSections
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
+import com.georgebuilds.tvhome.core.ItemsDiff
 import com.georgebuilds.tvhome.core.LabelsDiff
 import com.georgebuilds.tvhome.core.LanTransferHtml
 import com.georgebuilds.tvhome.core.NativeSetupTarget
@@ -54,6 +58,8 @@ import com.georgebuilds.tvhome.core.ResolvedKeys
 import com.georgebuilds.tvhome.core.SessionUndo
 import com.georgebuilds.tvhome.core.ShownAppsDiff
 import com.georgebuilds.tvhome.core.TargetId
+import com.georgebuilds.tvhome.core.TileCornerRadius
+import com.georgebuilds.tvhome.core.TileShadow
 import com.georgebuilds.tvhome.core.WebThemeTokens
 import com.georgebuilds.tvhome.core.profilesync.ConflictChoice
 import com.georgebuilds.tvhome.core.profilesync.GitBlob
@@ -66,6 +72,7 @@ import com.georgebuilds.tvhome.core.profilesync.Validators
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.time.ZonedDateTime
 import java.util.Date
 import java.util.concurrent.Executors
 
@@ -263,6 +270,14 @@ class ProfileScreen : Activity() {
             diffField("Layout", current.appearance.layout.label, proposed.appearance.layout.label)
             diffField("Rail", current.appearance.railPosition.label, proposed.appearance.railPosition.label)
             diffField("Panels", current.appearance.panelPlacement.label, proposed.appearance.panelPlacement.label)
+            diffField("Font", current.appearance.font.label, proposed.appearance.font.label)
+            diffField("Tile corners", current.appearance.tiles.radius.label, proposed.appearance.tiles.radius.label)
+            diffField("Tile shadow", current.appearance.tiles.shadow.label, proposed.appearance.tiles.shadow.label)
+            diffField(
+                "Tile labels",
+                if (current.appearance.tiles.showLabels) "Show" else "Hide",
+                if (proposed.appearance.tiles.showLabels) "Show" else "Hide",
+            )
 
             val currentById = current.panels.associateBy { it.id }
             val proposedById = proposed.panels.associateBy { it.id }
@@ -296,10 +311,22 @@ class ProfileScreen : Activity() {
                 changes += "• LAN panel order updated"
             }
 
-            if (current.changesOrder(proposed, installed.map { it.key }, keys)) {
+            if (current.sections != proposed.sections) {
+                changes += if (proposed.sections.isNotEmpty()) {
+                    "• Sections updated (${proposed.sections.size}: ${proposed.sections.joinToString(", ") { it.title }})"
+                } else {
+                    "• Switched from sections to flat app order"
+                }
+            } else if (current.changesOrder(proposed, installed.map { it.key }, keys)) {
                 changes += "• App order updated"
             } else {
                 unchanged += "App order"
+            }
+            if (current.startFocus != proposed.startFocus) {
+                changes += "• Start focus: ${current.startFocus ?: "Default"} -> ${proposed.startFocus ?: "Default"}"
+            }
+            if (current.header != proposed.header) {
+                changes += "• Home header updated"
             }
 
             if (hiddenDiff.changed) {
@@ -382,10 +409,40 @@ class ProfileScreen : Activity() {
                 unchanged += "Custom labels (${proposed.labels.size})"
             }
 
-            if (current.ambient != proposed.ambient) {
-                changes += "• Ambient rest: ${current.ambient.summaryLabel} -> ${proposed.ambient.summaryLabel}"
+            val itemsDiff = ItemsDiff.compute(current.items, proposed.items, installed.mapTo(hashSetOf()) { it.key }, keys)
+            val thumbChanges = itemsDiff.thumbnailsAdded + itemsDiff.thumbnailsUpdated + itemsDiff.thumbnailsRemoved
+            if (thumbChanges.isNotEmpty()) {
+                changes += buildString {
+                    append("• Custom thumbnails: ${current.thumbnails.size} -> ${proposed.thumbnails.size}")
+                    for (change in thumbChanges) {
+                        val who = if (change.available) displayName(change.key) else "${change.key} (unavailable)"
+                        when {
+                            change.before == null -> append("\n  Add thumbnail: $who (${change.after?.source})")
+                            change.after == null -> append("\n  Remove thumbnail: $who")
+                            else -> append("\n  Update thumbnail: $who (${change.after?.source})")
+                        }
+                    }
+                }
+            } else if (proposed.thumbnails.isNotEmpty()) {
+                unchanged += "Custom thumbnails (${proposed.thumbnails.size})"
+            }
+            if (itemsDiff.showLabelChanges > 0) {
+                changes += "• Per-app label overrides updated (${itemsDiff.showLabelChanges})"
+            }
+
+            if (current.screenRest != proposed.screenRest) {
+                changes += "• Screen rest: ${current.screenRest.summaryLabel} -> ${proposed.screenRest.summaryLabel}"
             } else {
-                unchanged += "Ambient rest (${proposed.ambient.summaryLabel})"
+                unchanged += "Screen rest (${proposed.screenRest.summaryLabel})"
+            }
+            if (current.schedule != proposed.schedule) {
+                changes += if (proposed.schedule.isNotEmpty()) {
+                    "• Schedule: ${current.schedule.size} -> ${proposed.schedule.size} windows"
+                } else {
+                    "• Schedule cleared"
+                }
+            } else if (proposed.schedule.isNotEmpty()) {
+                unchanged += "Schedule (${proposed.schedule.size} windows)"
             }
 
             if (current.newApps != proposed.newApps) {
@@ -848,22 +905,85 @@ class ProfileScreen : Activity() {
 
         addMenuRow(ROW_LAN_TRANSFER, getString(R.string.profile_lan_transfer), onActivate = { openLanTransfer(null) })
 
+        val scheduleEval = AppearanceSchedule.evaluate(currentProfile, ZonedDateTime.now())
+        val activeWin = scheduleEval.activeWindow
+        val untilText = activeWin?.toText
+
         addSectionHeader("APPEARANCE", palette, topSpacing = 6)
         addMenuRow(
             id = ROW_THEME,
             label = "Theme",
-            valueText = currentProfile.appearance.theme.label,
+            valueText = if (activeWin?.set?.theme != null && untilText != null) {
+                getString(R.string.profile_scheduled_suffix, activeWin.set.theme!!.label, untilText)
+            } else {
+                currentProfile.appearance.theme.label
+            },
             onActivate = { stepTheme(1) },
             onStep = ::stepTheme,
         )
         addMenuRow(
             id = ROW_MODE,
             label = "Mode",
-            valueText = currentProfile.appearance.colorMode.label,
+            valueText = if (activeWin?.set?.colorMode != null && untilText != null) {
+                getString(R.string.profile_scheduled_suffix, activeWin.set.colorMode!!.label, untilText)
+            } else {
+                currentProfile.appearance.colorMode.label
+            },
             onActivate = ::toggleMode,
             onStep = { toggleMode() },
         )
+        addMenuRow(
+            id = ROW_FONT,
+            label = getString(R.string.profile_font),
+            valueText = currentProfile.appearance.font.label,
+            onActivate = { stepFont(1) },
+            onStep = ::stepFont,
+            viewId = R.id.profile_font,
+        )
+        addMenuRow(
+            id = ROW_TILE_RADIUS,
+            label = getString(R.string.profile_tile_corners),
+            valueText = currentProfile.appearance.tiles.radius.label,
+            onActivate = { stepTileRadius(1) },
+            onStep = ::stepTileRadius,
+            viewId = R.id.profile_tile_corners,
+        )
+        addMenuRow(
+            id = ROW_TILE_SHADOW,
+            label = getString(R.string.profile_tile_shadow),
+            valueText = currentProfile.appearance.tiles.shadow.label,
+            onActivate = { stepTileShadow(1) },
+            onStep = ::stepTileShadow,
+            viewId = R.id.profile_tile_shadow,
+        )
+        addMenuRow(
+            id = ROW_TILE_LABELS,
+            label = getString(R.string.profile_tile_labels),
+            valueText = getString(
+                if (currentProfile.appearance.tiles.showLabels) R.string.profile_tile_labels_show
+                else R.string.profile_tile_labels_hide,
+            ),
+            onActivate = ::toggleTileLabels,
+            onStep = { toggleTileLabels() },
+            viewId = R.id.profile_tile_labels,
+        )
+        if (scheduleEval.clockUnset) {
+            menuContainer.addView(TextView(this).apply {
+                text = getString(R.string.profile_schedule_paused_clock)
+                textSize = 14f
+                setTextColor(palette.warning)
+                isFocusable = false
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(2)
+                bottomMargin = dp(4)
+            })
+        }
 
+        val scheduledRest = activeWin?.set?.screenRest
+        val effectiveRest = scheduledRest?.applyTo(currentProfile.screenRest) ?: currentProfile.screenRest
         addSectionHeader(getString(R.string.profile_ambient_section), palette, topSpacing = 6)
         addMenuRow(
             id = ROW_REST_NOW,
@@ -874,7 +994,11 @@ class ProfileScreen : Activity() {
         addMenuRow(
             id = ROW_AMBIENT_TIMER,
             label = getString(R.string.profile_ambient_timer),
-            valueText = currentProfile.ambient.timerLabel,
+            valueText = if (scheduledRest?.idleMinutes != null && untilText != null) {
+                getString(R.string.profile_scheduled_suffix, effectiveRest.timerLabel, untilText)
+            } else {
+                currentProfile.screenRest.timerLabel
+            },
             onActivate = { stepAmbientTimer(1) },
             onStep = ::stepAmbientTimer,
             viewId = R.id.profile_ambient_timer,
@@ -882,7 +1006,11 @@ class ProfileScreen : Activity() {
         addMenuRow(
             id = ROW_AMBIENT_DISPLAY,
             label = getString(R.string.profile_ambient_display),
-            valueText = currentProfile.ambient.displayLabel,
+            valueText = if ((scheduledRest?.showClock != null || scheduledRest?.showPanels != null) && untilText != null) {
+                getString(R.string.profile_scheduled_suffix, effectiveRest.displayLabel, untilText)
+            } else {
+                currentProfile.screenRest.displayLabel
+            },
             onActivate = { stepAmbientDisplay(1) },
             onStep = ::stepAmbientDisplay,
             viewId = R.id.profile_ambient_display,
@@ -1050,37 +1178,74 @@ class ProfileScreen : Activity() {
         rebuilding = false
     }
 
+    private fun scheduledOverrideNotice(isOverridden: (com.georgebuilds.tvhome.core.SchedulePatch) -> Boolean): String? {
+        val eval = AppearanceSchedule.evaluate(currentProfile, ZonedDateTime.now())
+        val win = eval.activeWindow ?: return null
+        return if (isOverridden(win.set)) getString(R.string.profile_schedule_override_notice, win.toText) else null
+    }
+
     private fun stepTheme(delta: Int) {
         val nextTheme = currentProfile.appearance.theme.step(delta)
         val nextAppearance = currentProfile.appearance.copy(theme = nextTheme)
-        commitAppearance(nextAppearance, "Theme set to ${nextTheme.label}.")
+        val note = scheduledOverrideNotice { it.theme != null }
+        commitAppearance(nextAppearance, listOfNotNull("Theme set to ${nextTheme.label}.", note).joinToString(" "))
     }
 
     private fun toggleMode() {
         val nextMode = currentProfile.appearance.colorMode.toggled()
         val nextAppearance = currentProfile.appearance.copy(colorMode = nextMode)
-        commitAppearance(nextAppearance, "Mode set to ${nextMode.label}.")
+        val note = scheduledOverrideNotice { it.colorMode != null }
+        commitAppearance(nextAppearance, listOfNotNull("Mode set to ${nextMode.label}.", note).joinToString(" "))
+    }
+
+    private fun stepFont(delta: Int) {
+        val nextFont = currentProfile.appearance.font.step(delta)
+        val nextAppearance = currentProfile.appearance.copy(font = nextFont)
+        commitAppearance(nextAppearance, "Font set to ${nextFont.label}.")
+    }
+
+    private fun stepTileRadius(delta: Int) {
+        val nextRadius = currentProfile.appearance.tiles.radius.step(delta)
+        val nextAppearance = currentProfile.appearance.copy(tiles = currentProfile.appearance.tiles.copy(radius = nextRadius))
+        commitAppearance(nextAppearance, "Tile corners set to ${nextRadius.label}.")
+    }
+
+    private fun stepTileShadow(delta: Int) {
+        val nextShadow = currentProfile.appearance.tiles.shadow.step(delta)
+        val nextAppearance = currentProfile.appearance.copy(tiles = currentProfile.appearance.tiles.copy(shadow = nextShadow))
+        commitAppearance(nextAppearance, "Tile shadow set to ${nextShadow.label}.")
+    }
+
+    private fun toggleTileLabels() {
+        val nextShow = !currentProfile.appearance.tiles.showLabels
+        val nextAppearance = currentProfile.appearance.copy(tiles = currentProfile.appearance.tiles.copy(showLabels = nextShow))
+        val label = if (nextShow) "Show" else "Hide"
+        commitAppearance(nextAppearance, "Tile labels set to $label.")
     }
 
     private fun restScreenNow() {
         val result = Intent()
             .putExtra(EXTRA_ENTER_AMBIENT_REST, true)
             .putExtra(EXTRA_AMBIENT_THEME, currentProfile.appearance.theme.value)
-            .putExtra(EXTRA_AMBIENT_IDLE_MINUTES, currentProfile.ambient.idleMinutes)
-            .putExtra(EXTRA_AMBIENT_SHOW_CLOCK, currentProfile.ambient.showClock)
-            .putExtra(EXTRA_AMBIENT_SHOW_PANELS, currentProfile.ambient.showPanels)
+            .putExtra(EXTRA_AMBIENT_IDLE_MINUTES, currentProfile.screenRest.idleMinutes)
+            .putExtra(EXTRA_AMBIENT_SHOW_CLOCK, currentProfile.screenRest.showClock)
+            .putExtra(EXTRA_AMBIENT_SHOW_PANELS, currentProfile.screenRest.showPanels)
         setResult(RESULT_OK, result)
         finish()
     }
 
     private fun stepAmbientTimer(delta: Int) {
-        val nextAmbient = currentProfile.ambient.stepIdleMinutes(delta)
-        commitAmbient(nextAmbient, getString(R.string.profile_ambient_timer_announcement, nextAmbient.timerLabel))
+        val nextAmbient = currentProfile.screenRest.stepIdleMinutes(delta)
+        val note = scheduledOverrideNotice { it.screenRest?.idleMinutes != null }
+        val base = getString(R.string.profile_ambient_timer_announcement, nextAmbient.timerLabel)
+        commitAmbient(nextAmbient, listOfNotNull(base, note).joinToString(" "))
     }
 
     private fun stepAmbientDisplay(delta: Int) {
-        val nextAmbient = currentProfile.ambient.stepDisplay(delta)
-        commitAmbient(nextAmbient, getString(R.string.profile_ambient_display_announcement, nextAmbient.displayLabel))
+        val nextAmbient = currentProfile.screenRest.stepDisplay(delta)
+        val note = scheduledOverrideNotice { it.screenRest?.showClock != null || it.screenRest?.showPanels != null }
+        val base = getString(R.string.profile_ambient_display_announcement, nextAmbient.displayLabel)
+        commitAmbient(nextAmbient, listOfNotNull(base, note).joinToString(" "))
     }
 
     private fun openTvNamePicker() {
@@ -1435,7 +1600,7 @@ class ProfileScreen : Activity() {
         val expected = currentProfile
         val start = sessionStart ?: expected
         val startSlot = sessionStartSlot
-        val nextProfile = expected.copy(ambient = nextAmbient)
+        val nextProfile = expected.copy(screenRest = nextAmbient)
         val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
         val undoEntry = when {
             nextProfile == start -> sessionUndoEntry
@@ -1655,6 +1820,13 @@ class ProfileScreen : Activity() {
                     handleLanProfileSyncReceived(pending)
                 }
             },
+            uploadThumbnail = { bytes ->
+                val webp = ThumbnailDecoder.normalizeToWebp(bytes)
+                ThumbnailCache.get(this).putLocal(webp)
+            },
+            readThumbnail = { id ->
+                ThumbnailCache.get(this).readLocal(id)
+            },
         )
         lanTransferDialog = dialog
         syncCoordinator.setPhoneEditorListening(true)
@@ -1861,6 +2033,9 @@ class ProfileScreen : Activity() {
         readCatalog(profile, artwork = false, inputSource = tvInputDataSource).all.orderedBy(profile)
 
     private fun transferBytes(profile: HomeProfile, installed: List<Target>): ByteArray {
+        if (profile.sections.isNotEmpty()) {
+            return LayoutProfile.encode(profile)
+        }
         val keys = profile.resolvedKeys(installed)
         return LayoutProfile.encode(profile.copy(order = profile.effectiveOrder(installed.map { it.key }, keys)))
     }
@@ -2030,7 +2205,7 @@ class ProfileScreen : Activity() {
                 val nonConflicting = ProfileSyncReconciler.dropKeys(
                     state.activeSlot.override,
                     target.staged.conflicts,
-                    target.staged.conflictingLabelKeys,
+                    target.staged.conflictingItemKeys,
                 )
                 val pruned = FleetProfile.prune(nonConflicting, remoteResolved)
                 proposed = FleetProfile.apply(remoteResolved, pruned)
@@ -2056,6 +2231,7 @@ class ProfileScreen : Activity() {
                         StageReason.FIRST_SYNC -> add(getString(R.string.profile_sync_stage_first_sync, target.sourceLabel))
                         StageReason.EMPTY_HOME -> add(getString(R.string.profile_sync_stage_empty_home))
                         StageReason.PANEL_SOURCES_CHANGED -> add(getString(R.string.profile_sync_stage_panels))
+                        StageReason.THUMBNAIL_SOURCES_CHANGED -> add(getString(R.string.profile_sync_stage_thumbnails))
                         StageReason.CONFLICTING_OVERRIDES, StageReason.REVIEW_MODE -> Unit
                     }
                 }
@@ -2550,18 +2726,29 @@ class ProfileScreen : Activity() {
         val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
         val home = HomeView(this)
         val layout = candidate.proposed.appearance.layout
-        val nav = HomeNavigation(candidate.after.size, layout, candidate.proposed.appearance.railPosition)
+        val pageLayout = HomeSections.buildPages(candidate.proposed, candidate.after, Target::key, candidate.keys)
+        val orderedAfter = pageLayout.visibleItems
+        val nav = HomeNavigation(pageLayout.pages, layout, candidate.proposed.appearance.railPosition)
         val installedCount = candidate.installed.size
         val hiddenInstalledCount = candidate.installed.count {
             !candidate.proposed.isDefaultHidden(it) &&
                 !candidate.proposed.isVisible(it.key, defaultHidden = false, keys = candidate.keys)
         }
+        val thumbCache = ThumbnailCache.get(this)
+        val syncSourceId = currentSync.config.source?.identity()
         var lastApp = 0
         var page = 0
         fun show(index: Int) {
-            if (index >= 0) page = index / HomeNavigation.PAGE_SIZE
+            if (index >= 0) page = HomeSections.pageIndexOf(pageLayout.pages, index)
+            val currentPage = pageLayout.pages.getOrNull(page)
+            val pageApps = if (currentPage != null) {
+                orderedAfter.subList(currentPage.startIndex, currentPage.endIndexExclusive.coerceAtMost(orderedAfter.size))
+            } else {
+                emptyList()
+            }
+            val sectionShowLabels = currentPage?.sectionShowLabels
             home.show(
-                apps = candidate.after,
+                apps = orderedAfter,
                 appearance = candidate.proposed.appearance,
                 page = page,
                 selected = index,
@@ -2571,10 +2758,25 @@ class ProfileScreen : Activity() {
                 panels = candidate.proposed.panels,
                 installedCount = installedCount,
                 hiddenInstalledCount = hiddenInstalledCount,
+                header = candidate.proposed.header,
+                isTransientMessage = true,
+                pageTitle = currentPage?.headerText,
+                pageApps = pageApps,
+                pageStartIndex = currentPage?.startIndex ?: 0,
+                totalPagesOverride = pageLayout.pages.size.coerceAtLeast(1),
+                showLabelFor = { target -> candidate.proposed.effectiveShowLabel(target.key, sectionShowLabels, candidate.keys) },
+                thumbnailFor = { target -> candidate.proposed.effectiveThumbnail(target.key, candidate.keys) },
+                thumbnailCache = thumbCache,
+                syncSourceIdentity = syncSourceId,
             )
         }
         val initialFocus = when {
-            candidate.after.isNotEmpty() -> 0
+            orderedAfter.isNotEmpty() -> HomeSections.resolveStartFocus(
+                candidate.proposed.startFocus,
+                orderedAfter.map { it.key },
+                pageLayout.pages,
+                candidate.keys,
+            ) ?: 0
             installedCount > 0 -> HomeNavigation.ALL_APPS
             else -> HomeNavigation.SETTINGS
         }
@@ -2593,7 +2795,7 @@ class ProfileScreen : Activity() {
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     val to = nav.step(home.focusedIndex, lastApp, direction)
                     if (to >= 0) lastApp = to
-                    if (to >= 0 && to / HomeNavigation.PAGE_SIZE != page) show(to)
+                    if (to >= 0 && HomeSections.pageIndexOf(pageLayout.pages, to) != page) show(to)
                     else home.select(to)
                 }
                 true
@@ -2676,6 +2878,10 @@ class ProfileScreen : Activity() {
         private const val REQ_HOME_SETTINGS = 102
         private const val ROW_THEME = "theme"
         private const val ROW_MODE = "mode"
+        private const val ROW_FONT = "font"
+        private const val ROW_TILE_RADIUS = "tile_radius"
+        private const val ROW_TILE_SHADOW = "tile_shadow"
+        private const val ROW_TILE_LABELS = "tile_labels"
         private const val ROW_REST_NOW = "rest_now"
         private const val ROW_AMBIENT_TIMER = "ambient_timer"
         private const val ROW_AMBIENT_DISPLAY = "ambient_display"

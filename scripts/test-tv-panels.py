@@ -92,10 +92,33 @@ def review(profile, name, expected):
 
 
 def run(server):
-    profile = json.loads((fixtures / "mirror-v3.json").read_text())
-    for panel in profile["panels"]:
-        panel["source"] = panel["source"].replace("192.168.50.20:8080", f"10.0.2.2:{server.server_port}")
-    profile["order"] = [layout.ID_A, layout.ID_B]
+    profile = {
+        "version": 1,
+        "home": {"order": [layout.ID_A, layout.ID_B]},
+        "appearance": {
+            "theme": "glade",
+            "colorMode": "dark",
+            "layout": "grid",
+            "railPosition": "right",
+            "panelPlacement": "rail",
+        },
+        "panels": [
+            {
+                "id": "office-agenda",
+                "title": "Office agenda",
+                "template": "agenda",
+                "source": f"http://10.0.2.2:{server.server_port}/agenda.json",
+                "refreshSeconds": 30,
+            },
+            {
+                "id": "office-status",
+                "title": "Office status",
+                "template": "chips",
+                "source": f"http://10.0.2.2:{server.server_port}/chips.json",
+                "refreshSeconds": 30,
+            },
+        ],
+    }
     layout.restart()
     layout.profiles_menu()
     review(profile, "panel-sources", profile["panels"][1]["source"])
@@ -157,7 +180,7 @@ def run(server):
     tv.wait_for(lambda: server.closed_after, lambda t: t is not None, "trickle feed deadline")
     assert 3 <= server.closed_after < 9, server.closed_after
     layout.profiles_menu()
-    review({"version": 2, "order": []}, "remove-panels", "Remove LAN panels")
+    review({"version": 1, "home": {"order": []}}, "remove-panels", "Remove LAN panels")
     layout.applies()
     tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "profile committed before restart")
     layout.restart()
@@ -167,14 +190,15 @@ def run(server):
     assert "Sample planning session" not in str(layout.snapshot())
     layout.profiles_menu()
     exported = layout.export()
-    assert exported["panels"] == [] and exported["railPosition"] == "left"
+    assert exported.get("panels", []) == [] and exported["appearance"]["railPosition"] == "left"
     server.mode = "offline"
     layout.choose("Undo last change")
     layout.observe("undo-without-old-cache", lambda s: s[0].count("Unavailable") == 2 and
                    "Sample planning session" not in str(s))
     assert_placement("right")
     layout.profiles_menu()
-    left_list = dict(profile, railPosition="left", layout="list")
+    left_list = json.loads(json.dumps(profile))
+    left_list["appearance"].update({"railPosition": "left", "layout": "list"})
     review(left_list, "left-list-review", left_list["panels"][0]["source"])
     server.mode = "live"
     layout.applies()
@@ -200,10 +224,10 @@ def run(server):
     focus(layout.A)
     layout.capture("left-list-live-panels")
     layout.profiles_menu(columns=1)
-    assert layout.export()["panelPlacement"] == "rail"
-    original_v3 = left_list.copy()
-    del original_v3["panelPlacement"]
-    review(original_v3, "omitted-placement-review", "Panels: In rail -> Top")
+    assert layout.export()["appearance"]["panelPlacement"] == "rail"
+    original_v1 = json.loads(json.dumps(left_list))
+    del original_v1["appearance"]["panelPlacement"]
+    review(original_v1, "omitted-placement-review", "Panels: In rail -> Top")
     key("LEFT")
     key("CENTER")
     focus(layout.A)
@@ -216,7 +240,7 @@ def run(server):
     focus("Layout profile")
     # Return the isolated AVD to the original layout for launcher regression instrumentation.
     layout.profiles_menu()
-    review({"version": 1, "order": []}, "legacy-removes-panels", "Remove LAN panels")
+    review({"version": 1, "home": {"order": []}}, "legacy-removes-panels", "Remove LAN panels")
     layout.applies()
     tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "profile committed before restart")
     layout.restart()

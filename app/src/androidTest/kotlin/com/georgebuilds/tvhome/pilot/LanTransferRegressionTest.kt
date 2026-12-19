@@ -685,22 +685,29 @@ class LanTransferRegressionTest {
             // What the editor sends back goes through the unchanged upload route and validator. The
             // Look and Screen rest tabs add the two optional fields only when they leave the default.
             val plain = LayoutProfile.read(ByteArrayInputStream(draft.toString().toByteArray()))
-            assertEquals(PanelPlacement.TOP, plain.appearance?.panelPlacement)
-            assertEquals(AmbientConfig.DEFAULT, plain.ambient)
-            draft.put("theme", "hearth").put("colorMode", "light").put("layout", "list")
-                .put("railPosition", "right").put("panelPlacement", "rail")
-                .put("ambient", JSONObject().put("idleMinutes", 10).put("showClock", true).put("showPanels", false))
-            draft.put("labels", JSONObject().put("example.tv/example.tv.First", "Films"))
+            assertEquals(PanelPlacement.TOP, plain.appearance.panelPlacement)
+            assertEquals(AmbientConfig.DEFAULT, plain.screenRest)
+            draft.put(
+                "appearance",
+                JSONObject()
+                    .put("theme", "hearth")
+                    .put("colorMode", "light")
+                    .put("layout", "list")
+                    .put("railPosition", "right")
+                    .put("panelPlacement", "rail"),
+            )
+            draft.put("screenRest", JSONObject().put("idleMinutes", 10).put("showClock", true).put("showPanels", false))
+            draft.put("items", JSONObject().put("example.tv/example.tv.First", JSONObject().put("label", "Films")))
             val (sendStatus, _) = httpPost("$base/profile.json", draft.toString(), "application/json")
             assertEquals(200, sendStatus)
             assertTrue(listener.receivedLatch.await(5, TimeUnit.SECONDS))
             val received = checkNotNull(listener.received.get())
-            assertEquals("Films", received.labels["example.tv/example.tv.First"])
+            assertEquals("Films", received.items["example.tv/example.tv.First"]?.label)
             assertEquals(
                 HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT, HomeLayout.LIST, RailPosition.RIGHT, PanelPlacement.RAIL),
                 received.appearance,
             )
-            assertEquals(AmbientConfig(idleMinutes = 10, showClock = true, showPanels = false), received.ambient)
+            assertEquals(AmbientConfig(idleMinutes = 10, showClock = true, showPanels = false), received.screenRest)
         } finally {
             server.close()
         }
@@ -795,7 +802,7 @@ class LanTransferRegressionTest {
             waitUi("ProfileScreen did not finish initial load") { !screen.isBusy }
             instrumentation.runOnMainSync {
                 screen.handleLanProfileReceived(
-                    ProfileImport(emptyList(), HomeAppearance(HomeTheme.HEARTH)),
+                    ProfileImport(order = emptyList(), appearance = HomeAppearance(HomeTheme.HEARTH)),
                     fromEditor = true,
                 )
             }

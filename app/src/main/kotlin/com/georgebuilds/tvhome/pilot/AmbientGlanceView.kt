@@ -15,6 +15,7 @@ import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.AmbientDrift
 import com.georgebuilds.tvhome.core.AmbientState
 import com.georgebuilds.tvhome.core.DriftOffset
+import com.georgebuilds.tvhome.core.HomeFont
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
 import java.text.SimpleDateFormat
@@ -28,6 +29,7 @@ internal class AmbientGlanceView(context: Context) : FrameLayout(context) {
     )
 
     private var palette = HomePalette.ambientOf(HomeTheme.LUMEN)
+    private var currentFont = HomeFont.SYSTEM
     private var showingClock = false
     private var showingPanels = false
     private val panelCards = mutableMapOf<String, PanelCardViews>()
@@ -130,8 +132,10 @@ internal class AmbientGlanceView(context: Context) : FrameLayout(context) {
         panels: List<HookPanel>,
         panelContents: Map<String, PanelContent?>,
         announce: Boolean = false,
+        font: HomeFont = HomeFont.SYSTEM,
     ) {
         palette = HomePalette.ambientOf(theme)
+        currentFont = font
         setBackgroundColor(palette.background)
 
         showingClock = config.showClock
@@ -141,6 +145,17 @@ internal class AmbientGlanceView(context: Context) : FrameLayout(context) {
         accentBar.background = GradientDrawable().apply {
             cornerRadius = dp(2).toFloat()
             setColor(palette.accent)
+        }
+        if (font == HomeFont.SYSTEM) {
+            clockView.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            clockView.fontFeatureSettings = "tnum"
+            dateView.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            dateView.fontFeatureSettings = null
+            blackoutHint.typeface = Typeface.DEFAULT
+        } else {
+            HomeTypography.applyTo(clockView, font, bold = false, tabularNumerals = true)
+            HomeTypography.applyTo(dateView, font, bold = true)
+            HomeTypography.applyTo(blackoutHint, font, bold = false)
         }
         clockView.setTextColor(palette.clock)
         dateView.setTextColor(palette.date)
@@ -369,7 +384,7 @@ internal class AmbientGlanceView(context: Context) : FrameLayout(context) {
         text = value
         textSize = size
         setTextColor(color)
-        if (bold) setTypeface(null, Typeface.BOLD)
+        HomeTypography.applyTo(this, currentFont, bold = bold)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         isFocusable = false

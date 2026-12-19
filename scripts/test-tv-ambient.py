@@ -114,12 +114,14 @@ def run_journey(flavor):
     layout.profiles_menu()
     layout.export()
     hearth_light = {
-        "version": 3,
-        "order": [],
-        "theme": "hearth",
-        "colorMode": "light",
-        "layout": "grid",
-        "railPosition": "left",
+        "version": 1,
+        "home": {"order": []},
+        "appearance": {
+            "theme": "hearth",
+            "colorMode": "light",
+            "layout": "grid",
+            "railPosition": "left",
+        },
         "panels": [],
     }
     layout.push_profile(json.dumps(hearth_light, indent=2))
@@ -161,12 +163,12 @@ def run_journey(flavor):
     )
 
     exported = layout.export()
-    assert exported.get("ambient") == {
+    assert exported.get("screenRest") == {
         "idleMinutes": 10,
         "showClock": True,
         "showPanels": True,
     }, exported
-    assert (exported["theme"], exported["colorMode"]) == ("hearth", "light"), exported
+    assert (exported["appearance"]["theme"], exported["appearance"]["colorMode"]) == ("hearth", "light"), exported
 
     # 3. Activate Rest screen now -> OLED #000000 canvas in Hearth Light, uiautomator stays responsive.
     layout.choose("Rest screen now")
@@ -205,7 +207,7 @@ def run_journey(flavor):
     tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "Undo returned to Home")
     layout.profiles_menu()
     undone_export = layout.export()
-    assert "ambient" not in undone_export, f"Expected default ambient omitted after Undo: {undone_export}"
+    assert "screenRest" not in undone_export, f"Expected default screenRest omitted after Undo: {undone_export}"
 
     # 7. Switch Ambient display to Blackout, activate Rest screen now, wait 2.5s, verify pure #000000 & Back wake.
     layout.seek_profile_action("Ambient display")
@@ -244,7 +246,7 @@ def run_journey(flavor):
     tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "Blackout Undo returned to Home")
     layout.profiles_menu()
     restored_export = layout.export()
-    assert "ambient" not in restored_export, f"Expected ambient omitted after Blackout Undo: {restored_export}"
+    assert "screenRest" not in restored_export, f"Expected screenRest omitted after Blackout Undo: {restored_export}"
 
     layout.choose("Reset to default layout")
     layout.profile_case(

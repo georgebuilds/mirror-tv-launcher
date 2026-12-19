@@ -16,6 +16,7 @@ import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.ItemConfig
 import com.georgebuilds.tvhome.core.TvInputPort
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -250,12 +251,19 @@ class TvInputsRegressionTest {
         val current = HomeProfile(
             order = listOf(appA, hdmi1Key, tunerKey),
             hidden = setOf(absentInputKey),
-            labels = mapOf(tunerKey to "Old Tuner", "input:com.oem/.Old/HW9" to "Gone"),
+            items = mapOf(
+                tunerKey to ItemConfig(label = "Old Tuner"),
+                "input:com.oem/.Old/HW9" to ItemConfig(label = "Gone"),
+            ),
         )
         val proposed = HomeProfile(
             order = listOf(hdmi1Key, tunerKey, appA),
             hidden = setOf("input:com.oem/.NewHidden/HW7"),
-            labels = mapOf(hdmi1Key to "PS5", tunerKey to "Antenna TV", absentInputKey to "Retro"),
+            items = mapOf(
+                hdmi1Key to ItemConfig(label = "PS5"),
+                tunerKey to ItemConfig(label = "Antenna TV"),
+                absentInputKey to ItemConfig(label = "Retro"),
+            ),
         )
         val proposal = ProfileScreen.Proposal(
             current = current,
@@ -300,7 +308,7 @@ class TvInputsRegressionTest {
         val hdmi2 = fixtureInput(hdmi2Raw, TvInputPort.TYPE_HDMI, "HDMI 2", passthrough = true)
         val source = MutableInputSource(listOf(hdmi1, hdmi2))
 
-        resetStore(HomeProfile(order = listOf(hdmi1Key, hdmi2Key), labels = mapOf(hdmi1Key to "PS5")))
+        resetStore(HomeProfile(order = listOf(hdmi1Key, hdmi2Key), items = mapOf(hdmi1Key to ItemConfig(label = "PS5"))))
         val home = openHome()
         try {
             var refreshBefore = 0

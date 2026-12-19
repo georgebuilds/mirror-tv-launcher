@@ -13,19 +13,26 @@ import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
 import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.AppKind
+import com.georgebuilds.tvhome.core.CANONICAL_PROFILE_VERSION
 import com.georgebuilds.tvhome.core.DeviceIdentity
 import com.georgebuilds.tvhome.core.DeviceMatch
 import com.georgebuilds.tvhome.core.DeviceOverlay
+import com.georgebuilds.tvhome.core.FieldPatch
 import com.georgebuilds.tvhome.core.FleetDocument
 import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HiddenAppsDiff
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
+import com.georgebuilds.tvhome.core.HomeFont
+import com.georgebuilds.tvhome.core.HomeHeader
+import com.georgebuilds.tvhome.core.HomeHeaderPatch
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.HomeSection
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
+import com.georgebuilds.tvhome.core.ItemConfig
 import com.georgebuilds.tvhome.core.LabelsDiff
 import com.georgebuilds.tvhome.core.NewAppPosition
 import com.georgebuilds.tvhome.core.NewAppVisibility
@@ -35,9 +42,14 @@ import com.georgebuilds.tvhome.core.PanelTemplate
 import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.ProfileMeta
 import com.georgebuilds.tvhome.core.ProfilePatch
-import com.georgebuilds.tvhome.core.ProfileVersion
 import com.georgebuilds.tvhome.core.RailPosition
+import com.georgebuilds.tvhome.core.ScreenRestPatch
 import com.georgebuilds.tvhome.core.ShownAppsDiff
+import com.georgebuilds.tvhome.core.ThumbnailFit
+import com.georgebuilds.tvhome.core.ThumbnailSpec
+import com.georgebuilds.tvhome.core.TileAppearance
+import com.georgebuilds.tvhome.core.TileCornerRadius
+import com.georgebuilds.tvhome.core.TileShadow
 import com.georgebuilds.tvhome.core.TvInputPort
 import org.json.JSONArray
 import org.json.JSONObject
@@ -351,27 +363,27 @@ class LayoutProfileRegressionTest {
             assertTrue(json, runCatching { LayoutProfile.read(json.byteInputStream()) }.isFailure)
         }
 
-        // Empty and partial ambient objects resolve defaults cleanly.
+        // Empty and partial screenRest objects resolve defaults cleanly.
         assertEquals(
             AmbientConfig.DEFAULT,
-            LayoutProfile.read("""{"version":3,"order":[],"ambient":{}}""".byteInputStream()).ambient,
+            LayoutProfile.read("""{"version":1,"screenRest":{}}""".byteInputStream()).screenRest,
         )
         assertEquals(
             AmbientConfig(idleMinutes = 10, showClock = true, showPanels = true),
-            LayoutProfile.read("""{"version":3,"order":[],"ambient":{"idleMinutes":10}}""".byteInputStream()).ambient,
+            LayoutProfile.read("""{"version":1,"screenRest":{"idleMinutes":10}}""".byteInputStream()).screenRest,
         )
 
-        // Canonical export omits "ambient" when at default, and emits all three fields when non-default.
+        // Canonical export omits "screenRest" when at default, and emits all three fields when non-default.
         val defaultJson = JSONObject(LayoutProfile.encode(HomeProfile()).toString(Charsets.UTF_8))
-        assertFalse(defaultJson.has("ambient"))
+        assertFalse(defaultJson.has("screenRest"))
 
         val blackoutOff = HomeProfile(
             order = listOf(a, b),
-            ambient = AmbientConfig(idleMinutes = 0, showClock = false, showPanels = false),
+            screenRest = AmbientConfig(idleMinutes = 0, showClock = false, showPanels = false),
         )
         val blackoutJson = JSONObject(LayoutProfile.encode(blackoutOff).toString(Charsets.UTF_8))
-        assertTrue(blackoutJson.has("ambient"))
-        val blackoutObj = blackoutJson.getJSONObject("ambient")
+        assertTrue(blackoutJson.has("screenRest"))
+        val blackoutObj = blackoutJson.getJSONObject("screenRest")
         assertEquals(0, blackoutObj.getInt("idleMinutes"))
         assertFalse(blackoutObj.getBoolean("showClock"))
         assertFalse(blackoutObj.getBoolean("showPanels"))
@@ -380,7 +392,7 @@ class LayoutProfileRegressionTest {
 
         val timedClockOnly = HomeProfile(
             order = listOf(a, b),
-            ambient = AmbientConfig(idleMinutes = 15, showClock = true, showPanels = false),
+            screenRest = AmbientConfig(idleMinutes = 15, showClock = true, showPanels = false),
         )
         assertEquals(timedClockOnly, LayoutProfile.readStored(LayoutProfile.document(timedClockOnly)))
         assertEquals(
@@ -390,24 +402,24 @@ class LayoutProfileRegressionTest {
 
         // Stored prefs with an unsupported idleMinutes falls back safely to 0.
         val badStored = LayoutProfile.document(timedClockOnly).apply {
-            getJSONObject("ambient").put("idleMinutes", 99)
+            getJSONObject("screenRest").put("idleMinutes", 99)
         }
-        assertEquals(AmbientConfig(idleMinutes = 0, showClock = true, showPanels = false), LayoutProfile.readStored(badStored).ambient)
+        assertEquals(AmbientConfig(idleMinutes = 0, showClock = true, showPanels = false), LayoutProfile.readStored(badStored).screenRest)
 
-        // Proposal.description(): ambient-only diff, reset-to-default diff, and unchanged suffix.
+        // Proposal.description(): screenRest-only diff, reset-to-default diff, and unchanged suffix.
         val first = target(a, "First App")
         val second = target(b, "Second App")
         val base = HomeProfile(order = listOf(a, b))
         val ambientOnlyText = ProfileScreen.Proposal(base, timedClockOnly, listOf(first, second), listOf(first, second), emptyList()).description(0)
-        assertTrue(ambientOnlyText, ambientOnlyText.contains("• Ambient rest: Off -> 15 min (Clock only)"))
-        assertTrue(ambientOnlyText, ambientOnlyText.contains("Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), App order, Hidden apps (None)"))
+        assertTrue(ambientOnlyText, ambientOnlyText.contains("• Screen rest: Off -> 15 min (Clock only)"))
+        assertTrue(ambientOnlyText, ambientOnlyText.contains("Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top)"))
 
         val resetToDefaultText = ProfileScreen.Proposal(timedClockOnly, base, listOf(first, second), listOf(first, second), emptyList()).description(0)
-        assertTrue(resetToDefaultText, resetToDefaultText.contains("• Ambient rest: 15 min (Clock only) -> Off"))
+        assertTrue(resetToDefaultText, resetToDefaultText.contains("• Screen rest: 15 min (Clock only) -> Off"))
 
         // saveAmbient: optimistic concurrency, SessionUndo collapsing, revision rotation + cache invalidation.
         val panel = HookPanel("demo", "Demo", PanelTemplate.CHIPS, "http://10.0.2.2/chips", 30)
-        val priorImport = HomeProfile(order = listOf(a), ambient = AmbientConfig(idleMinutes = 5))
+        val priorImport = HomeProfile(order = listOf(a), screenRest = AmbientConfig(idleMinutes = 5))
         val start = HomeProfile(order = listOf(a, b), panels = listOf(panel))
         assertEquals(LayoutStore.Result.SAVED, store.apply(HomeProfile(), priorImport))
         assertEquals(LayoutStore.Result.SAVED, store.apply(priorImport, start))
@@ -423,7 +435,7 @@ class LayoutProfileRegressionTest {
         val tenMin = AmbientConfig(idleMinutes = 10)
         assertEquals(LayoutStore.Result.SAVED, store.saveAmbient(sessionStart, tenMin, sessionStart))
         val afterFirst = store.active()
-        assertEquals(tenMin, afterFirst.ambient)
+        assertEquals(tenMin, afterFirst.screenRest)
         assertEquals(sessionStart, store.undoSnapshot())
         assertNotEquals(initialScope.revision, store.panelScope().revision)
         assertNull(store.cached(initialScope, "demo"))
@@ -434,7 +446,7 @@ class LayoutProfileRegressionTest {
         val blackoutTimed = AmbientConfig(idleMinutes = 10, showClock = false, showPanels = false)
         assertEquals(LayoutStore.Result.SAVED, store.saveAmbient(afterFirst, blackoutTimed, sessionStart))
         val afterSecond = store.active()
-        assertEquals(blackoutTimed, afterSecond.ambient)
+        assertEquals(blackoutTimed, afterSecond.screenRest)
         assertEquals(sessionStart, store.undoSnapshot())
 
         assertEquals(LayoutStore.Result.SAVED, store.saveAmbient(afterSecond, AmbientConfig.DEFAULT, sessionUndo))
@@ -615,16 +627,16 @@ class LayoutProfileRegressionTest {
         val status = HookPanel("office-status", "Office status", PanelTemplate.CHIPS, "http://192.168.50.20:8080/chips.json", 60)
 
         // Single-field diff
-        val gladeProfile = HomeProfile(listOf(a, b), HomeAppearance(HomeTheme.GLADE, HomeColorMode.DARK))
+        val gladeProfile = HomeProfile(order = listOf(a, b), appearance = HomeAppearance(HomeTheme.GLADE, HomeColorMode.DARK))
         val lumenProfile = gladeProfile.copy(appearance = gladeProfile.appearance.copy(theme = HomeTheme.LUMEN))
         val singleDiff = ProfileScreen.Proposal(gladeProfile, lumenProfile, listOf(first, second), listOf(first, second), emptyList()).description(0)
         assertTrue(singleDiff, singleDiff.contains("Changes from current TV layout:"))
         assertTrue(singleDiff, singleDiff.contains("• Theme: Glade -> Lumen"))
-        assertTrue(singleDiff, singleDiff.contains("Unchanged: Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), App order, Hidden apps (None)"))
+        assertTrue(singleDiff, singleDiff.contains("Unchanged: Mode (Dark), Layout (Grid), Rail (Left), Panels (Top)"))
         assertFalse(singleDiff, singleDiff.contains("• Mode:"))
 
         // Multi-field diff with reordered apps and unavailable ID
-        val multiBefore = HomeProfile(listOf(a, b), HomeAppearance())
+        val multiBefore = HomeProfile(order = listOf(a, b), appearance = HomeAppearance())
         val multiAfter = HomeProfile(
             order = listOf(b, a, "com.example.absent/com.example.absent.Entry"),
             appearance = HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT, HomeLayout.LIST, RailPosition.RIGHT, PanelPlacement.RAIL),
@@ -1083,12 +1095,12 @@ class LayoutProfileRegressionTest {
         )
         malformed.forEach { json -> assertTrue(json, runCatching { LayoutProfile.read(json.byteInputStream()) }.isFailure) }
         val valid = "com.example/com.example.Écran\$Entry"
-        val v1 = LayoutProfile.read("""{"version":1,"order":["$valid"]}""".byteInputStream())
+        val v1 = LayoutProfile.read("""{"version":1,"home":{"order":["$valid"]}}""".byteInputStream())
         assertEquals(listOf(valid), v1.order)
-        assertNull(v1.appearance)
-        val v2 = HomeProfile(listOf(a, b), daylight)
+        assertEquals(HomeAppearance(), v1.appearance)
+        val v2 = HomeProfile(order = listOf(a, b), appearance = daylight)
         val decoded = LayoutProfile.read(LayoutProfile.encode(v2).inputStream())
-        assertEquals(v2, HomeProfile(decoded.order, checkNotNull(decoded.appearance)))
+        assertEquals(v2, HomeProfile(order = decoded.order, appearance = decoded.appearance))
     }
 
     private fun withStore(test: (LayoutStore, android.content.SharedPreferences, File) -> Unit) {
@@ -1121,8 +1133,8 @@ class LayoutProfileRegressionTest {
     }
 
     @Test fun failedWritesPreserveTheFullProfileAndUndo() = withStore { store, prefs, file ->
-        val original = HomeProfile(listOf(a, b))
-        val applied = HomeProfile(listOf(b, a), daylight)
+        val original = HomeProfile(order = listOf(a, b))
+        val applied = HomeProfile(order = listOf(b, a), appearance = daylight)
         assertEquals(LayoutStore.Result.SAVED, store.saveOrder(HomeProfile(), original.order))
         assertEquals(LayoutStore.Result.SAVED, store.apply(original, applied))
         assertEquals(LayoutStore.Result.CHANGED, store.apply(original, HomeProfile()))
@@ -1215,7 +1227,7 @@ class LayoutProfileRegressionTest {
             instrumentation.runOnMainSync {
                 instrumentation.callActivityOnResume(screen)
                 assertTrue("Expected onResume to enter busy state", screen.isBusy)
-                screen.handleLanProfileReceived(ProfileImport(emptyList(), HomeAppearance(HomeTheme.HEARTH)))
+                screen.handleLanProfileReceived(ProfileImport(order = emptyList(), appearance = HomeAppearance(HomeTheme.HEARTH)))
             }
             waitUi("Queued LAN profile handoff did not open Preview layout") {
                 !screen.isBusy && screen.isReviewShowing
@@ -1228,30 +1240,46 @@ class LayoutProfileRegressionTest {
     @Test fun v4PackageTargetsAndNewAppsAcceptExportAndStoreRoundTrip() = withStore { store, _, _ ->
         val hdmi1 = "input:com.oem/.Hdmi1/HW1"
         val hdmi2 = "input:com.oem/.Hdmi2/HW2"
-        val fullV4 = """
+        val fullV1 = """
             {
-              "version": 4,
-              "order": ["pkg:com.netflix.ninja", "$a", "$hdmi1", "pkg:gone.app"],
-              "hidden": ["pkg:com.hidden.tv", "$hdmi2"],
-              "shown": ["pkg:com.allowed.tv", "$b"],
-              "labels": {
-                "pkg:com.netflix.ninja": "Movies",
-                "$a": "First",
-                "$hdmi1": "PS5"
+              "version": 1,
+              "home": {
+                "order": ["pkg:com.netflix.ninja", "$a", "$hdmi1", "pkg:gone.app"],
+                "hidden": ["pkg:com.hidden.tv", "$hdmi2"],
+                "shown": ["pkg:com.allowed.tv", "$b"],
+                "header": {
+                  "title": "Living Room",
+                  "showTitle": true,
+                  "subtitle": "Press OK to open",
+                  "showSubtitle": false
+                },
+                "newApps": {
+                  "tv": "hide",
+                  "standard": "show",
+                  "position": "start"
+                }
               },
-              "newApps": {
-                "tv": "hide",
-                "standard": "show",
-                "position": "start"
+              "items": {
+                "pkg:com.netflix.ninja": { "label": "Movies", "thumbnail": "assets/netflix.webp" },
+                "$a": { "label": "First", "showLabel": false },
+                "$hdmi1": { "label": "PS5" }
               },
-              "theme": "hearth",
-              "colorMode": "light",
-              "layout": "list",
-              "railPosition": "right",
-              "panelPlacement": "rail"
+              "appearance": {
+                "theme": "hearth",
+                "colorMode": "light",
+                "layout": "list",
+                "railPosition": "right",
+                "panelPlacement": "rail",
+                "font": "atkinson",
+                "tiles": {
+                  "radius": "soft",
+                  "shadow": "subtle",
+                  "showLabels": false
+                }
+              }
             }
         """.trimIndent()
-        val imported = LayoutProfile.read(fullV4.byteInputStream())
+        val imported = LayoutProfile.read(fullV1.byteInputStream())
         val expectedPolicy = NewAppsPolicy(
             tv = NewAppVisibility.HIDE,
             standard = NewAppVisibility.SHOW,
@@ -1260,14 +1288,14 @@ class LayoutProfileRegressionTest {
         assertEquals(listOf("pkg:com.netflix.ninja", a, hdmi1, "pkg:gone.app"), imported.order)
         assertEquals(listOf("pkg:com.hidden.tv", hdmi2), imported.hidden)
         assertEquals(listOf("pkg:com.allowed.tv", b), imported.shown)
-        assertEquals(mapOf("pkg:com.netflix.ninja" to "Movies", a to "First", hdmi1 to "PS5"), imported.labels)
+        assertEquals(mapOf("pkg:com.netflix.ninja" to "Movies", a to "First", hdmi1 to "PS5"), imported.items.mapValues { it.value.label }.filterValues { it != null })
+        assertEquals(HomeHeader(title = "Living Room", showTitle = true, subtitle = "Press OK to open", showSubtitle = false), imported.header)
         assertEquals(expectedPolicy, imported.newApps)
 
         val proposed = imported.propose(HomeProfile(), emptyList())
-        assertEquals(4, ProfileVersion.lowest(proposed))
         val doc = LayoutProfile.document(proposed)
-        assertEquals(4, doc.getInt("version"))
-        assertNotNull(doc.optJSONObject("newApps"))
+        assertEquals(CANONICAL_PROFILE_VERSION, doc.getInt("version"))
+        assertNotNull(doc.getJSONObject("home").optJSONObject("newApps"))
         assertEquals(proposed, LayoutProfile.readStored(doc))
 
         // Canonical encode -> read -> propose -> encode is byte-identical.
@@ -1282,25 +1310,27 @@ class LayoutProfileRegressionTest {
         assertTrue(store.undo())
         assertEquals(HomeProfile(), store.active())
 
-        // Partial newApps fills omitted keys with defaults; pkg:-only v4 omits default newApps.
-        val partialTv = LayoutProfile.read("""{"version":4,"order":[],"newApps":{"tv":"hide"}}""".byteInputStream())
+        // Partial newApps fills omitted keys with defaults; pkg:-only v1 omits default newApps.
+        val partialTv = LayoutProfile.read("""{"version":1,"home":{"newApps":{"tv":"hide"}}}""".byteInputStream())
         assertEquals(NewAppsPolicy(tv = NewAppVisibility.HIDE), partialTv.newApps)
-        val partialStd = LayoutProfile.read("""{"version":4,"order":[],"newApps":{"standard":"show"}}""".byteInputStream())
+        val partialStd = LayoutProfile.read("""{"version":1,"home":{"newApps":{"standard":"show"}}}""".byteInputStream())
         assertEquals(NewAppsPolicy(standard = NewAppVisibility.SHOW), partialStd.newApps)
-        val partialPos = LayoutProfile.read("""{"version":4,"order":[],"newApps":{"position":"start"}}""".byteInputStream())
+        val partialPos = LayoutProfile.read("""{"version":1,"home":{"newApps":{"position":"start"}}}""".byteInputStream())
         assertEquals(NewAppsPolicy(position = NewAppPosition.START), partialPos.newApps)
-        val emptyPolicy = LayoutProfile.read("""{"version":4,"order":["pkg:com.netflix.ninja"],"newApps":{}}""".byteInputStream())
+        val emptyPolicy = LayoutProfile.read("""{"version":1,"home":{"order":["pkg:com.netflix.ninja"],"newApps":{}}}""".byteInputStream())
         assertEquals(NewAppsPolicy(), emptyPolicy.newApps)
         val pkgOnly = emptyPolicy.propose(HomeProfile(), emptyList())
         val pkgOnlyDoc = LayoutProfile.document(pkgOnly)
-        assertEquals(4, pkgOnlyDoc.getInt("version"))
-        assertFalse(pkgOnlyDoc.has("newApps"))
+        assertEquals(CANONICAL_PROFILE_VERSION, pkgOnlyDoc.getInt("version"))
+        assertFalse(pkgOnlyDoc.getJSONObject("home").has("newApps"))
 
         // Malformed stored newApps falls back to defaults cleanly.
-        val badStored = LayoutProfile.document(proposed).put(
-            "newApps",
-            JSONObject().put("tv", "bogus").put("standard", 42).put("position", "middle"),
-        )
+        val badStored = LayoutProfile.document(proposed).apply {
+            getJSONObject("home").put(
+                "newApps",
+                JSONObject().put("tv", "bogus").put("standard", 42).put("position", "middle"),
+            )
+        }
         assertEquals(NewAppsPolicy(), LayoutProfile.readStored(badStored).newApps)
 
         // End-to-end catalog ordering, relabeling, visibility, and diffs with pkg: targets and newApps.
@@ -1320,7 +1350,7 @@ class LayoutProfileRegressionTest {
             order = listOf("pkg:com.netflix.ninja", "pkg:com.allowed.tv"),
             hidden = setOf("pkg:com.hidden.tv"),
             shown = setOf("pkg:com.allowed.tv"),
-            labels = mapOf("pkg:com.netflix.ninja" to "Movies"),
+            items = mapOf("pkg:com.netflix.ninja" to ItemConfig(label = "Movies")),
             newApps = NewAppsPolicy(
                 tv = NewAppVisibility.HIDE,
                 standard = NewAppVisibility.SHOW,
@@ -1427,24 +1457,18 @@ class LayoutProfileRegressionTest {
         assertEquals(listOf(b), distinctExact.shown)
     }
 
-    @Test fun v3ProfilesAndFixturesRoundTripByteIdenticallyAsV3() {
-        // Every existing repository profile fixture reads cleanly and exports canonically as v3.
-        val fixtureBytes = InstrumentationRegistry.getInstrumentation().context.assets.open("mirror-v3.json").use {
-            it.readBytes()
-        }
+    @Test fun unifiedV1ProfilesAndFixturesRoundTripByteIdentically() {
+        val fixtureBytes = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("fixtures/valid/v1-tailored-single-tv.json").use { it.readBytes() }
         val fixtureProfile = LayoutProfile.read(fixtureBytes.inputStream()).propose(HomeProfile(), emptyList())
-        assertEquals(NewAppsPolicy(), fixtureProfile.newApps)
-        assertEquals(3, ProfileVersion.lowest(fixtureProfile))
         val fixtureExport = LayoutProfile.encode(fixtureProfile)
         val fixtureJson = JSONObject(fixtureExport.toString(Charsets.UTF_8))
-        assertEquals(3, fixtureJson.getInt("version"))
-        assertFalse(fixtureJson.has("newApps"))
+        assertEquals(CANONICAL_PROFILE_VERSION, fixtureJson.getInt("version"))
         assertArrayEquals(
             fixtureExport,
             LayoutProfile.encode(LayoutProfile.read(fixtureExport.inputStream()).propose(HomeProfile(), emptyList())),
         )
 
-        // Exact byte-for-byte v3 canonical exports across minimal and full v3 shapes.
         val hdmi1 = "input:com.oem/.Hdmi1/HW1"
         val panel = HookPanel(
             id = "office-agenda",
@@ -1453,47 +1477,36 @@ class LayoutProfileRegressionTest {
             source = "http://192.168.50.20:8080/agenda.json",
             refreshSeconds = 30,
         )
-        val fullV3 = HomeProfile(
-            order = listOf(a, hdmi1, b),
+        val fullV1 = HomeProfile(
+            sections = listOf(HomeSection("watch", "Watch", listOf(a, hdmi1, b), showLabels = false)),
+            startFocus = "section:watch",
+            header = HomeHeader(title = "Office", showTitle = true, subtitle = "Quick launch", showSubtitle = false),
             appearance = HomeAppearance(
                 theme = HomeTheme.GLADE,
                 colorMode = HomeColorMode.LIGHT,
                 layout = HomeLayout.LIST,
                 railPosition = RailPosition.RIGHT,
                 panelPlacement = PanelPlacement.RAIL,
+                font = HomeFont.ATKINSON,
+                tiles = TileAppearance(TileCornerRadius.SOFT, TileShadow.SUBTLE, showLabels = false),
             ),
             panels = listOf(panel),
             hidden = setOf(b, hdmi1),
             shown = setOf(a),
-            labels = mapOf(hdmi1 to "Console", a to "Alpha"),
-            ambient = AmbientConfig(idleMinutes = 10, showClock = true, showPanels = false),
+            items = mapOf(
+                hdmi1 to ItemConfig(label = "Console"),
+                a to ItemConfig(
+                    label = "Alpha",
+                    thumbnail = ThumbnailSpec("assets/alpha.webp", ThumbnailFit.CONTAIN, "#1F2640"),
+                    showLabel = true,
+                ),
+            ),
+            screenRest = AmbientConfig(idleMinutes = 10, showClock = true, showPanels = false),
         )
-        val expectedEmptyV3 = (
-            JSONObject()
-                .put("version", 3)
-                .put("order", JSONArray())
-                .put("hidden", JSONArray())
-                .put("theme", "lumen")
-                .put("colorMode", "dark")
-                .put("layout", "grid")
-                .put("railPosition", "left")
-                .put("panels", JSONArray())
-                .toString(2) + "\n"
-            ).toByteArray(Charsets.UTF_8)
-        assertArrayEquals(expectedEmptyV3, LayoutProfile.encode(HomeProfile()))
-
-        // A v4 file that declares only v3 features (including explicit default newApps) exports back as v3.
-        val v4WithDefaultOnly = LayoutProfile.read(
-            """{"version":4,"order":[],"newApps":{"tv":"show","standard":"hide","position":"end"}}""".byteInputStream(),
-        ).propose(HomeProfile(), emptyList())
-        assertArrayEquals(expectedEmptyV3, LayoutProfile.encode(v4WithDefaultOnly))
-
-        for (profile in listOf(HomeProfile(), HomeProfile(listOf(a, b), daylight), fullV3, fixtureProfile)) {
-            assertEquals(3, ProfileVersion.lowest(profile))
+        for (profile in listOf(HomeProfile(), HomeProfile(order = listOf(a, b), appearance = daylight), fullV1, fixtureProfile)) {
             val firstBytes = LayoutProfile.encode(profile)
             val parsedJson = JSONObject(firstBytes.toString(Charsets.UTF_8))
-            assertEquals(3, parsedJson.getInt("version"))
-            assertFalse(parsedJson.has("newApps"))
+            assertEquals(CANONICAL_PROFILE_VERSION, parsedJson.getInt("version"))
             val reparsed = LayoutProfile.read(firstBytes.inputStream()).propose(HomeProfile(), emptyList())
             assertEquals(profile, reparsed)
             assertArrayEquals(firstBytes, LayoutProfile.encode(reparsed))
@@ -1740,16 +1753,16 @@ class LayoutProfileRegressionTest {
         assertEquals("office", identityPrefs.tvName())
         assertEquals(HomeTheme.HEARTH, store.active().appearance.theme)
 
-        // Persisting a non-empty override in profiles_v3 resolves through apply() and Undo restores {document, override}.
+        // Persisting a non-empty override in profiles_v4 resolves through apply() and Undo restores {document, override}.
         val activeSlot = store.state().activeSlot
-        val overriddenSlot = activeSlot.copy(override = ProfilePatch(ambient = AmbientConfig(idleMinutes = 15)))
+        val overriddenSlot = activeSlot.copy(override = ProfilePatch(screenRest = ScreenRestPatch(idleMinutes = 15)))
         assertEquals(LayoutStore.Result.SAVED, store.saveSlot(store.active(), overriddenSlot, LayoutStore.UndoEntry(activeSlot)))
-        assertEquals(15, store.active().ambient.idleMinutes)
-        assertEquals(ProfilePatch(ambient = AmbientConfig(idleMinutes = 15)), store.state().activeSlot.override)
+        assertEquals(15, store.active().screenRest.idleMinutes)
+        assertEquals(ProfilePatch(screenRest = ScreenRestPatch(idleMinutes = 15)), store.state().activeSlot.override)
         // activeDocument() folds the pending override on export.
-        assertEquals(15, store.activeDocument().devices[0].set.ambient?.idleMinutes)
+        assertEquals(15, store.activeDocument().devices[0].set.screenRest?.idleMinutes)
         assertTrue(store.undo())
-        assertEquals(0, store.active().ambient.idleMinutes)
+        assertEquals(0, store.active().screenRest.idleMinutes)
         assertEquals(ProfilePatch.EMPTY, store.state().activeSlot.override)
 
         // Fleet review header renders provenance lines cleanly in Proposal.description().
@@ -1851,9 +1864,8 @@ class LayoutProfileRegressionTest {
         val pkgOrderProfile = HomeProfile(order = listOf("pkg:com.netflix.ninja", b))
         assertEquals(LayoutStore.Result.SAVED, store.apply(HomeProfile(), pkgOrderProfile))
         val scope = store.panelScope()
-        assertEquals(4, scope.documentVersion)
         val pkgKeys = scope.profile.resolvedKeys(installed)
-        val reordered = scope.profile.reorderVisible(listOf(b, netflix, a), pkgKeys, scope.documentVersion)
+        val reordered = scope.profile.reorderVisible(listOf(b, netflix, a), pkgKeys)
         assertEquals(listOf(b, "pkg:com.netflix.ninja", "pkg:example.tv"), reordered)
         assertEquals(LayoutStore.Result.SAVED, store.saveOrder(scope.profile, reordered))
         assertEquals(listOf(b, "pkg:com.netflix.ninja", "pkg:example.tv"), store.active().order)

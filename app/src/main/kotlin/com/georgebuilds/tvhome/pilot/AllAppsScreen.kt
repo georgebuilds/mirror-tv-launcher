@@ -27,7 +27,6 @@ import com.georgebuilds.tvhome.core.AppKind
 import com.georgebuilds.tvhome.core.FocusAnchor
 import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeProfile
-import com.georgebuilds.tvhome.core.ProfileVersion
 import com.georgebuilds.tvhome.core.ResolvedKeys
 import com.georgebuilds.tvhome.core.SessionUndo
 import java.util.concurrent.Executors
@@ -74,7 +73,6 @@ class AllAppsScreen : Activity() {
 
     private var currentProfile = HomeProfile()
     private var currentUndo: HomeProfile? = null
-    private var activeVersion = ProfileVersion.V3
     private var sessionStart: HomeProfile? = null
     private var sessionStartSlot: LayoutStore.StoredSlot? = null
     private var sessionUndo: HomeProfile? = null
@@ -272,7 +270,6 @@ class AllAppsScreen : Activity() {
         }
         currentProfile = state.active
         currentUndo = state.undo
-        activeVersion = ProfileVersion.lowest(state.activeSlot.document)
     }
 
     internal fun refresh() {
@@ -932,7 +929,6 @@ class AllAppsScreen : Activity() {
             id = app.key,
             defaultHidden = expected.isDefaultHidden(app),
             keys = appKeys,
-            version = activeVersion,
         )
         val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
         val returningToStart = nextProfile == start && startSlot != null
@@ -960,7 +956,6 @@ class AllAppsScreen : Activity() {
                         LayoutStore.Result.SAVED -> {
                             currentProfile = latest.active
                             currentUndo = latest.undo
-                            activeVersion = ProfileVersion.lowest(latest.activeSlot.document)
                             appKeys = currentProfile.resolvedKeys(apps, sessionStart?.allKeys.orEmpty())
                             updateSummary()
                             decorateRows()
@@ -977,7 +972,6 @@ class AllAppsScreen : Activity() {
                             sessionUndoEntry = latest.undoEntry
                             currentProfile = latest.active
                             currentUndo = latest.undo
-                            activeVersion = ProfileVersion.lowest(latest.activeSlot.document)
                             appKeys = currentProfile.resolvedKeys(apps)
                             renderAll()
                             hasAnnouncement = true
