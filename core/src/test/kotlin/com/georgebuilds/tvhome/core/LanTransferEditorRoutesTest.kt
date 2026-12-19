@@ -204,4 +204,108 @@ class LanTransferEditorRoutesTest {
         assertTrue(text(attempt().response).contains("1 try left before the TV closes this session."))
         assertTrue(text(attempt().response).contains("<h2>Session closed</h2>"))
     }
+
+    @Test
+    fun profileSyncRoutesEnforceAuthCsrfContentTypeFramingAnd8KiBCap() {
+        val session = newSession()
+
+        // GET /t/<token>/profile-sync.json extends idle window and rejects wrong method/token/expired.
+        assertEquals(
+            RouteAction.SendProfileSyncState,
+            route(session, "GET", "/t/${creds.token}/profile-sync.json", nowMs = 100_000L),
+        )
+        assertEquals(400_000L, session.expiresAtMs)
+        assertEquals(405, respond(route(session, "POST", "/t/${creds.token}/profile-sync.json")).response.status)
+        assertEquals(403, respond(route(session, "GET", "/t/wrong/profile-sync.json")).response.status)
+        assertEquals(410, respond(route(session, "GET", "/t/${creds.token}/profile-sync.json", nowMs = 400_000L)).response.status)
+
+        val postCases = listOf(
+            "profile-sync/test" to ProfileSyncPostAction.TEST,
+            "profile-sync/save" to ProfileSyncPostAction.SAVE,
+            "profile-sync/now" to ProfileSyncPostAction.NOW,
+            "profile-sync/disconnect" to ProfileSyncPostAction.DISCONNECT,
+        )
+        val fresh = newSession()
+        val jsonHeaders = mapOf(
+            "origin" to "http://$host",
+            "sec-fetch-site" to "same-origin",
+            "content-type" to "application/json; charset=utf-8",
+            "content-length" to "128",
+        )
+        for ((subpath, expectedAction) in postCases) {
+            val path = "/t/${creds.token}/$subpath"
+            val read = assertIs<RouteAction.ReadProfileSyncBody>(
+                route(fresh, "POST", path, nowMs = 50_000L, headers = jsonHeaders),
+                subpath,
+            )
+            assertEquals(expectedAction, read.action)
+            assertEquals(BodyFraming.CONTENT_LENGTH, read.framing)
+            assertEquals(128, read.contentLength)
+            assertFalse(read.expectContinue)
+            assertEquals(350_000L, fresh.expiresAtMs)
+
+            // Wrong method -> 405, missing/bad Content-Type -> 415, oversized > 8 KiB -> 413, cross-origin -> 403.
+            assertEquals(405, respond(route(fresh, "GET", path)).response.status, subpath)
+            assertEquals(415, respond(route(fresh, "POST", path, headers = mapOf("content-type" to "text/plain"))).response.status, subpath)
+            assertEquals(
+                413,
+                respond(
+                    route(
+                        fresh,
+                        "POST",
+                        path,
+                        headers = jsonHeaders + ("content-length" to (LanTransferHttp.MAX_PROFILE_SYNC_BODY_BYTES + 1).toString()),
+                    ),
+                ).response.status,
+                subpath,
+            )
+            assertEquals(
+                403,
+                respond(route(fresh, "POST", path, headers = jsonHeaders + ("origin" to "http://evil.example"))).response.status,
+                subpath,
+            )
+            assertEquals(
+                403,
+                respond(route(fresh, "POST", path, headers = jsonHeaders + ("sec-fetch-site" to "cross-site"))).response.status,
+                subpath,
+            )
+        }
+
+        // Wrong token and expired session on profile-sync POST routes.
+        assertEquals(403, respond(route(fresh, "POST", "/t/wrong/profile-sync/save", headers = jsonHeaders)).response.status)
+        assertEquals(410, respond(route(fresh, "POST", "/t/${creds.token}/profile-sync/save", nowMs = 350_000L, headers = jsonHeaders)).response.status)
+    }
+
+    @Test
+    fun profileSyncHttpResponsesNeverEchoSubmittedSecretSentinel() {
+        val secretSentinel = "github_pat_SENTINEL_NEVER_ECHO_987654321"
+        val session = newSession()
+        val headers = mapOf(
+            "origin" to "http://$host",
+            "sec-fetch-site" to "same-origin",
+            "content-type" to "application/json",
+            "content-length" to "100",
+            "x-mirror-code" to secretSentinel,
+        )
+        val responses = listOf(
+            respond(route(session, "POST", "/t/$secretSentinel/profile-sync/test", headers = headers)).response,
+            respond(route(session, "POST", "/t/${creds.token}/profile-sync/save", headers = headers + ("content-type" to "text/plain"))).response,
+            respond(
+                route(
+                    session,
+                    "POST",
+                    "/t/${creds.token}/profile-sync/test",
+                    headers = headers + ("content-length" to (LanTransferHttp.MAX_PROFILE_SYNC_BODY_BYTES + 1).toString()),
+                ),
+            ).response,
+            LanTransferHttp.jsonOk("Sent to TV for approval."),
+            LanTransferHttp.jsonError(400, "Bad Request", "Could not unseal token."),
+            LanTransferHttp.jsonResponse("""{"ok":true,"state":"disabled"}""", 200, "OK"),
+            LanTransferHttp.unavailableResponse(TransferPhase.HANDOFF),
+        )
+        for (response in responses) {
+            val serialized = LanTransferHttp.serializeResponse(response).toString(Charsets.UTF_8)
+            assertFalse(serialized.contains(secretSentinel), "Response leaked secret sentinel: $serialized")
+        }
+    }
 }

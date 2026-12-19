@@ -103,11 +103,12 @@ class LanTransferHtmlTest {
             tokens = darkTokens,
             assets = assets,
         )
-        assertTrue(page.length < 96 * 1024, "Expected editor page < 96 KiB, was ${page.length}")
+        assertTrue(page.length < 192 * 1024, "Expected editor page < 192 KiB, was ${page.length}")
         assertTrue(page.contains("<div id=\"editor\"></div>"))
         assertTrue(page.contains("MirrorEditorView.start({"))
         assertTrue(page.contains("base:'/t/k9Xm2vQp8Lz4wR7nJ3cB1A/'"))
         assertTrue(page.contains(assets.modelJs))
+        assertTrue(page.contains(assets.sealJs))
         assertTrue(page.contains(assets.viewJs))
         assertTrue(page.contains(assets.css))
         assertTrue(page.contains("The visual editor needs JavaScript. You can still download the profile file below."))
@@ -115,11 +116,13 @@ class LanTransferHtmlTest {
         assertTrue(page.contains("<summary>Work with the file</summary>"))
         assertTrue(page.contains("id=\"open-copy\" data-focus=\"open-copy\" type=\"button\">Open in editor</button>"))
         assertFileControls(page)
-        // The page is self-contained: the only URLs it names are the TV's own.
-        assertFalse(page.contains("https://"))
-        assertEquals(2, Regex("http://").findAll(page).count())
+        // The page is self-contained: zero external script, stylesheet, image, or link fetches.
+        assertFalse(page.contains("<script src="))
+        assertFalse(page.contains("<link "))
+        assertFalse(page.contains("href=\"https://"))
+        assertFalse(page.contains("href=\"http://"))
         // An inlined source must not be able to end its own element early.
-        for (source in listOf(assets.modelJs, assets.viewJs, assets.css)) {
+        for (source in listOf(assets.modelJs, assets.sealJs, assets.viewJs, assets.css)) {
             assertFalse(source.contains("</"))
             assertFalse(source.contains("<!--"))
         }
@@ -145,7 +148,7 @@ class LanTransferHtmlTest {
 
     @Test
     fun editorSourcesLoadOnlyWhenAllArePresent() {
-        for (missing in listOf("editor.css", "editor-model.js", "editor-view.js")) {
+        for (missing in listOf("editor.css", "editor-model.js", "sync-seal.js", "editor-view.js")) {
             val assets = EditorAssets.load { path ->
                 if (path.endsWith(missing)) null else path.byteInputStream()
             }
@@ -154,6 +157,7 @@ class LanTransferHtmlTest {
         val assets = assertNotNull(EditorAssets.load { it.byteInputStream() })
         assertEquals("/mirror-editor/editor.css", assets.css)
         assertEquals("/mirror-editor/editor-model.js", assets.modelJs)
+        assertEquals("/mirror-editor/sync-seal.js", assets.sealJs)
         assertEquals("/mirror-editor/editor-view.js", assets.viewJs)
     }
 

@@ -50,6 +50,16 @@
     theme: 'Theme', colorMode: 'Mode', layout: 'Layout', railPosition: 'Rail side', panelPlacement: 'Panel position'
   };
   var IDLE_MINUTES = [0, 5, 10, 15, 30];
+  var SYNC_INTERVALS = [0, 5, 15, 30, 60];
+  var SYNC_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+  var SYNC_REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
+  var SYNC_PROJECT_ID_RE = /^[1-9][0-9]{0,18}$/;
+  var SYNC_PROJECT_SEG_RE = /^[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,254})$/;
+  var SYNC_REF_FORBIDDEN_RE = /[\s\u0000-\u001f\u007f-\u009f~^:?*[\\]/;
+  var SYNC_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
+  var SYNC_HEADER_TOKEN_RE = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]{1,64}$/;
+  var SYNC_DENIED_HEADERS = ['host', 'cookie', 'content-length', 'transfer-encoding', 'connection', 'accept-encoding', 'user-agent'];
+  var SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var REST_DISPLAYS = {
     panels: { label: 'Clock & panels', showClock: true, showPanels: true },
     clock: { label: 'Clock only', showClock: true, showPanels: false },
@@ -824,11 +834,166 @@
     return Math.max(0, lastSentAt + KEEPALIVE_GAP_MS - now);
   }
 
+  function isValidDeviceId(value) {
+    return typeof value === 'string' && DEVICE_ID_RE.test(value);
+  }
+
+  function syncIntervalLabel(minutes) {
+    return minutes === 0 ? 'Wake only' : minutes + ' min';
+  }
+
+  function isSyncOwner(value) {
+    return typeof value === 'string' && SYNC_OWNER_RE.test(value);
+  }
+
+  function isSyncRepo(value) {
+    return typeof value === 'string' && SYNC_REPO_RE.test(value) && value !== '.' && value !== '..';
+  }
+
+  function isSyncRef(value) {
+    return typeof value === 'string' &&
+      value.length >= 1 && value.length <= 255 &&
+      value.charAt(0) !== '-' &&
+      value.indexOf('..') < 0 &&
+      !SYNC_REF_FORBIDDEN_RE.test(value);
+  }
+
+  function isSyncPath(value) {
+    if (typeof value !== 'string' || value.length < 1 || value.length > 512) return false;
+    if (value.slice(-5) !== '.json') return false;
+    if (SYNC_CONTROL_RE.test(value) || value.indexOf('\\') >= 0) return false;
+    return value.split('/').every(function (segment) {
+      return segment.length > 0 && segment !== '.' && segment !== '..';
+    });
+  }
+
+  function isSyncGitLabProject(value) {
+    if (typeof value !== 'string') return false;
+    if (SYNC_PROJECT_ID_RE.test(value)) return true;
+    if (value.length > 255) return false;
+    var segments = value.split('/');
+    return segments.length >= 2 && segments.every(function (segment) {
+      return SYNC_PROJECT_SEG_RE.test(segment) && segment.indexOf('..') < 0;
+    });
+  }
+
+  function isAllowedSyncHeaderName(name) {
+    if (typeof name !== 'string' || !SYNC_HEADER_TOKEN_RE.test(name)) return false;
+    var lower = name.toLowerCase();
+    return !has(SYNC_DENIED_HEADERS, lower) && lower.indexOf('if-') !== 0;
+  }
+
+  function isPublicHttpsHost(host) {
+    if (!host || host.length > 253) return false;
+    var lower = host.toLowerCase();
+    if (lower === 'localhost' || lower.slice(-10) === '.localhost') return false;
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(lower)) {
+      var parts = lower.split('.').map(Number);
+      if (parts.some(function (n) { return n < 0 || n > 255; })) return false;
+      if (parts[0] === 0 || parts[0] === 127 || parts[0] >= 224) return false;
+      if (parts[0] === 169 && parts[1] === 254) return false;
+      return true;
+    }
+    var labels = lower.split('.');
+    if (labels.length < 2) return false;
+    if (/^\d+$/.test(labels[labels.length - 1])) return false;
+    return labels.every(function (label) {
+      return label.length >= 1 && label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label);
+    });
+  }
+
+  /**
+   * Parses a pasted GitHub or GitLab blob URL into provider fields, mirroring SyncSourceRules.parseBlobUrl.
+   * Returns null when the input is not a valid HTTPS blob URL pointing to a .json file.
+   */
+  function parseSyncBlobUrl(raw) {
+    if (typeof raw !== 'string') return null;
+    var trimmed = raw.trim();
+    if (!trimmed || trimmed.indexOf('https://') !== 0) return null;
+    var parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch (error) {
+      return null;
+    }
+    if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return null;
+    var host = parsed.hostname;
+    if (!isPublicHttpsHost(host)) return null;
+    var rawSegments = parsed.pathname.split('/').slice(1);
+    var segments = [];
+    for (var i = 0; i < rawSegments.length; i++) {
+      try {
+        segments.push(decodeURIComponent(rawSegments[i]));
+      } catch (error) {
+        return null;
+      }
+    }
+    var lowerHost = host.toLowerCase();
+    if (lowerHost === 'github.com' || lowerHost === 'www.github.com') {
+      if (segments.length < 5 || segments[2] !== 'blob') return null;
+      var owner = segments[0];
+      var repo = segments[1];
+      var ghRef = segments[3];
+      var ghPath = segments.slice(4).join('/');
+      if (!isSyncOwner(owner) || !isSyncRepo(repo) || !isSyncRef(ghRef) || !isSyncPath(ghPath)) return null;
+      return { kind: 'github', owner: owner, repo: repo, ref: ghRef, path: ghPath };
+    }
+    var marker = segments.indexOf('-');
+    if (marker < 2 || segments.length < marker + 4 || segments[marker + 1] !== 'blob') return null;
+    var project = segments.slice(0, marker).join('/');
+    var glRef = segments[marker + 2];
+    var glPath = segments.slice(marker + 3).join('/');
+    if (!isSyncGitLabProject(project) || !isSyncRef(glRef) || !isSyncPath(glPath)) return null;
+    var baseUrl = parsed.port ? 'https://' + host + ':' + parsed.port : 'https://' + host;
+    return { kind: 'gitlab', baseUrl: baseUrl, project: project, ref: glRef, path: glPath };
+  }
+
+  function formatSyncProtection(protection) {
+    if (protection === 'hardware') return 'hardware keystore';
+    if (protection === 'software') return 'software keystore';
+    return 'keystore';
+  }
+
+  function formatSyncDate(savedAt) {
+    if (typeof savedAt !== 'number' || !isFinite(savedAt) || savedAt <= 0) return '';
+    var d = new Date(savedAt);
+    return SHORT_MONTHS[d.getUTCMonth()] + ' ' + d.getUTCDate();
+  }
+
+  /** Mirrors SyncSource.credentialScope() so the phone UI detects when a saved token no longer matches. */
+  function syncCredentialScope(source) {
+    if (!source || typeof source !== 'object') return null;
+    if (source.kind === 'github') {
+      return 'github|api.github.com|' + String(source.owner || '').trim().toLowerCase() + '/' +
+        String(source.repo || '').trim().toLowerCase();
+    }
+    if (source.kind === 'gitlab') {
+      var base = String(source.baseUrl || 'https://gitlab.com').trim().replace(/\/+$/, '').toLowerCase();
+      return 'gitlab|' + base + '|' + String(source.project || '').trim();
+    }
+    if (source.kind === 'http') {
+      var rawUrl = String(source.url || '').trim();
+      var origin = rawUrl.toLowerCase();
+      try {
+        origin = new URL(rawUrl).origin.toLowerCase();
+      } catch (error) {
+        // Keep normalized raw string when URL is incomplete while typing.
+      }
+      var auth = source.auth || { type: 'none' };
+      var authScope = auth.type === 'header'
+        ? 'header:' + String(auth.name || '').trim().toLowerCase()
+        : (auth.type || 'none');
+      return 'http|' + origin + '|' + authScope;
+    }
+    return null;
+  }
+
   return {
     LABEL_LENGTH: LABEL_LENGTH,
     LABEL_COUNT: LABEL_COUNT,
     NAMES: NAMES,
     IDLE_MINUTES: IDLE_MINUTES,
+    SYNC_INTERVALS: SYNC_INTERVALS,
     REST_DISPLAYS: REST_DISPLAYS,
     look: look,
     setLook: setLook,
@@ -866,6 +1031,18 @@
     deadlines: deadlines,
     timeState: timeState,
     clockText: clockText,
-    keepaliveDelay: keepaliveDelay
+    keepaliveDelay: keepaliveDelay,
+    isValidDeviceId: isValidDeviceId,
+    syncIntervalLabel: syncIntervalLabel,
+    isSyncOwner: isSyncOwner,
+    isSyncRepo: isSyncRepo,
+    isSyncRef: isSyncRef,
+    isSyncPath: isSyncPath,
+    isSyncGitLabProject: isSyncGitLabProject,
+    isAllowedSyncHeaderName: isAllowedSyncHeaderName,
+    parseSyncBlobUrl: parseSyncBlobUrl,
+    formatSyncProtection: formatSyncProtection,
+    formatSyncDate: formatSyncDate,
+    syncCredentialScope: syncCredentialScope
   };
 }));

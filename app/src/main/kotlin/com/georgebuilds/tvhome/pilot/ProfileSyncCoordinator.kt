@@ -239,6 +239,43 @@ internal class ProfileSyncCoordinator internal constructor(
         return true
     }
 
+    internal fun syncNowForPhone(): SyncUiSnapshot {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var snapshot: SyncUiSnapshot? = null
+        syncHandler.post {
+            try {
+                executePull(
+                    manual = true,
+                    fromWake = false,
+                    bypassManualFloor = false,
+                    ignorePhoneEditorHold = true,
+                )
+                snapshot = readSnapshot()
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(20L, java.util.concurrent.TimeUnit.SECONDS)
+        return snapshot ?: readSnapshot()
+    }
+
+    internal fun fetchOnce(
+        source: SyncSource,
+        secret: com.georgebuilds.tvhome.core.profilesync.SyncSecret?,
+        validators: Validators = Validators(),
+    ): ProviderStep {
+        val handle = OkHttpSyncTransport.CancellationHandle()
+        return SyncEngine.run(
+            source = source,
+            validators = validators,
+            secret = secret,
+            transport = transport.asTransport(handle),
+            nowMs = nowMs(),
+            userAgent = userAgent,
+            allowDebugLoopback = allowDebugLoopback,
+        )
+    }
+
     fun onConfigChanged() {
         syncHandler.post {
             val config = configStore.load()
@@ -460,6 +497,7 @@ internal class ProfileSyncCoordinator internal constructor(
         manual: Boolean,
         fromWake: Boolean,
         bypassManualFloor: Boolean = false,
+        ignorePhoneEditorHold: Boolean = false,
     ): PullOutcome {
         val config = configStore.load()
         val source = config.source ?: return PullOutcome.SKIPPED
@@ -534,7 +572,9 @@ internal class ProfileSyncCoordinator internal constructor(
             return when (step) {
                 is ProviderStep.NotModified -> handleNotModified(config, source, step.validators, prevStatus, nowMs())
                 is ProviderStep.Failed -> handleFailed(config, step.error, prevStatus, nowMs(), fromWake)
-                is ProviderStep.Fetched -> handleFetched(config, source, step, prevStatus, nowMs(), manual)
+                is ProviderStep.Fetched -> handleFetched(
+                    config, source, step, prevStatus, nowMs(), manual, ignorePhoneEditorHold,
+                )
                 is ProviderStep.Request -> handleFailed(
                     config,
                     SyncError.Invalid("Too many requests."),
@@ -704,6 +744,7 @@ internal class ProfileSyncCoordinator internal constructor(
         prevStatus: ProfileSyncStatus,
         now: Long,
         manual: Boolean,
+        ignorePhoneEditorHold: Boolean = false,
     ): PullOutcome {
         val fingerprint = fetched.validators.blobId ?: GitBlob.sha1(fetched.bytes)
         val validatorsWithBlob = fetched.validators.copy(blobId = fingerprint)
@@ -751,6 +792,7 @@ internal class ProfileSyncCoordinator internal constructor(
             now = now,
             prevStatus = prevStatus,
             ignoreProfileScreenHold = manual,
+            ignorePhoneEditorHold = ignorePhoneEditorHold,
         )
     }
 
@@ -763,6 +805,7 @@ internal class ProfileSyncCoordinator internal constructor(
         now: Long,
         prevStatus: ProfileSyncStatus,
         ignoreProfileScreenHold: Boolean,
+        ignorePhoneEditorHold: Boolean = false,
     ): PullOutcome {
         val nextTick = SyncBackoff.afterSuccess(config.intervalMinutes, now)
         val shortFp = GitBlob.short(fingerprint)
@@ -782,7 +825,10 @@ internal class ProfileSyncCoordinator internal constructor(
             val emptyHome = HomeEmptyState.of(catalog.size, visibleCount) == HomeEmptyState.ALL_APPS_HIDDEN
             val panelSourcesChanged = ProfileSyncReconciler.panelSourcesChanged(state.active, candidateEffective)
             val activeHolds = synchronized(stateLock) {
-                if (ignoreProfileScreenHold) holds.copy(profileScreenResumed = false) else holds
+                holds.copy(
+                    profileScreenResumed = if (ignoreProfileScreenHold) false else holds.profileScreenResumed,
+                    phoneEditorListening = if (ignorePhoneEditorHold) false else holds.phoneEditorListening,
+                )
             }
 
             when (

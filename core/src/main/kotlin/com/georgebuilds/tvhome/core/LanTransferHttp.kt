@@ -30,12 +30,26 @@ sealed interface HeadParseResult {
     data class Error(val response: HttpResponse) : HeadParseResult
 }
 
+enum class ProfileSyncPostAction {
+    TEST,
+    SAVE,
+    NOW,
+    DISCONNECT,
+}
+
 sealed interface RouteAction {
     data class Respond(val response: HttpResponse, val shouldCloseServer: Boolean = false) : RouteAction
     data object ExportProfile : RouteAction
     data object SendEditorModel : RouteAction
+    data object SendProfileSyncState : RouteAction
     data class ReadUnlockBody(val framing: BodyFraming, val contentLength: Int, val expectContinue: Boolean) : RouteAction
     data class ReadProfileBody(val framing: BodyFraming, val contentLength: Int, val expectContinue: Boolean) : RouteAction
+    data class ReadProfileSyncBody(
+        val action: ProfileSyncPostAction,
+        val framing: BodyFraming,
+        val contentLength: Int,
+        val expectContinue: Boolean,
+    ) : RouteAction
 }
 
 /** The editor model response. [devicesChanged] is true when another phone loaded the editor. */
@@ -52,6 +66,7 @@ object LanTransferHttp {
     const val MAX_HEADER_COUNT = 32
     const val MAX_UNLOCK_BODY_BYTES = 64
     const val MAX_PROFILE_BODY_BYTES = LanTransferSession.MAX_BODY_BYTES
+    const val MAX_PROFILE_SYNC_BODY_BYTES = 8 * 1024
 
     const val HTML_CSP =
         "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; " +
@@ -289,6 +304,24 @@ object LanTransferHttp {
                     if (auth != AuthResult.OK) return authFailureResponse(auth, session)
                     return RouteAction.Respond(jsonResponse(EditorModelJson.sessionStatus(session, nowMs)))
                 }
+                "profile-sync.json" -> {
+                    if (head.method != "GET") return methodNotAllowed("GET")
+                    val auth = session.verifyTokenAndExtend(token, nowMs)
+                    if (auth != AuthResult.OK) return authFailureResponse(auth, session)
+                    return RouteAction.SendProfileSyncState
+                }
+                "profile-sync/test" -> return evaluateTokenProfileSyncPost(
+                    head, token, ProfileSyncPostAction.TEST, session, nowMs,
+                )
+                "profile-sync/save" -> return evaluateTokenProfileSyncPost(
+                    head, token, ProfileSyncPostAction.SAVE, session, nowMs,
+                )
+                "profile-sync/now" -> return evaluateTokenProfileSyncPost(
+                    head, token, ProfileSyncPostAction.NOW, session, nowMs,
+                )
+                "profile-sync/disconnect" -> return evaluateTokenProfileSyncPost(
+                    head, token, ProfileSyncPostAction.DISCONNECT, session, nowMs,
+                )
             }
         }
         return authFailureResponse(session.recordAuthFailure(nowMs), session)
@@ -342,6 +375,24 @@ object LanTransferHttp {
         if (head.method == "GET") return RouteAction.ExportProfile
         return parseBodyFraming(head.headers, MAX_PROFILE_BODY_BYTES) { framing, length, expect ->
             RouteAction.ReadProfileBody(framing, length, expect)
+        }
+    }
+
+    private fun evaluateTokenProfileSyncPost(
+        head: HttpRequestHead,
+        token: String,
+        action: ProfileSyncPostAction,
+        session: LanTransferSession,
+        nowMs: Long,
+    ): RouteAction {
+        if (head.method != "POST") return methodNotAllowed("POST")
+        if (mediaTypeOf(head.headers["content-type"]) != "application/json") {
+            return RouteAction.Respond(jsonError(415, "Unsupported Media Type", "Expected application/json."))
+        }
+        val auth = session.verifyTokenAndExtend(token, nowMs)
+        if (auth != AuthResult.OK) return authFailureResponse(auth, session)
+        return parseBodyFraming(head.headers, MAX_PROFILE_SYNC_BODY_BYTES) { framing, length, expect ->
+            RouteAction.ReadProfileSyncBody(action, framing, length, expect)
         }
     }
 
@@ -620,7 +671,7 @@ object LanTransferHttp {
         reason,
     )
 
-    private fun jsonResponse(json: String, status: Int = 200, reason: String = "OK"): HttpResponse = HttpResponse(
+    fun jsonResponse(json: String, status: Int = 200, reason: String = "OK"): HttpResponse = HttpResponse(
         status = status,
         reason = reason,
         contentType = "application/json; charset=utf-8",

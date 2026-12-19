@@ -9,10 +9,13 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { launchChrome, until } = require('./chrome.js');
+const Seal = require('../../main/resources/mirror-editor/sync-seal.js');
 
 const fixture = path.join(__dirname, '../../../build/editor-fixture');
 const read = (name) => fs.readFileSync(path.join(fixture, name), 'utf8');
 const TOKEN = 'fixtureFixtureFixture1';
+const SEAL_KEY_TEXT = 'AAECAwQFBgcICQoLDA0ODw';
+const SEAL_KEY_BYTES = Seal.decodeKey(SEAL_KEY_TEXT);
 
 let chrome;
 const openPage = (url) => chrome.openPage(url);
@@ -26,6 +29,22 @@ after(async () => {
 });
 
 /** A stand-in for the TV's server. Each test sets how it answers. */
+function defaultSyncState() {
+  return {
+    configured: false,
+    enabled: false,
+    mode: 'auto',
+    intervalMinutes: 15,
+    source: null,
+    credential: { state: 'none', kind: null, savedAt: null, protection: 'unknown' },
+    status: { state: 'disabled', at: 0, lastSuccessAt: null, fingerprintShort: null, error: null },
+    thisTv: { tvName: null, deviceCodename: 'lushan', matchedOverlay: null },
+    unsyncedKeys: [],
+    overlaySnippet: null,
+    sealing: true,
+  };
+}
+
 async function startTv(overrides = {}) {
   const model = JSON.parse(read('model.json'));
   const tv = {
@@ -33,9 +52,18 @@ async function startTv(overrides = {}) {
     editorStatus: 200,
     keepalive: { status: 200, body: { remainingMs: 300000, capMs: 1200000, devices: 1 } },
     send: { status: 200, body: { ok: true } },
+    syncState: defaultSyncState(),
+    syncTestReply: { status: 200, body: { ok: true, http: 200, error: null, fingerprintShort: '3fa2c1d', bytes: 420, changes: ['Theme: Lumen -> Hearth'], unavailable: 0 } },
+    syncSaveReply: { status: 200, body: { ok: true, message: 'Sent to TV for approval.' } },
+    syncNowReply: { status: 200, body: { state: 'up_to_date', fingerprintShort: '3fa2c1d', error: null } },
+    syncDisconnectReply: { status: 200, body: { ok: true, state: 'disabled' } },
     keepalives: 0,
     sent: [],
     unlocks: [],
+    syncTests: [],
+    syncSaves: [],
+    syncNows: 0,
+    syncDisconnects: [],
     ...overrides,
   };
   const reply = (response, status, type, body, headers = {}) => {
@@ -76,6 +104,26 @@ async function startTv(overrides = {}) {
         tv.sent.push(body);
         if (tv.send.drop) return request.socket.destroy();
         return json(response, tv.send.status, tv.send.body);
+      }
+      if (route === `GET /t/${TOKEN}/profile-sync.json`) {
+        return json(response, 200, tv.syncState);
+      }
+      if (route === `POST /t/${TOKEN}/profile-sync/test`) {
+        tv.syncTests.push(body);
+        return json(response, tv.syncTestReply.status, tv.syncTestReply.body);
+      }
+      if (route === `POST /t/${TOKEN}/profile-sync/save`) {
+        tv.syncSaves.push(body);
+        return json(response, tv.syncSaveReply.status, tv.syncSaveReply.body);
+      }
+      if (route === `POST /t/${TOKEN}/profile-sync/now`) {
+        tv.syncNows++;
+        return json(response, tv.syncNowReply.status, tv.syncNowReply.body);
+      }
+      if (route === `POST /t/${TOKEN}/profile-sync/disconnect`) {
+        tv.syncDisconnects.push(body);
+        tv.syncState = defaultSyncState();
+        return json(response, tv.syncDisconnectReply.status, tv.syncDisconnectReply.body);
       }
       return reply(response, 404, 'text/plain', 'Not found.');
     });
@@ -438,11 +486,16 @@ async function assertThumbSized(page) {
   assert.equal(await page.evaluate('document.documentElement.scrollWidth'), 320);
 }
 
-scenario('has Apps, Look and Screen rest tabs that the arrow keys move between', {}, async (page) => {
+scenario('has Apps, Look, Screen rest and Profile Sync tabs that the arrow keys move between', {}, async (page) => {
   await loaded(page);
   const tabs = () => page.evaluate(`[...document.querySelectorAll('[role=tablist] [role=tab]')]
     .map((n) => [n.textContent, n.getAttribute('aria-selected'), n.tabIndex])`);
-  assert.deepEqual(await tabs(), [['Apps', 'true', 0], ['Look', 'false', -1], ['Screen rest', 'false', -1]]);
+  assert.deepEqual(await tabs(), [
+    ['Apps', 'true', 0],
+    ['Look', 'false', -1],
+    ['Screen rest', 'false', -1],
+    ['Profile Sync', 'false', -1],
+  ]);
   const panel = () => page.evaluate('document.getElementById("editor-panel").getAttribute("aria-labelledby")');
   assert.equal(await panel(), 'tab-apps');
 
@@ -451,13 +504,18 @@ scenario('has Apps, Look and Screen rest tabs that the arrow keys move between',
   assert.equal(await page.focused(), 'tab:look');
   assert.equal(await panel(), 'tab-look');
   await page.press('End', 35);
-  assert.equal(await page.focused(), 'tab:rest');
+  assert.equal(await page.focused(), 'tab:sync');
   await page.press('ArrowRight', 39);
   assert.equal(await page.focused(), 'tab:apps');
   await page.press('ArrowLeft', 37);
-  assert.equal(await page.focused(), 'tab:rest');
+  assert.equal(await page.focused(), 'tab:sync');
   await page.press('Home', 36);
-  assert.deepEqual(await tabs(), [['Apps', 'true', 0], ['Look', 'false', -1], ['Screen rest', 'false', -1]]);
+  assert.deepEqual(await tabs(), [
+    ['Apps', 'true', 0],
+    ['Look', 'false', -1],
+    ['Screen rest', 'false', -1],
+    ['Profile Sync', 'false', -1],
+  ]);
 
   // Leaving the Apps tab drops the selection, so the bar offers to send again.
   await page.tap(tile('Movies'));
@@ -939,4 +997,218 @@ scenario('edits a v4 pkg: and newApps profile, shows New tags, and preserves pkg
   assert.equal(sent.order[1], 'pkg:tv.example.movies');
   assert.ok(sent.shown.includes('pkg:tv.example.kidsvideos'));
   assert.deepEqual(sent.newApps, { tv: 'hide', standard: 'hide', position: 'end' });
+});
+
+test('Profile Sync tab auto-selects from #tab=sync&k= fragment, strips hash, smart-pastes, seals token, tests and saves', async () => {
+  const tv = await startTv();
+  const page = await openPage(`${tv.origin}/t/${TOKEN}#tab=sync&k=${SEAL_KEY_TEXT}`);
+  try {
+    await loaded(page);
+    await page.sees('Device codename: lushan');
+    // Fragment is stripped immediately and seal key stays in sessionStorage only.
+    assert.equal(await page.evaluate('window.location.hash'), '');
+    assert.equal(await page.evaluate(`sessionStorage.getItem('mirror-sync-seal:/t/${TOKEN}/')`), SEAL_KEY_TEXT);
+    assert.equal(await page.evaluate('document.getElementById("tab-sync").getAttribute("aria-selected")'), 'true');
+    assert.equal(await page.evaluate('document.documentElement.scrollWidth'), 320);
+
+    // Smart paste parses a GitHub blob URL into provider fields automatically.
+    await page.evaluate(`${page.element('sync-paste-url')}.focus()`);
+    await page.type('https://github.com/georgebuilds/home-config/blob/main/tvs/office.json');
+    await page.sees('Filled from GitHub URL.');
+    assert.equal(await page.evaluate(`${page.element('sync-gh-owner')}.value`), 'georgebuilds');
+    assert.equal(await page.evaluate(`${page.element('sync-gh-repo')}.value`), 'home-config');
+    assert.equal(await page.evaluate(`${page.element('sync-gh-ref')}.value`), 'main');
+    assert.equal(await page.evaluate(`${page.element('sync-gh-path')}.value`), 'tvs/office.json');
+    await assertThumbSized(page);
+
+    // This TV name validation + valid input.
+    await page.evaluate(`${page.element('sync-tv-name')}.focus()`);
+    await page.type('Invalid Name');
+    await page.sees('Use 1 to 32 lowercase letters, numbers, or hyphens starting with a letter.');
+    await page.type('office');
+
+    // Enter a read-only access token; test connection seals it with QR key and shows TV diff lines.
+    const secretToken = 'github_pat_11TEST_SECRET_TOKEN_999';
+    await page.sees('Read-only access token (saved on this TV only)');
+    assert.equal(await page.evaluate(`${page.element('sync-token')}.disabled`), false);
+    assert.equal(await page.evaluate(`${page.element('sync-token')}.type`), 'password');
+    await page.evaluate(`${page.element('sync-token')}.focus()`);
+    await page.type(secretToken);
+
+    await page.tap('sync-test');
+    await page.sees('Connection OK · blob 3fa2c1d · 420 B');
+    await page.sees('Theme: Lumen -> Hearth');
+
+    assert.equal(tv.syncTests.length, 1);
+    assert.ok(!tv.syncTests[0].includes(secretToken), 'plaintext secret must never appear on the wire');
+    const testBody = JSON.parse(tv.syncTests[0]);
+    assert.equal(testBody.tvName, 'office');
+    assert.equal(testBody.credential.action, 'replace');
+    const unsealedTest = new TextDecoder().decode(Seal.unsealText(SEAL_KEY_BYTES, testBody.credential.sealed));
+    assert.equal(unsealedTest, secretToken);
+
+    // Save to TV performs terminal handoff, seals token, clears seal key, and directs user to TV remote.
+    await page.tap('sync-mode:review');
+    await page.tap('sync-interval:30');
+    await page.tap('sync-save');
+    await page.sees('Sent. Check your TV.');
+    await page.sees('Review the sync source and layout preview on the TV.');
+
+    assert.equal(tv.syncSaves.length, 1);
+    assert.ok(!tv.syncSaves[0].includes(secretToken), 'plaintext secret must never appear on the wire');
+    const saveBody = JSON.parse(tv.syncSaves[0]);
+    assert.equal(saveBody.enabled, true);
+    assert.equal(saveBody.mode, 'review');
+    assert.equal(saveBody.intervalMinutes, 30);
+    assert.equal(saveBody.tvName, 'office');
+    assert.equal(saveBody.credential.action, 'replace');
+    const unsealedSave = new TextDecoder().decode(Seal.unsealText(SEAL_KEY_BYTES, saveBody.credential.sealed));
+    assert.equal(unsealedSave, secretToken);
+    assert.equal(await page.evaluate(`sessionStorage.getItem('mirror-sync-seal:/t/${TOKEN}/')`), null);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page.close();
+    tv.server.closeAllConnections();
+    tv.server.close();
+  }
+});
+
+scenario('disables token entry without QR seal key while allowing public and private LAN URL sources', {}, async (page, tv) => {
+  await loaded(page);
+  await page.tap('tab:sync');
+  await page.sees('Device codename: lushan');
+
+  // Switch to GitHub without a QR fragment key: token input is disabled with QR prompt.
+  await page.tap('sync-provider:github');
+  await page.sees('Scan the QR code on the TV to send a token');
+  assert.equal(await page.evaluate(`${page.element('sync-token')}.disabled`), true);
+
+  // Switch to HTTPS URL: helper text explains private LAN HTTP address and unauthenticated save works.
+  await page.tap('sync-provider:http');
+  await page.sees('or a private LAN address (http://192.168.x.x)');
+  await page.evaluate(`${page.element('sync-http-url')}.focus()`);
+  await page.type('http://192.168.0.201:8789/home.json');
+  await page.tap('sync-test');
+  await page.sees('Connection OK');
+  assert.equal(tv.syncTests.length, 1);
+  assert.deepEqual(JSON.parse(tv.syncTests[0]).credential, { action: 'none' });
+
+  await page.tap('sync-save');
+  await page.sees('Sent. Check your TV.');
+  assert.equal(tv.syncSaves.length, 1);
+  assert.deepEqual(JSON.parse(tv.syncSaves[0]).source, {
+    kind: 'http',
+    url: 'http://192.168.0.201:8789/home.json',
+    auth: { type: 'none' },
+  });
+});
+
+scenario('shows saved token metadata, Copy as overlay snippet, Sync now, and Disconnect', {
+  syncState: {
+    configured: true,
+    enabled: true,
+    mode: 'auto',
+    intervalMinutes: 15,
+    source: { kind: 'github', owner: 'georgebuilds', repo: 'home-config', ref: 'main', path: 'fleet.json' },
+    credential: { state: 'stored', kind: 'github_fine_grained', savedAt: Date.UTC(2026, 11, 18, 12, 0, 0), protection: 'hardware' },
+    status: { state: 'up_to_date', at: Date.UTC(2026, 11, 18, 12, 5, 0), lastSuccessAt: Date.UTC(2026, 11, 18, 12, 5, 0), fingerprintShort: '3fa2c1d', error: null },
+    thisTv: { tvName: 'office', deviceCodename: 'lushan', matchedOverlay: 'office' },
+    unsyncedKeys: ['Theme'],
+    overlaySnippet: '{"id":"office","match":{"tvName":"office"},"set":{"theme":"hearth"}}',
+    sealing: true,
+  },
+}, async (page, tv) => {
+  await loaded(page);
+  await page.tap('tab:sync');
+  await page.sees('Saved on TV · Dec 18 · hardware keystore');
+  assert.match(await page.text(), /Unsynced changes on this TV/i);
+  await page.sees('Changed on this TV: Theme.');
+  await page.sees('{"id":"office","match":{"tvName":"office"},"set":{"theme":"hearth"}}');
+
+  // Copy as overlay button works cleanly even in plain HTTP insecure contexts.
+  await page.tap('sync-copy-overlay');
+  await page.sees('Overlay snippet copied.');
+
+  // Sync now triggers POST /profile-sync/now and keeps session open.
+  await page.tap('sync-now');
+  await until(() => tv.syncNows === 1, 'sync now request');
+  await page.sees('Up to date · blob 3fa2c1d');
+
+  // Disconnect opens keep/discard confirmation when unsynced keys exist and stays non-terminal.
+  await page.tap('sync-disconnect');
+  await page.sees('Disconnect Profile Sync?');
+  await page.tap('sync-disconnect-keep');
+  await until(() => tv.syncDisconnects.length === 1, 'disconnect request');
+  assert.deepEqual(JSON.parse(tv.syncDisconnects[0]), { keepChanges: true });
+  await page.sees('Profile Sync is off.');
+});
+
+test('guards oversized or non-ASCII tokens without throwing, clears stale paste notes, and drops keep when scope diverges', async () => {
+  const tv = await startTv({
+    syncState: {
+      configured: true,
+      enabled: true,
+      mode: 'auto',
+      intervalMinutes: 15,
+      source: { kind: 'github', owner: 'georgebuilds', repo: 'home-config', ref: 'main', path: 'fleet.json' },
+      credential: { state: 'stored', kind: 'github_fine_grained', savedAt: Date.UTC(2026, 11, 18, 12, 0, 0), protection: 'hardware' },
+      status: { state: 'up_to_date', at: Date.UTC(2026, 11, 18, 12, 5, 0), lastSuccessAt: Date.UTC(2026, 11, 18, 12, 5, 0), fingerprintShort: '3fa2c1d', error: null },
+      thisTv: { tvName: 'office', deviceCodename: 'lushan', matchedOverlay: 'office' },
+      unsyncedKeys: [],
+      overlaySnippet: null,
+      sealing: true,
+    },
+  });
+  const page = await openPage(`${tv.origin}/t/${TOKEN}#tab=sync&k=${SEAL_KEY_TEXT}`);
+  try {
+    await loaded(page);
+    await page.sees('Saved on TV · Dec 18 · hardware keystore');
+
+    // Smart paste shows the note, then manually editing a field clears the paste note and paste input.
+    await page.evaluate(`${page.element('sync-paste-url')}.focus()`);
+    await page.type('https://github.com/georgebuilds/home-config/blob/main/tvs/office.json');
+    await page.sees('Filled from GitHub URL.');
+    await page.evaluate(`${page.element('sync-gh-path')}.focus()`);
+    await page.type('tvs/living-room.json');
+    assert.equal(await page.evaluate('document.getElementById("sync-paste-input").value'), '');
+    assert.equal(await page.evaluate('document.getElementById("sync-paste-note")?.textContent || ""'), '');
+    // Same owner/repo still keeps the saved token.
+    await page.sees('Saved on TV · Dec 18 · hardware keystore');
+
+    // Editing repository changes the credential scope: drops stale Saved on TV UI and switches to token entry.
+    await page.evaluate(`${page.element('sync-gh-repo')}.focus()`);
+    await page.type('another-repo');
+    await page.sees('Source changed. Enter a read-only access token for this source, or leave empty for a public source.');
+    assert.equal(await page.evaluate(`${page.element('sync-token')}.getAttribute('maxlength')`), '1024');
+    assert.ok(!(await page.text()).includes('Saved on TV · Dec 18'));
+
+    // Pasting >4096 bytes or non-ASCII/space characters shows a clean inline error instead of throwing.
+    await page.evaluate(`${page.element('sync-token')}.focus()`);
+    await page.type('a'.repeat(5000));
+    await page.tap('sync-test');
+    await page.sees('Token contains unsupported characters or is too long.');
+    await page.tap('sync-save');
+    await page.sees('Token contains unsupported characters or is too long.');
+    assert.equal(tv.syncTests.length, 0);
+    assert.equal(tv.syncSaves.length, 0);
+
+    await page.evaluate(`${page.element('sync-token')}.focus()`);
+    await page.type('bad token with spaces');
+    await page.tap('sync-test');
+    await page.sees('Token contains unsupported characters or is too long.');
+    assert.equal(tv.syncTests.length, 0);
+
+    // Leaving token empty on the new public repo sends action: "clear" (never stale "keep").
+    await page.evaluate(`${page.element('sync-token')}.focus()`);
+    await page.type('');
+    await page.tap('sync-save');
+    await page.sees('Sent. Check your TV.');
+    assert.equal(tv.syncSaves.length, 1);
+    assert.deepEqual(JSON.parse(tv.syncSaves[0]).credential, { action: 'clear' });
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page.close();
+    tv.server.closeAllConnections();
+    tv.server.close();
+  }
 });

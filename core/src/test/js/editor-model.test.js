@@ -449,3 +449,71 @@ test('v4 profiles resolve pkg: targets, apply newApps policy, and preserve key s
   assert.deepEqual(openedFleet.draft.meta, fleet.meta);
   assert.deepEqual(openedFleet.draft.devices, fleet.devices);
 });
+
+test('parses GitHub and GitLab blob URLs and validates Profile Sync fields', () => {
+  assert.deepEqual(
+    Model.parseSyncBlobUrl('https://github.com/georgebuilds/home-config/blob/main/tvs/office.json'),
+    { kind: 'github', owner: 'georgebuilds', repo: 'home-config', ref: 'main', path: 'tvs/office.json' },
+  );
+  assert.deepEqual(
+    Model.parseSyncBlobUrl('  https://www.github.com/o/r.tv/blob/v1.0/home.json?plain=1  '),
+    { kind: 'github', owner: 'o', repo: 'r.tv', ref: 'v1.0', path: 'home.json' },
+  );
+  assert.deepEqual(
+    Model.parseSyncBlobUrl('https://gitlab.com/group/sub/proj/-/blob/main/tvs/office.json'),
+    { kind: 'gitlab', baseUrl: 'https://gitlab.com', project: 'group/sub/proj', ref: 'main', path: 'tvs/office.json' },
+  );
+  assert.deepEqual(
+    Model.parseSyncBlobUrl('https://git.example.com:8443/team/tv/-/blob/release/home.json'),
+    { kind: 'gitlab', baseUrl: 'https://git.example.com:8443', project: 'team/tv', ref: 'release', path: 'home.json' },
+  );
+
+  // Rejects non-https, userinfo, non-blob, non-json, traversal, localhost, or invalid owners/refs.
+  for (const bad of [
+    '',
+    'http://github.com/o/r/blob/main/home.json',
+    'https://user@github.com/o/r/blob/main/home.json',
+    'https://github.com/o/r/raw/main/home.json',
+    'https://github.com/o/r/blob/main/home.txt',
+    'https://github.com/o/r/blob/main/../home.json',
+    'https://gitlab.com/onlyone/-/blob/main/home.json',
+    'https://localhost/g/p/-/blob/main/home.json',
+    'https://127.0.0.1/g/p/-/blob/main/home.json',
+  ]) {
+    assert.equal(Model.parseSyncBlobUrl(bad), null, bad);
+  }
+
+  assert.equal(Model.isValidDeviceId('office'), true);
+  assert.equal(Model.isValidDeviceId('living-room-2'), true);
+  assert.equal(Model.isValidDeviceId('Office'), false);
+  assert.equal(Model.isValidDeviceId('2tv'), false);
+  assert.equal(Model.isValidDeviceId(''), false);
+
+  assert.equal(Model.syncIntervalLabel(0), 'Wake only');
+  assert.equal(Model.syncIntervalLabel(15), '15 min');
+  assert.deepEqual(Model.SYNC_INTERVALS, [0, 5, 15, 30, 60]);
+
+  assert.equal(Model.isAllowedSyncHeaderName('X-Profile-Token'), true);
+  assert.equal(Model.isAllowedSyncHeaderName('Host'), false);
+  assert.equal(Model.isAllowedSyncHeaderName('If-None-Match'), false);
+  assert.equal(Model.isAllowedSyncHeaderName('Bad Header'), false);
+
+  assert.equal(Model.formatSyncProtection('hardware'), 'hardware keystore');
+  assert.equal(Model.formatSyncProtection('software'), 'software keystore');
+  assert.equal(Model.formatSyncProtection('unknown'), 'keystore');
+  assert.equal(Model.formatSyncDate(Date.UTC(2026, 11, 18, 12, 0, 0)), 'Dec 18');
+  assert.equal(Model.formatSyncDate(null), '');
+
+  assert.equal(
+    Model.syncCredentialScope({ kind: 'github', owner: 'GeorgeBuilds', repo: 'Home-Config' }),
+    'github|api.github.com|georgebuilds/home-config',
+  );
+  assert.equal(
+    Model.syncCredentialScope({ kind: 'gitlab', baseUrl: 'https://GITLAB.com/', project: 'group/proj' }),
+    'gitlab|https://gitlab.com|group/proj',
+  );
+  assert.equal(
+    Model.syncCredentialScope({ kind: 'http', url: 'https://Example.COM:8443/a/b.json?sig=1', auth: { type: 'header', name: 'X-Token' } }),
+    'http|https://example.com:8443|header:x-token',
+  );
+});
