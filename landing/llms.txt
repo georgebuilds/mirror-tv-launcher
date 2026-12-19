@@ -1,6 +1,6 @@
 # Mirror TV Launcher
 
-> Offline-first Android TV launcher built with Kotlin and Android platform Views. MIT-licensed Beta by George Builds; build from source with Gradle while signed APK releases and store listings remain pending.
+> Declarative, offline-first Android TV launcher built with Kotlin and Android platform Views. Manage every TV in the house from one version 4 JSON manifest in Git with opt-in pull-based Profile Sync, published `$schema` validation, per-TV `devices` overlays, offline cached fallback, and one-press Undo. MIT-licensed Beta by George Builds; build from source with Gradle while signed APK releases and store listings remain pending.
 
 ## Status
 
@@ -12,7 +12,16 @@
 
 ## Overview
 
-Mirror replaces ad-filled Android TV carousels with a calm, remote-first Home screen. Device settings stays reachable immediately while the app catalog loads, returning from an app restores focus to the exact component that was launched, and holding OK reorders apps directly from the couch. Mirror makes zero network calls unless a locally applied layout profile explicitly configures an optional read-only LAN panel on a private IPv4 address.
+Mirror replaces ad-filled Android TV carousels with a calm, remote-first Home screen managed like code or edited directly from your phone or remote. It stays strictly offline by default across both `foss` and `play` builds (zero ads, zero telemetry, zero background sync, and zero network calls unless you explicitly enable a read-only LAN panel or opt-in pull-based Profile Sync from a source you control).
+
+## Profile Sync & Declarative v4 Fleet Profiles
+
+- **Pull-based Profile Sync (GitHub, GitLab, generic HTTPS/LAN):** Strictly off by default across `foss` and `play` with zero extra Android permissions and zero cloud relay. Pulls from `GitHub` (`api.github.com`, optional fine-grained `Contents: Read-only` PAT), `GitLab` (GitLab.com or self-hosted HTTPS with system CAs, optional `read_repository` token), or generic `HTTPS URL` / unauthenticated private RFC 1918 LAN HTTP (`http://192.168.x.x`). Reconciles on Home resume, screen wake (with Energy Mode re-association retries), and an interactive-only periodic interval (`Wake only`, `5`, `15`, `30`, or `60` min) without WorkManager, foreground services, or wake locks.
+- **Published v4 JSON Schema:** Immutable Draft 2020-12 schema at `https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json` (accepted and preserved in `$schema` without network fetches; enables autocomplete and validation in VS Code, CI, and coding agents).
+- **Portable `pkg:` targets & `newApps` policy:** Version 4 adds resilient `pkg:<packageName>` targets alongside exact `package/class` component IDs and `input:<inputId>` hardware TV inputs, plus `newApps` (`tv`, `standard`, `position`) so newly installed apps can stay off Home until promoted (marked with a `New` badge in All apps). Profiles that do not use v4 fields continue to export as version 3 for backward compatibility.
+- **Single-file household fleet manifests (`meta`, `devices`):** Optional `meta` (`name`, `revision`, `source`) surfaces `meta.revision` and the short Git blob SHA in Preview and Sync status. Up to 8 per-TV `devices` overlays match each TV locally by device-local `tvName` and/or runtime `Build.DEVICE` (`deviceCodename`), replacing base keys wholesale while merging `labels` per key.
+- **Device-local Keystore credentials & zero-leak storage:** Read-only tokens are submitted only through **Edit on your phone** over a QR-fragment HMAC-SHA256 sealed LAN session (never typed on a TV D-pad), encrypted device-local in Android Keystore AES-256 GCM (`noBackupFilesDir`, source-bound AAD), never sent over plain `http://`, and excluded from profile exports, cloud backup, and device transfers. Credential-like keys inside profile JSON files are rejected outside `labels`.
+- **Couch-edit override layer & one-press Undo:** When Profile Sync is on, on-TV edits stay local as an override layer so the stored document remains byte-identical to Git. Non-conflicting pulls auto-apply and prune matching overrides; conflicting pulls open diff-aware 3-choice Preview (`Use the repo version`, `Keep my changes on top`, `Not now`). **Copy as overlay** exports local overrides back to Git. Failed fetches or invalid commits keep the last-known-good local layout untouched, and every apply arms persistent Undo.
 
 ## Key Features
 
@@ -21,26 +30,28 @@ Mirror replaces ad-filled Android TV carousels with a calm, remote-first Home sc
 - Sideloaded standard (`CATEGORY_LAUNCHER`-only) app discovery in All apps (hidden from Home by default until promoted, with hybrid TV/phone duplicates suppressed, centered icon-plate tiles for non-banner apps, and one-click Android system App info via the App info column or Menu/Info keys)
 - Four living-room themes (`lumen`, `hearth`, `glade`, `filament`) across `dark` and `light` color modes, in `grid` (3 columns) or `list` (1 column) view (legacy `spruce-night` and `warm-paper` profile values remain readable)
 - OLED-safe Ambient Glance and Screen Rest Mode (`Rest screen now`, idle timers `Off`/`5`/`10`/`15`/`30` min, `Clock & panels`/`Clock only`/`Blackout` modes) on a pure `#000000` canvas across all Dark and Light themes, with minute-stepped `+-16dp` pixel drift, full wake-gesture swallowing, volume/power pass-through, and a 60-minute `FLAG_KEEP_SCREEN_ON` ceiling
-- Portable version 3 offline JSON layout profiles (`version`, `order` supporting `package/class` and `input:<inputId>`, `hidden`, optional `shown`, optional `labels`, `theme`, `colorMode`, `layout`, `railPosition`, optional `panelPlacement`, `panels`, optional `ambient`) up to 512 KiB with strict validation, diff-aware on-Home preview, and persistent Undo
-- Edit on your phone: a session-only LAN page (QR code + one-time code) to reorder, rename, hide and add apps and change the look and Screen rest from a phone on the same network, approved with the TV remote; profile file download, upload, paste and `curl` are on the same page
+- Edit on your phone: a session-only LAN page (QR code + one-time code) to reorder, rename, hide and add apps, change the look and Screen rest, and configure Profile Sync from a phone on the same network, approved with the TV remote; profile file download, upload, paste and `curl` are on the same page
 - Optional read-only LAN panels (`agenda` and `chips` templates, up to 2 panels, canonical private IPv4 literals in `10/8`, `172.16/12`, or `192.168/16`, 30-900 s refresh interval, unauthenticated GET via OkHttp 5.3.2, 16 KiB max response body)
-- Two product flavors (`foss` and `play`) sharing the same Kotlin core and profile format:
+- Two product flavors (`foss` and `play`) sharing the same Kotlin core, v4 profile format, and opt-in Profile Sync without AccessibilityService or extra permissions:
   - `foss`: adds an opt-in Home button override AccessibilityService (off by default, `canRequestFilterKeyEvents="true"`, `canRetrieveWindowContent="false"`) for Google TV builds where the stock launcher holds higher HOME priority
   - `play`: uses native Android HOME intent routing exclusively and omits the AccessibilityService, its menu row, and its manifest declarations
 
 ## Architecture & Build
 
 - Language & UI: Kotlin and Android platform Views (no Compose)
-- Modules: `:core` (pure Kotlin/JVM catalog deduplication, focus anchor, navigation, diff, LAN transfer, and profile merge logic), `:app` (Android TV launcher with `foss` and `play` flavors), `:test-fixture` (Android TV return-focus and hybrid-alias instrumentation fixture), `:test-sideload-fixture` (`CATEGORY_LAUNCHER`-only sideload instrumentation fixture)
+- Modules: `:core` (pure Kotlin/JVM catalog deduplication, focus anchor, navigation, diff, fleet overlay resolution, Profile Sync domain/providers/reconciler, LAN transfer, and phone editor assets at 100% JaCoCo coverage), `:app` (Android TV launcher with `foss` and `play` flavors), `:test-fixture` (Android TV return-focus and hybrid-alias instrumentation fixture), `:test-sideload-fixture` (`CATEGORY_LAUNCHER`-only sideload instrumentation fixture)
 - Android SDK: `minSdk = 26`, `targetSdk = 37`, `compileSdk = 37`, Build Tools `36.0.0`, Temurin 21
-- CI verification: `./gradlew :core:check :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug`, variant APK checks, OKF v0.3 knowledge bundle validation (`knp`), and Android TV emulator journeys on API 26 (`x86`) and API 36 (`x86_64`)
+- CI verification: `./gradlew :core:check :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug`, variant APK checks, v4 JSON Schema and corpus parity checks, OKF v0.3 knowledge bundle validation (`knp`), and Android TV emulator journeys on API 26 (`x86`) and API 36 (`x86_64`)
 
 ## Links
 
 - Studio: https://georgebuilds.com/
 - Landing page: https://georgebuilds.github.io/mirror-tv-launcher/
+- Published v4 JSON Schema: https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json
 - Repository: https://github.com/georgebuilds/mirror-tv-launcher
 - License: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/LICENSE
 - Knowledge bundle index: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/index.md
 - Architecture: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/pilot.md
+- Profile Sync core domain and protocols: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/profile-sync.md
+- Household fleet profiles and per-TV overlays: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/fleet-profile.md
 - Offline layout profiles: https://github.com/georgebuilds/mirror-tv-launcher/blob/main/docs/knowledge/layout-profile.md

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Mirror · Offline-first Android TV launcher · George Builds</title>
-  <meta name="description" content="Mirror replaces ad-filled TV carousels with a calm, remote-first Android TV launcher written in Kotlin and platform Views. Offline by default, with four living-room themes and versioned JSON layout profiles.">
+  <title>Mirror · Declarative, offline-first Android TV launcher · George Builds</title>
+  <meta name="description" content="Mirror is a calm, offline-first Android TV launcher with pull-based Profile Sync. Manage every TV from one declarative v4 JSON manifest in Git with $schema validation, per-TV overlays, offline caching, and one-press Undo.">
   <meta name="author" content="George Fernandez">
   <meta name="theme-color" content="#f8f5ed">
   <meta name="color-scheme" content="light">
@@ -13,21 +13,21 @@
   <!-- Open Graph -->
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://georgebuilds.github.io/mirror-tv-launcher/">
-  <meta property="og:title" content="Mirror · Offline-first Android TV launcher">
-  <meta property="og:description" content="A calm, remote-first Android TV launcher written in Kotlin and platform Views. Zero ads, zero telemetry, four themes, and portable offline JSON layout profiles.">
+  <meta property="og:title" content="Mirror · Declarative, offline-first Android TV launcher">
+  <meta property="og:description" content="Manage every Android TV in your house from one declarative JSON file in Git. Pull-based Profile Sync, per-TV overlays, live $schema validation, offline cached fallback, and one-press Undo.">
   <meta property="og:site_name" content="Mirror · George Builds">
   <meta property="og:locale" content="en_US">
   <meta property="og:image" content="https://georgebuilds.github.io/mirror-tv-launcher/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="georgebuilds / mirror. Offline-first Android TV launcher.">
+  <meta property="og:image:alt" content="georgebuilds / mirror. Declarative Android TV launcher. Sync layouts from Git.">
 
   <!-- Twitter / X -->
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Mirror · Offline-first Android TV launcher">
-  <meta name="twitter:description" content="A calm, remote-first Android TV launcher written in Kotlin and platform Views. Zero ads, zero telemetry, four themes, and portable offline JSON layout profiles.">
+  <meta name="twitter:title" content="Mirror · Declarative, offline-first Android TV launcher">
+  <meta name="twitter:description" content="Manage every Android TV in your house from one declarative JSON file in Git. Pull-based Profile Sync, per-TV overlays, live $schema validation, offline cached fallback, and one-press Undo.">
   <meta name="twitter:image" content="https://georgebuilds.github.io/mirror-tv-launcher/og.png">
-  <meta name="twitter:image:alt" content="georgebuilds / mirror. Offline-first Android TV launcher.">
+  <meta name="twitter:image:alt" content="georgebuilds / mirror. Declarative Android TV launcher. Sync layouts from Git.">
 
   <link rel="me" href="https://georgebuilds.com/">
   <link rel="author" href="https://georgebuilds.com/">
@@ -46,7 +46,7 @@
       "url": "https://georgebuilds.github.io/mirror-tv-launcher/",
       "applicationCategory": "UtilitiesApplication",
       "operatingSystem": "Android TV (API 26+)",
-      "description": "Offline-first Android TV launcher written in Kotlin and Android platform Views, with predictable D-pad focus, hardware TV inputs, OLED-safe Screen Rest, four living-room themes, and portable version 3 JSON layout profiles.",
+      "description": "Declarative, offline-first Android TV launcher written in Kotlin and Android platform Views, with opt-in pull-based Profile Sync from GitHub, GitLab, or HTTPS, version 4 household fleet JSON manifests with per-TV overlays and $schema validation, predictable D-pad focus, hardware TV inputs, OLED-safe Screen Rest, and four living-room themes.",
       "license": "https://github.com/georgebuilds/mirror-tv-launcher/blob/main/LICENSE",
       "codeRepository": "https://github.com/georgebuilds/mirror-tv-launcher",
       "image": "https://georgebuilds.github.io/mirror-tv-launcher/og.png",
@@ -82,9 +82,9 @@
         <span class="product-word">mirror<span class="period">.</span></span>
       </div>
       <nav class="product-nav" aria-label="Mirror navigation">
+        <a href="#profiles">Profile Sync</a>
         <a href="#themes">Themes</a>
         <a href="#features">Features</a>
-        <a href="#profiles">Offline profiles</a>
         <a href="#builds">Builds &amp; install</a>
         <a href="https://github.com/georgebuilds/mirror-tv-launcher">GitHub&nbsp;<span aria-hidden="true">↗</span></a>
       </nav>
@@ -94,14 +94,14 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="mirror-title">
       <div>
-        <p class="overline">Offline-first Android TV launcher <span class="pilot-pill">Beta</span></p>
-        <h1 id="mirror-title">Your TV home screen, without the billboard<span class="period">.</span></h1>
+        <p class="overline">Declarative, offline-first Android TV launcher <span class="pilot-pill">Beta</span></p>
+        <h1 id="mirror-title">Your TV home screen, managed like code<span class="period">.</span></h1>
         <p class="lede">
-          Mirror replaces ad-filled TV carousels with a calm, remote-first launcher written in Kotlin and Android platform Views. No recommendations, no account, and no network calls unless you enable a read-only LAN panel.
+          Manage every TV in the house from one declarative JSON file in Git, or edit directly from your phone or remote. Pull layouts from GitHub, GitLab, or your own HTTPS or LAN server with zero cloud relay, offline cached fallback, and one-press Undo.
         </p>
         <div class="actions">
-          <a class="button" href="#builds">See FOSS &amp; Play builds</a>
-          <a class="text-link" href="#profiles">JSON layout profile <span aria-hidden="true">↓</span></a>
+          <a class="button" href="#profiles">See how Profile Sync works <span aria-hidden="true">↓</span></a>
+          <a class="text-link" href="#builds">Builds &amp; install</a>
           <a class="text-link" href="https://github.com/georgebuilds/mirror-tv-launcher">GitHub <span aria-hidden="true">↗</span></a>
         </div>
       </div>
@@ -112,7 +112,7 @@
             <aside class="tv-rail" aria-label="Control rail">
               <div>
                 <div class="tv-clock">7:54</div>
-                <div class="tv-date">MON · DEC 14</div>
+                <div class="tv-date">FRI · DEC 18</div>
               </div>
               <button type="button" class="tv-rail-btn" id="rail-settings" aria-pressed="false">
                 <span>Device settings</span><span aria-hidden="true">›</span>
@@ -123,6 +123,10 @@
               <button type="button" class="tv-rail-btn" id="rail-profile" aria-pressed="false">
                 <span>Layout profile</span><span aria-hidden="true">›</span>
               </button>
+              <div class="tv-sync-pill" id="tv-sync-pill" aria-label="Profile Sync status: Synced at commit 3fa2c1d">
+                <span class="tv-dot-ok" aria-hidden="true"></span>
+                <span>Synced · 3fa2c1d</span>
+              </div>
               <div class="tv-lan-panel">
                 <strong><span class="tv-dot-ok" aria-hidden="true"></span>LAN · gateway</strong>
                 Plex · OK<br>Jellyfin · 0 streams
@@ -200,6 +204,96 @@
       </figure>
     </section>
 
+    <section class="band wrap" id="profiles" aria-labelledby="profiles-heading">
+      <span id="sync" class="anchor-alias" aria-hidden="true"></span>
+      <div class="section-title">
+        <h2 id="profiles-heading">Declarative TV config, synced from Git</h2>
+        <span class="mono-note">Profile Sync · pull-based GitOps · v4 JSON Schema</span>
+      </div>
+
+      <ol class="sync-steps" aria-label="How pull-based Profile Sync works">
+        <li class="step-card">
+          <span class="step-num">01</span>
+          <h3>Commit one household profile</h3>
+          <p>Define shared apps with portable <code>pkg:</code> IDs, a <code>newApps</code> hide policy, and per-TV <code>devices</code> overlays with live <code>$schema</code> autocomplete. Edit in your favorite editor, CI, or AI assistant.</p>
+        </li>
+        <li class="step-card">
+          <span class="step-num">02</span>
+          <h3>Pair once from your phone</h3>
+          <p>Paste a GitHub, GitLab, or HTTPS URL and optional read-only token through Mirror's session-only <strong>Edit on your phone</strong> flow. Tokens are QR-sealed over LAN so you never type a PAT with a D-pad.</p>
+        </li>
+        <li class="step-card">
+          <span class="step-num">03</span>
+          <h3>Pull safely on wake</h3>
+          <p>Reconciles on Home resume and a quiet awake interval, validates strictly against the schema, caches locally for offline resilience, and preserves diff-aware Preview and one-press Undo.</p>
+        </li>
+      </ol>
+
+      <div class="sync-showcase">
+        <aside class="trust-card" aria-labelledby="trust-heading">
+          <span class="trust-kicker">Trust &amp; privacy</span>
+          <h3 id="trust-heading">Pull-only GitOps, strictly off by default</h3>
+          <p>Profile Sync brings pull-based GitOps to your living-room TV without accounts, relays, or open ports. Leave it off to use Mirror completely offline with <strong>Edit on your phone</strong>, local files, or ADB.</p>
+          <ul>
+            <li><strong>Pull-only, zero inbound ports:</strong> Fetches directly from GitHub, GitLab, or your own HTTPS or private LAN server on wake and awake intervals.</li>
+            <li><strong>Device-local credentials:</strong> Fine-grained read-only tokens are encrypted on the TV with Android Keystore and excluded from exports, cloud backup, and device transfers.</li>
+            <li><strong>Zero telemetry or cloud relay:</strong> No intermediary service sits between your TV and your repository.</li>
+            <li><strong>Safe offline fallback &amp; couch edits:</strong> Failed fetches or invalid commits leave your last-known-good layout untouched. Local remote edits stay layered on top, export back via <strong>Copy as overlay</strong>, and support one-press Undo.</li>
+          </ul>
+          <div class="tag-row"><span class="tag">Pull-only</span><span class="tag">Android Keystore</span><span class="tag">Zero cloud relay</span><span class="tag">One-press Undo</span></div>
+        </aside>
+
+        <div class="manifest-column">
+          <div class="code-card">
+            <div class="code-card-head">
+              <span>household-profile.json</span>
+              <span>version 4 · fleet manifest</span>
+            </div>
+            <pre class="code-block" id="v4-manifest-specimen" aria-label="Sample Mirror version 4 household fleet JSON manifest">{
+  <span class="c-key">"$schema"</span>: <span class="c-str">"https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json"</span>,
+  <span class="c-key">"version"</span>: <span class="c-num">4</span>,
+  <span class="c-key">"meta"</span>: { <span class="c-key">"name"</span>: <span class="c-str">"household"</span>, <span class="c-key">"revision"</span>: <span class="c-str">"2026-12-18.3"</span> },
+  <span class="c-key">"order"</span>: [
+    <span class="c-str">"pkg:org.jellyfin.androidtv"</span>,
+    <span class="c-str">"pkg:com.plexapp.android"</span>,
+    <span class="c-str">"input:com.oem.tv/.HdmiInputService/HW1"</span>
+  ],
+  <span class="c-key">"newApps"</span>: { <span class="c-key">"tv"</span>: <span class="c-str">"hide"</span>, <span class="c-key">"standard"</span>: <span class="c-str">"hide"</span>, <span class="c-key">"position"</span>: <span class="c-str">"end"</span> },
+  <span class="c-key">"theme"</span>: <span class="c-str">"lumen"</span>,
+  <span class="c-key">"devices"</span>: [
+    { <span class="c-key">"id"</span>: <span class="c-str">"office"</span>, <span class="c-key">"match"</span>: { <span class="c-key">"tvName"</span>: <span class="c-str">"office"</span> }, <span class="c-key">"set"</span>: {
+      <span class="c-key">"panels"</span>: [{ <span class="c-key">"id"</span>: <span class="c-str">"agenda"</span>, <span class="c-key">"title"</span>: <span class="c-str">"Today"</span>, <span class="c-key">"template"</span>: <span class="c-str">"agenda"</span>,
+        <span class="c-key">"source"</span>: <span class="c-str">"http://192.168.1.10:8789/agenda.json"</span>, <span class="c-key">"refreshSeconds"</span>: <span class="c-num">300</span> }]
+    } },
+    { <span class="c-key">"id"</span>: <span class="c-str">"bedroom"</span>, <span class="c-key">"match"</span>: { <span class="c-key">"tvName"</span>: <span class="c-str">"bedroom"</span> }, <span class="c-key">"set"</span>: {
+      <span class="c-key">"theme"</span>: <span class="c-str">"hearth"</span>,
+      <span class="c-key">"labels"</span>: { <span class="c-str">"input:com.oem.tv/.HdmiInputService/HW1"</span>: <span class="c-str">"Apple TV"</span> }
+    } }
+  ]
+}</pre>
+            <div class="code-card-foot">
+              <span>Mirror displays <code>meta.revision</code> and the short Git blob SHA in Preview and Sync status.</span>
+            </div>
+          </div>
+
+          <div class="schema-strip" aria-label="Published v4 JSON Schema">
+            <div class="schema-strip-top">
+              <span class="schema-badge">$schema</span>
+              <a class="schema-url" href="schema/mirror-profile.v4.json">https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json</a>
+              <button
+                type="button"
+                class="copy-btn"
+                id="copy-schema-btn"
+                data-copy-text="https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json"
+              >Copy URL</button>
+            </div>
+            <p class="schema-caption">Add <code>$schema</code> for instant autocomplete and validation in VS Code, CI, and coding agents.</p>
+            <span id="copy-schema-status" class="sr-only" aria-live="polite"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="band wrap" id="features" aria-labelledby="principles-heading">
       <div class="section-title">
         <h2 id="principles-heading">Built for a real TV remote</h2>
@@ -213,8 +307,8 @@
         </article>
         <article class="card">
           <h3>Curated Home &amp; All apps</h3>
-          <p>Hide clutter with <code>hidden</code> and promote sideloaded standard apps onto Home with <code>shown</code>. Open the 3-column <strong>All apps</strong> drawer to manage every installed app, jump straight to system <strong>App info</strong>, or use <code>MENU</code> and <code>INFO</code> remote shortcuts.</p>
-          <div class="tag-row"><span class="tag">Hide &amp; show</span><span class="tag">Sideloaded apps</span><span class="tag">App info</span></div>
+          <p>Hide clutter with <code>hidden</code>, promote sideloaded standard apps with <code>shown</code>, and configure <code>newApps</code> so newly installed apps stay off Home until promoted. Open the 3-column <strong>All apps</strong> drawer to spot policy-hidden arrivals with a <strong>New</strong> badge, jump to system <strong>App info</strong>, or use <code>MENU</code> and <code>INFO</code> shortcuts.</p>
+          <div class="tag-row"><span class="tag">Hide &amp; show</span><span class="tag">newApps policy</span><span class="tag">App info</span></div>
         </article>
         <article class="card">
           <h3>Hardware TV inputs</h3>
@@ -227,66 +321,15 @@
           <div class="tag-row"><span class="tag">#000000 OLED</span><span class="tag">Pixel drift</span><span class="tag">Idle timer</span></div>
         </article>
         <article class="card">
-          <h3>Offline by default</h3>
-          <p>Zero ads, zero telemetry, and zero background sync. Optional read-only LAN panels (<code>agenda</code> or <code>chips</code>, up to 2 panels) fetch private IPv4 endpoints only when a locally applied profile explicitly configures them.</p>
-          <div class="tag-row"><span class="tag">Zero telemetry</span><span class="tag">Optional LAN panels</span></div>
+          <h3>Offline by default, pull-only when synced</h3>
+          <p>Zero ads, zero telemetry, and zero network calls unless you enable a read-only LAN panel (<code>agenda</code> or <code>chips</code>, up to 2 panels) or opt-in Profile Sync from a source you control. Both stay strictly off by default across FOSS and Play builds.</p>
+          <div class="tag-row"><span class="tag">Off by default</span><span class="tag">Zero telemetry</span><span class="tag">Pull-only sync</span></div>
         </article>
         <article class="card">
           <h3>Four calm themes, two modes</h3>
           <p>Switch between Lumen, Hearth, Glade, and Filament in Dark or Light mode, in 3-column Grid or 1-column List view. Every palette is checked for living-room viewing distance and clear focus contrast.</p>
           <div class="tag-row"><span class="tag">Lumen</span><span class="tag">Hearth</span><span class="tag">Glade</span><span class="tag">Filament</span></div>
         </article>
-      </div>
-    </section>
-
-    <section class="band wrap" id="profiles" aria-labelledby="profiles-heading">
-      <div class="section-title">
-        <h2 id="profiles-heading">Portable offline layout profiles</h2>
-        <span class="mono-note">Version 3 JSON · Edit on your phone · preview · Undo</span>
-      </div>
-      <div class="grid-2">
-        <div class="card">
-          <h3>Configure once, carry across TVs</h3>
-          <p>Open <strong>Layout profile</strong> in the control rail to export your app and TV input order, hidden and promoted apps, custom labels, theme, color mode, rail side, optional LAN panels, and OLED Screen Rest settings as a plain version 3 JSON file. Preview an incoming profile on Home before applying, and step back with persistent Undo if a layout does not feel right on the couch.</p>
-          <ul>
-            <li>Component IDs (<code>package/class</code>) and hardware input IDs (<code>input:&lt;inputId&gt;</code>) keep tile order and custom labels intact across updates.</li>
-            <li>Unavailable apps and unplugged inputs remain saved in your profile without losing their slots.</li>
-            <li>No cloud account required: with session-only <strong>Edit on your phone</strong> (QR code plus one-time code), reorder, rename, hide and add apps and change the look from a phone on the same network, then approve it with the TV remote. Local file storage and ADB also work.</li>
-          </ul>
-        </div>
-        <div class="code-card">
-          <div class="code-card-head">
-            <span>mirror-layout-profile.json</span>
-            <span>version 3</span>
-          </div>
-          <pre class="code-block" aria-label="Sample Mirror version 3 layout profile JSON">{
-  <span class="c-key">"version"</span>: <span class="c-num">3</span>,
-  <span class="c-key">"order"</span>: [
-    <span class="c-str">"org.jellyfin.androidtv/org.jellyfin.androidtv.ui.StartupActivity"</span>,
-    <span class="c-str">"com.plexapp.android/com.plexapp.plex.activities.SplashActivity"</span>,
-    <span class="c-str">"input:com.oem.tv/.HdmiInputService/HW1"</span>
-  ],
-  <span class="c-key">"hidden"</span>: [
-    <span class="c-str">"com.android.tv.settings/com.android.tv.settings.MainSettings"</span>
-  ],
-  <span class="c-key">"shown"</span>: [
-    <span class="c-str">"org.videolan.vlc/org.videolan.vlc.StartActivity"</span>
-  ],
-  <span class="c-key">"labels"</span>: {
-    <span class="c-str">"input:com.oem.tv/.HdmiInputService/HW1"</span>: <span class="c-str">"Apple TV"</span>
-  },
-  <span class="c-key">"theme"</span>: <span class="c-str">"hearth"</span>,
-  <span class="c-key">"colorMode"</span>: <span class="c-str">"dark"</span>,
-  <span class="c-key">"layout"</span>: <span class="c-str">"grid"</span>,
-  <span class="c-key">"railPosition"</span>: <span class="c-str">"left"</span>,
-  <span class="c-key">"panels"</span>: [],
-  <span class="c-key">"ambient"</span>: {
-    <span class="c-key">"idleMinutes"</span>: <span class="c-num">10</span>,
-    <span class="c-key">"showClock"</span>: <span class="c-num">true</span>,
-    <span class="c-key">"showPanels"</span>: <span class="c-num">true</span>
-  }
-}</pre>
-        </div>
       </div>
     </section>
 
@@ -298,18 +341,18 @@
       <div class="grid-2">
         <article class="card">
           <h3>FOSS build</h3>
-          <p>Targets direct sideloading and future F-Droid-compatible packaging. Includes the optional <strong>Home button override</strong> AccessibilityService (off by default) for Google TV builds where the stock launcher holds higher HOME priority.</p>
+          <p>Targets direct sideloading and future F-Droid-compatible packaging. Includes full v4 declarative profiles, opt-in Profile Sync (off by default), and the optional <strong>Home button override</strong> AccessibilityService for Google TV builds where the stock launcher holds higher HOME priority.</p>
           <ul>
-            <li>Filters only the physical Home key; passes other remote keys through and does not retrieve window content.</li>
-            <li>On Android 13+, restricted settings may require explicit approval or authorized ADB access.</li>
-            <li>Clear ADB recovery steps are documented before disabling any stock launcher package.</li>
+            <li>Profile Sync runs identically to Play without AccessibilityService or extra Android permissions.</li>
+            <li>The optional Home-button service filters only the physical Home key and does not retrieve window content.</li>
+            <li>On Android 13+, restricted settings may require explicit approval or authorized ADB access; clear ADB recovery steps are documented in the repository.</li>
           </ul>
         </article>
         <article class="card">
           <h3>Play build</h3>
           <p>Uses native Android HOME intent routing exclusively and omits the AccessibilityService, its settings row, and its manifest declarations so the build boundary stays clean for store policy review.</p>
           <ul>
-            <li>Shares the exact same Kotlin core, themes, and version 3 offline profile format.</li>
+            <li>Shares the exact same Kotlin core, themes, v4 JSON household profiles, and opt-in Profile Sync as FOSS without AccessibilityService or extra permissions.</li>
             <li>Tested in CI on API 26 and API 36 Android TV emulators.</li>
             <li>MIT-licensed beta source is public on <a href="https://github.com/georgebuilds/mirror-tv-launcher">GitHub</a> (build from source with Gradle); signed APK downloads and store listings remain pending.</li>
           </ul>
@@ -321,7 +364,7 @@
   <footer class="product-footer">
     <div class="footer-row wrap">
       <a class="credit" href="https://georgebuilds.com/">georgebuilds <b>/</b> mirror.</a>
-      <span class="legal">Beta · George Builds · <a href="https://github.com/georgebuilds/mirror-tv-launcher">GitHub</a> · <a href="https://github.com/georgebuilds/mirror-tv-launcher/blob/main/LICENSE">MIT License</a> · <a href="llms.txt">llms.txt</a></span>
+      <span class="legal">Beta · George Builds · <a href="https://github.com/georgebuilds/mirror-tv-launcher">GitHub</a> · <a href="https://github.com/georgebuilds/mirror-tv-launcher/blob/main/LICENSE">MIT License</a> · <a href="schema/mirror-profile.v4.json">v4 JSON Schema</a> · <a href="llms.txt">llms.txt</a></span>
     </div>
   </footer>
 
