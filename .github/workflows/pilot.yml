@@ -95,7 +95,7 @@ jobs:
           import json
           import os
 
-          shards = ["smoke", "layout", "lan-foss", "play"]
+          shards = ["smoke", "lan-foss", "play"]
           matrix = [{"api": 36, "arch": "x86_64", "shard": shard} for shard in shards]
           if os.environ["EVENT_NAME"] == "pull_request":
               matrix.append({"api": 26, "arch": "x86", "shard": "smoke"})

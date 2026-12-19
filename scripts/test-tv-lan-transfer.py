@@ -10,7 +10,7 @@ import re
 import subprocess
 import urllib.parse
 
-spec = importlib.util.spec_from_file_location("layout", Path(__file__).with_name("test-tv-layout.py"))
+spec = importlib.util.spec_from_file_location("layout", Path(__file__).with_name("tv_emulator_helpers.py"))
 layout = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(layout)
 tv = layout.tv
