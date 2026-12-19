@@ -27,6 +27,7 @@ import com.georgebuilds.tvhome.core.AppKind
 import com.georgebuilds.tvhome.core.FocusAnchor
 import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.ProfileVersion
 import com.georgebuilds.tvhome.core.ResolvedKeys
 import com.georgebuilds.tvhome.core.SessionUndo
 import java.util.concurrent.Executors
@@ -43,6 +44,7 @@ class AllAppsScreen : Activity() {
         val appLabel: TextView,
         val subtitleView: TextView?,
         val standardBadge: TextView,
+        val newBadge: TextView,
         val toggleCard: LinearLayout,
         val pillView: TextView,
         val infoCard: LinearLayout,
@@ -72,6 +74,7 @@ class AllAppsScreen : Activity() {
 
     private var currentProfile = HomeProfile()
     private var currentUndo: HomeProfile? = null
+    private var activeVersion = ProfileVersion.V3
     private var sessionStart: HomeProfile? = null
     private var sessionStartSlot: LayoutStore.StoredSlot? = null
     private var sessionUndo: HomeProfile? = null
@@ -269,6 +272,7 @@ class AllAppsScreen : Activity() {
         }
         currentProfile = state.active
         currentUndo = state.undo
+        activeVersion = ProfileVersion.lowest(state.activeSlot.document)
     }
 
     internal fun refresh() {
@@ -461,7 +465,7 @@ class AllAppsScreen : Activity() {
         val infoMinWidth = dp(128)
         val appInfoLabel = getString(R.string.all_apps_app_info)
         val standardBadgeLabel = getString(R.string.all_apps_standard_badge)
-        val standardBadgeDesc = getString(R.string.all_apps_standard_badge_desc)
+        val newBadgeLabel = getString(R.string.all_apps_new_badge)
         apps.forEachIndexed { index, app ->
             if (inputCount > 0 && index == 0) {
                 addSectionHeader(R.string.all_apps_section_inputs, palette, topSpacing = 0)
@@ -486,6 +490,16 @@ class AllAppsScreen : Activity() {
                 gravity = Gravity.CENTER
                 setPadding(dp(8), dp(2), dp(8), dp(2))
                 visibility = if (isStandardApp) View.VISIBLE else View.GONE
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            val newBadge = TextView(this).apply {
+                text = newBadgeLabel
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(2), dp(8), dp(2))
+                visibility = View.GONE
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
             val subtitleView = if (app.hasCustomLabel) {
@@ -516,6 +530,10 @@ class AllAppsScreen : Activity() {
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                 ).apply { marginStart = dp(8) })
+                addView(newBadge, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginStart = dp(8) })
             }
             val appCard = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -523,11 +541,7 @@ class AllAppsScreen : Activity() {
                 isFocusable = true
                 isFocusableInTouchMode = true
                 isClickable = true
-                contentDescription = if (isStandardApp) {
-                    "${app.label} · $standardBadgeDesc"
-                } else {
-                    app.label
-                }
+                contentDescription = app.label
                 addView(appInner, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -644,6 +658,7 @@ class AllAppsScreen : Activity() {
                 appLabel = appLabel,
                 subtitleView = subtitleView,
                 standardBadge = standardBadge,
+                newBadge = newBadge,
                 toggleCard = toggleCard,
                 pillView = pillView,
                 infoCard = infoCard,
@@ -704,10 +719,20 @@ class AllAppsScreen : Activity() {
         val palette = HomePalette.of(currentProfile.appearance)
         val onHomeText = getString(R.string.all_apps_on_home)
         val hiddenText = getString(R.string.all_apps_hidden)
+        val standardBadgeDesc = getString(R.string.all_apps_standard_badge_desc)
+        val newBadgeDesc = getString(R.string.all_apps_new_badge_desc)
         val activeFocus = focus
 
         rows.forEachIndexed { index, binding ->
             val isHidden = !currentProfile.isOnHome(binding.app, appKeys)
+            val isStandardApp = binding.app.kind == TargetKind.APP && binding.app.appKind == AppKind.STANDARD
+            val isNewPolicyHidden = binding.app.kind == TargetKind.APP &&
+                binding.app.appKind == AppKind.LEANBACK &&
+                currentProfile.isHiddenByNewAppsPolicy(
+                    id = binding.app.key,
+                    defaultHidden = currentProfile.isDefaultHidden(binding.app),
+                    keys = appKeys,
+                )
             val appSelected = activeFocus != null && activeFocus.index == index && activeFocus.column == AllAppsColumn.APP
             val toggleSelected = activeFocus != null && activeFocus.index == index && activeFocus.column == AllAppsColumn.VISIBILITY
             val infoSelected = activeFocus != null && activeFocus.index == index && activeFocus.column == AllAppsColumn.APP_INFO
@@ -738,6 +763,18 @@ class AllAppsScreen : Activity() {
                 cardDrawable(palette.art, strokeWidth = 1, strokeColor = palette.border, radius = 4)
             }
             binding.standardBadge.setTextColor(if (appSelected) palette.text else palette.secondaryText)
+            binding.newBadge.visibility = if (isNewPolicyHidden) View.VISIBLE else View.GONE
+            binding.newBadge.background = if (appSelected) {
+                cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border, radius = 4)
+            } else {
+                cardDrawable(palette.art, strokeWidth = 1, strokeColor = palette.warning, radius = 4)
+            }
+            binding.newBadge.setTextColor(palette.text)
+            binding.appCard.contentDescription = when {
+                isStandardApp -> "${binding.app.label} · $standardBadgeDesc"
+                isNewPolicyHidden -> "${binding.app.label} · $newBadgeDesc"
+                else -> binding.app.label
+            }
             binding.subtitleView?.apply {
                 if (appSelected) {
                     textSize = 12f
@@ -891,7 +928,12 @@ class AllAppsScreen : Activity() {
         val expected = currentProfile
         val start = sessionStart ?: expected
         val startSlot = sessionStartSlot
-        val nextProfile = expected.toggleVisibility(app.key, expected.isDefaultHidden(app), appKeys)
+        val nextProfile = expected.toggleVisibility(
+            id = app.key,
+            defaultHidden = expected.isDefaultHidden(app),
+            keys = appKeys,
+            version = activeVersion,
+        )
         val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
         val returningToStart = nextProfile == start && startSlot != null
         val undoEntry = when {
@@ -918,6 +960,8 @@ class AllAppsScreen : Activity() {
                         LayoutStore.Result.SAVED -> {
                             currentProfile = latest.active
                             currentUndo = latest.undo
+                            activeVersion = ProfileVersion.lowest(latest.activeSlot.document)
+                            appKeys = currentProfile.resolvedKeys(apps, sessionStart?.allKeys.orEmpty())
                             updateSummary()
                             decorateRows()
                             hasAnnouncement = true
@@ -933,6 +977,8 @@ class AllAppsScreen : Activity() {
                             sessionUndoEntry = latest.undoEntry
                             currentProfile = latest.active
                             currentUndo = latest.undo
+                            activeVersion = ProfileVersion.lowest(latest.activeSlot.document)
+                            appKeys = currentProfile.resolvedKeys(apps)
                             renderAll()
                             hasAnnouncement = true
                             statusView.text = getString(R.string.all_apps_changed_elsewhere)

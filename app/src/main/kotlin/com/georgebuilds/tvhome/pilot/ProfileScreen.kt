@@ -26,6 +26,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.georgebuilds.tvhome.core.AmbientConfig
+import com.georgebuilds.tvhome.core.AppKind
 import com.georgebuilds.tvhome.core.DeviceIdentity
 import com.georgebuilds.tvhome.core.EditorCarried
 import com.georgebuilds.tvhome.core.EditorEntry
@@ -45,6 +46,7 @@ import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.LabelsDiff
 import com.georgebuilds.tvhome.core.NativeSetupTarget
+import com.georgebuilds.tvhome.core.NewAppVisibility
 import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.ResolvedKeys
 import com.georgebuilds.tvhome.core.SessionUndo
@@ -141,12 +143,15 @@ class ProfileScreen : Activity() {
         val fleetHeader: List<String> = emptyList(),
         val proposedDocument: FleetDocument = FleetDocument(base = proposed),
         val currentTvName: String? = null,
+        val unchangedSummary: String = "This file matches the current TV layout.",
     ) {
         fun matches(other: Proposal): Boolean =
             current == other.current && proposed == other.proposed &&
                 proposedDocument == other.proposedDocument &&
                 fleetHeader == other.fleetHeader &&
                 currentTvName == other.currentTvName &&
+                unchangedSummary == other.unchangedSummary &&
+                keys == other.keys &&
                 unavailable == other.unavailable &&
                 hiddenDiff.unavailableHidden == other.hiddenDiff.unavailableHidden &&
                 shownDiff.unavailableShown == other.shownDiff.unavailableShown &&
@@ -327,13 +332,68 @@ class ProfileScreen : Activity() {
                 unchanged += "Ambient rest (${proposed.ambient.summaryLabel})"
             }
 
+            if (current.newApps != proposed.newApps) {
+                val beforeKeys = before.mapTo(hashSetOf()) { it.key }
+                val parts = mutableListOf<String>()
+                if (current.newApps.tv != proposed.newApps.tv) {
+                    val hiding = proposed.newApps.tv == NewAppVisibility.HIDE
+                    val affected = installed.count { target ->
+                        target.kind == TargetKind.APP &&
+                            target.appKind == AppKind.LEANBACK &&
+                            if (hiding) {
+                                target.key in beforeKeys &&
+                                    !proposed.isOnHome(target, keys) &&
+                                    !keys.matches(proposed.hidden, target.key)
+                            } else {
+                                target.key !in beforeKeys &&
+                                    proposed.isOnHome(target, keys) &&
+                                    !keys.matches(proposed.shown, target.key)
+                            }
+                    }
+                    val impact = when {
+                        affected <= 0 -> ""
+                        hiding -> ", removes $affected from Home"
+                        else -> ", adds $affected to Home"
+                    }
+                    parts += "${current.newApps.tv.value} -> ${proposed.newApps.tv.value} (TV apps)$impact"
+                }
+                if (current.newApps.standard != proposed.newApps.standard) {
+                    val hiding = proposed.newApps.standard == NewAppVisibility.HIDE
+                    val affected = installed.count { target ->
+                        target.kind == TargetKind.APP &&
+                            target.appKind == AppKind.STANDARD &&
+                            if (hiding) {
+                                target.key in beforeKeys &&
+                                    !proposed.isOnHome(target, keys) &&
+                                    !keys.matches(proposed.hidden, target.key)
+                            } else {
+                                target.key !in beforeKeys &&
+                                    proposed.isOnHome(target, keys) &&
+                                    !keys.matches(proposed.shown, target.key)
+                            }
+                    }
+                    val impact = when {
+                        affected <= 0 -> ""
+                        hiding -> ", removes $affected from Home"
+                        else -> ", adds $affected to Home"
+                    }
+                    parts += "${current.newApps.standard.value} -> ${proposed.newApps.standard.value} (standard apps)$impact"
+                }
+                if (current.newApps.position != proposed.newApps.position) {
+                    parts += "position ${current.newApps.position.value} -> ${proposed.newApps.position.value}"
+                }
+                changes += "• New apps: ${parts.joinToString("; ")}"
+            } else if (!proposed.newApps.isDefault) {
+                unchanged += "New apps (${proposed.newApps.summaryLabel})"
+            }
+
             if (fleetHeader.isNotEmpty()) {
                 fleetHeader.forEach(::appendLine)
                 appendLine()
             }
 
             if (changes.isEmpty()) {
-                appendLine("This file matches the current TV layout.")
+                appendLine(unchangedSummary)
             } else {
                 appendLine("Changes from current TV layout:")
                 changes.forEach(::appendLine)
@@ -349,6 +409,27 @@ class ProfileScreen : Activity() {
                 for (panel in unchangedPanels) {
                     appendLine(panelHeader(panel))
                     appendLine("  ${panel.source}")
+                }
+            }
+
+            val shadowedSet = keys.shadowed.toHashSet()
+            val resolvedPackages = keys.keyToComponent.entries.filter { (key, _) ->
+                TargetId.isPackageTarget(key) && key !in shadowedSet
+            }
+            if (resolvedPackages.isNotEmpty() || keys.shadowed.isNotEmpty()) {
+                appendLine()
+                if (resolvedPackages.isNotEmpty()) {
+                    val noun = if (resolvedPackages.size == 1) "app" else "apps"
+                    appendLine("Matched by package: ${resolvedPackages.size} $noun")
+                    for ((pkgKey, component) in resolvedPackages) {
+                        appendLine("  $pkgKey -> $component")
+                    }
+                }
+                if (keys.shadowed.isNotEmpty()) {
+                    appendLine("Shadowed by exact key:")
+                    for (pkgKey in keys.shadowed) {
+                        appendLine("  $pkgKey -> ${keys.keyToComponent[pkgKey]} (exact key takes precedence)")
+                    }
                 }
             }
 
@@ -372,6 +453,7 @@ class ProfileScreen : Activity() {
                 when {
                     priorRank == null && keys.matches(current.hidden, app.key) -> append("  (was hidden)")
                     priorRank == null && app.isStandardApp && current.isDefaultHidden(app) -> append("  (standard app)")
+                    priorRank == null && current.isDefaultHidden(app) -> append("  (new app)")
                     priorRank != null && priorRank != index + 1 -> append("  (was $priorRank)")
                 }
                 appendLine()
@@ -832,8 +914,8 @@ class ProfileScreen : Activity() {
     }
 
     private fun statusWithSaveTarget(baseMessage: String, state: LayoutStore.State): String {
-        val matched = FleetProfile.match(state.activeSlot.document, state.identity)
-        return if (matched != null) "$baseMessage ${FleetProfile.saveTargetLabel(state.activeSlot.document, state.identity)}."
+        val doc = state.activeSlot.document
+        return if (doc.hasFleetFields) "$baseMessage ${FleetProfile.saveTargetLabel(doc, state.identity)}."
         else baseMessage
     }
 
@@ -1282,6 +1364,11 @@ class ProfileScreen : Activity() {
             fleetHeader = fleetHeader,
             proposedDocument = proposedDocument,
             currentTvName = currentId.tvName,
+            unchangedSummary = if (target is ReviewTarget.TvNameChange) {
+                "This TV name change does not alter the current TV layout."
+            } else {
+                "This file matches the current TV layout."
+            },
         )
     }
 

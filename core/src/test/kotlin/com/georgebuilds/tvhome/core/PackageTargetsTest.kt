@@ -139,6 +139,10 @@ class PackageTargetsTest {
         }
         assertEquals(listOf("show", "hide"), NewAppVisibility.entries.map { it.value })
         assertEquals(listOf("end", "start"), NewAppPosition.entries.map { it.value })
+        assertEquals(
+            "TV hide, standard show, start",
+            NewAppsPolicy(NewAppVisibility.HIDE, NewAppVisibility.SHOW, NewAppPosition.START).summaryLabel,
+        )
     }
 
     @Test fun lowestVersionIsFourOnlyForPackageTargetsOrAPolicy() {
@@ -200,6 +204,49 @@ class PackageTargetsTest {
         val v3 = HomeProfile(hidden = setOf(tube))
         assertEquals(HomeProfile(), v3.toggleVisibility(tube, defaultHidden = false))
         assertEquals(HomeProfile(shown = setOf(files)), v3.toggleVisibility(files, defaultHidden = true).copy(hidden = emptySet()))
+
+        // Key-style preservation: existing pkg: stays pkg:, existing exact stays exact, new v4 entries write pkg:.
+        val existingStyles = TargetResolver.resolve(listOf("pkg:com.tube", files), catalog)
+        val v4Profile = HomeProfile(order = listOf("pkg:com.tube", files), newApps = NewAppsPolicy(tv = NewAppVisibility.HIDE))
+        assertEquals(setOf("pkg:com.tube"), v4Profile.toggleVisibility(tube, defaultHidden = true, keys = existingStyles, version = 4).shown)
+        assertEquals(setOf("pkg:com.tube"), v4Profile.toggleVisibility(tube, defaultHidden = false, keys = existingStyles, version = 3).hidden)
+        assertEquals(setOf(files), v4Profile.toggleVisibility(files, defaultHidden = true, keys = existingStyles, version = 4).shown)
+        assertEquals(setOf("pkg:com.netflix.ninja"), v4Profile.toggleVisibility(netflixAlt, defaultHidden = true, keys = existingStyles, version = 4).shown)
+        assertEquals(setOf(netflix), v4Profile.toggleVisibility(netflix, defaultHidden = true, keys = existingStyles, version = 4).shown)
+        assertEquals(setOf(netflixAlt), v4Profile.toggleVisibility(netflixAlt, defaultHidden = true, keys = existingStyles, version = 3).shown)
+    }
+
+    @Test fun policyHiddenCheckIdentifiesItemsHiddenSolelyByNewAppsPolicy() {
+        val keys = TargetResolver.resolve(listOf("pkg:com.tube", "pkg:com.files"), catalog)
+        val profile = HomeProfile(
+            hidden = setOf("pkg:com.tube"),
+            shown = setOf("pkg:com.files"),
+            newApps = NewAppsPolicy(tv = NewAppVisibility.HIDE),
+        )
+        assertFalse(profile.isHiddenByNewAppsPolicy(netflixAlt, defaultHidden = false, keys = keys))
+        assertFalse(profile.isHiddenByNewAppsPolicy(tube, defaultHidden = true, keys = keys))
+        assertFalse(profile.isHiddenByNewAppsPolicy(files, defaultHidden = true, keys = keys))
+        assertTrue(profile.isHiddenByNewAppsPolicy(netflixAlt, defaultHidden = true, keys = keys))
+        assertTrue(HomeProfile().isHiddenByNewAppsPolicy(files, defaultHidden = true))
+    }
+
+    @Test fun reorderVisiblePreservesKeyStylesHiddenSlotsAndDropsShadowedDuplicates() {
+        val keys = TargetResolver.resolve(listOf("pkg:com.tube", files, "pkg:com.files", "gone/G"), catalog)
+        // Shadowed pkg:com.files + exact files: exact wins, duplicate slot collapses, pkg:com.tube stays pkg:,
+        // newly named netflixAlt becomes pkg: in v4 and exact in v3, and hidden/unavailable slots stay put.
+        val profile = HomeProfile(order = listOf("gone/G", "pkg:com.tube", "pkg:com.files", files, hdmi))
+        assertEquals(
+            listOf("gone/G", files, "pkg:com.tube", hdmi, "pkg:com.netflix.ninja"),
+            profile.reorderVisible(listOf(files, tube, netflixAlt), keys, version = 4),
+        )
+        assertEquals(
+            listOf("gone/G", files, "pkg:com.tube", hdmi, netflixAlt),
+            profile.reorderVisible(listOf(files, tube, netflixAlt), keys, version = 3),
+        )
+        assertEquals(
+            listOf(files, tube),
+            HomeProfile(order = listOf(tube, files)).reorderVisible(listOf(files, tube)),
+        )
     }
 
     @Test fun displayLabelPrefersTheExactKeyThenThePackageTarget() {

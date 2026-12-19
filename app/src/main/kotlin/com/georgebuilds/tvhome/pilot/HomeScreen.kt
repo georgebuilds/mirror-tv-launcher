@@ -41,7 +41,7 @@ import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.KeyAction
 import com.georgebuilds.tvhome.core.KeyDisposition
 import com.georgebuilds.tvhome.core.NativeSetupTarget
-import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.ProfileVersion
 import com.georgebuilds.tvhome.core.ResolvedKeys
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -124,6 +124,7 @@ class HomeScreen : Activity() {
     private var ambientRenderedBlackout: Boolean? = null
     private var timeReceiverRegistered = false
     private var active = HomeProfile()
+    private var activeVersion = ProfileVersion.V3
     private var hasHardwareInputs = false
     private var anchor = FocusAnchor(SETTINGS_KEY, 0)
     private var cardOrigin = FocusAnchor(SETTINGS_KEY, 0)
@@ -785,7 +786,7 @@ class HomeScreen : Activity() {
         show(restore())
         val expected = active
         val result = expected.copy(
-            order = ProfileImport(apps.map { it.key }, null).mergeOrder(expected, apps.map { it.key }, installedKeys),
+            order = expected.reorderVisible(apps.map { it.key }, installedKeys, activeVersion),
         )
         io.execute {
             val applied = runCatching { store.saveOrder(expected, result.order) }.getOrDefault(LayoutStore.Result.FAILED)
@@ -1052,6 +1053,7 @@ class HomeScreen : Activity() {
                 if (request != generation || !resumed || beforeMove != null || saving || isDestroyed) return@runOnUiThread
                 result.onSuccess { payload ->
                     active = payload.scope.profile
+                    activeVersion = payload.scope.documentVersion
                     bindPanels(payload.scope)
                     installedApps = payload.installed
                     installedKeys = payload.keys

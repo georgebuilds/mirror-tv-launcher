@@ -42,8 +42,10 @@ internal fun HomeProfile.isDefaultHidden(target: Target): Boolean =
     target.kind == TargetKind.APP && defaultHidden(target.appKind)
 
 /** How this profile's keys, including `pkg:` targets, map onto the installed [targets]. */
-internal fun HomeProfile.resolvedKeys(targets: List<Target>): ResolvedKeys =
-    TargetResolver.resolve(allKeys, targets.catalogEntries())
+internal fun HomeProfile.resolvedKeys(
+    targets: List<Target>,
+    extraKeys: Collection<String> = emptyList(),
+): ResolvedKeys = TargetResolver.resolve(allKeys + extraKeys, targets.catalogEntries())
 
 private fun List<Target>.catalogEntries(): List<ResolvedCatalogEntry> =
     filter { it.kind == TargetKind.APP }.map { ResolvedCatalogEntry(it.key, it.appKind) }

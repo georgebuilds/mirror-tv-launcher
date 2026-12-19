@@ -66,6 +66,25 @@ test('screen rest labels match the table shared with Kotlin', () => {
   assert.deepEqual(Model.IDLE_MINUTES, table.map((row) => Number(row[0])));
 });
 
+test('package target validation matches the table shared with Kotlin', () => {
+  for (const [raw, valid] of rows('pkg-targets.tsv')) {
+    assert.equal(Model.isPackageTarget(unescape(raw)), valid === '1', raw);
+  }
+  assert.equal(Model.isPackageTarget('pkg:' + 'a'.repeat(251)), true);
+  assert.equal(Model.isPackageTarget('pkg:' + 'a'.repeat(252)), false);
+});
+
+test('newApps policy truth table matches the table shared with Kotlin', () => {
+  for (const [tvVis, stdVis, position, isDefault, tvHidden, stdHidden] of rows('new-apps.tsv')) {
+    const profile = { version: 4, order: [], newApps: { tv: tvVis, standard: stdVis, position } };
+    assert.deepEqual(Model.newAppsOf(profile), { tv: tvVis, standard: stdVis, position });
+    assert.equal(Model.isDefaultNewApps(Model.newAppsOf(profile)), isDefault === '1');
+    assert.equal(Model.defaultHidden(profile, { id: 'a/.A', kind: 'app' }), tvHidden === '1');
+    assert.equal(Model.defaultHidden(profile, { id: 'b/.B', kind: 'standard' }), stdHidden === '1');
+    assert.equal(Model.defaultHidden(profile, { id: 'input:hdmi/1', kind: 'input' }), false);
+  }
+});
+
 const app = (name) => ({ id: 'tv.' + name.replace(/ /g, '') + '/.Main', name, tvName: name, kind: 'app', badge: null });
 const movies = app('Movies');
 const series = app('Series');
@@ -316,8 +335,27 @@ test('a file that is not a profile does not open', () => {
   const labels = Object.fromEntries(Array.from({ length: 257 }, (_, index) => ['tv.a' + index + '/.Main', 'A']));
   const bad = [
     'not json', '', 'null', '[]', '"version"', '{"version":3,"order":[]} trailing',
-    { order: [] }, { version: '3', order: [] }, { version: 4, order: [] }, { version: 3 },
+    { order: [] }, { version: '3', order: [] }, { version: 5, order: [] }, { version: 3 },
     { ...ok, extra: true },
+    { ...ok, order: ['pkg:tv.Movies'] },
+    { ...ok, newApps: { tv: 'hide' } },
+    { ...ok, $schema: 'https://example.com/s.json' },
+    { ...ok, meta: { name: 'home' } },
+    { ...ok, devices: [] },
+    { version: 4, order: ['pkg:'] },
+    { version: 4, order: ['pkg:com..bad'] },
+    { version: 4, order: ['pkg:1bad'] },
+    { version: 4, order: [], hidden: ['pkg:tv.Movies'], shown: ['tv.Movies/.Main'] },
+    { version: 4, order: [], shown: ['input:hdmi/1'] },
+    { version: 4, order: [], labels: { 'pkg:1bad': 'Bad' } },
+    { version: 4, order: [], newApps: null },
+    { version: 4, order: [], newApps: { tv: 'always' } },
+    { version: 4, order: [], newApps: { extra: 'show' } },
+    { version: 4, order: [], token: 'secret' },
+    { version: 4, order: [], $schema: 'http://example.com/s.json' },
+    { version: 4, order: [], meta: { source: 'https://user:pass@example.com/r' } },
+    { version: 4, order: [], devices: [{ id: 'Bad_Id', match: { tvName: 'office' }, set: {} }] },
+    { version: 4, order: [], devices: [{ id: 'office', match: {}, set: {} }] },
     { ...ok, order: 'a' }, { ...ok, order: [1] }, { ...ok, order: ['a', 'a'] },
     { ...ok, hidden: {} }, { ...ok, shown: [null] }, { ...ok, hidden: ['a'], shown: ['a'] },
     { ...ok, labels: [] }, { ...ok, labels: { a: 1 } }, { ...ok, labels: { a: ' ' } },
@@ -332,4 +370,82 @@ test('a file that is not a profile does not open', () => {
     const text = typeof copy === 'string' ? copy : JSON.stringify(copy);
     assert.deepEqual(open(text), { error: 'format' }, text.slice(0, 80));
   }
+});
+
+test('v4 profiles resolve pkg: targets, apply newApps policy, and preserve key styles on edit', () => {
+  const v4Base = {
+    version: 4,
+    order: ['pkg:tv.Movies', 'gone/.One', series.id, 'pkg:gone.app'],
+    hidden: [],
+    shown: ['pkg:tv.Movies', series.id],
+    labels: { 'pkg:tv.Movies': 'Cinema' },
+    newApps: { tv: 'hide', standard: 'hide', position: 'end' },
+    theme: 'lumen',
+    colorMode: 'dark',
+    layout: 'grid',
+    railPosition: 'left',
+    panels: [],
+  };
+  assert.deepEqual(names(v4Base), ['Cinema', 'Series', 'HDMI 1']);
+  assert.equal(Model.displayName(v4Base, movies, entries), 'Cinema');
+  assert.equal(Model.isNewByPolicy(v4Base, kids, entries), true);
+  assert.equal(Model.isNewByPolicy(v4Base, movies, entries), false);
+  assert.equal(Model.isNewByPolicy(v4Base, weather, entries), false);
+  assert.equal(Model.isNewByPolicy(v4Base, hdmi, entries), false);
+  assert.equal(Model.unavailableCount(v4Base, entries), 2);
+
+  // Promoting a policy-hidden TV app in v4 writes pkg: key; existing exact key stays exact; pkg: stays pkg:.
+  const promotedKids = Model.toggle(v4Base, kids, entries);
+  assert.equal(promotedKids.version, 4);
+  assert.ok(promotedKids.shown.includes('pkg:tv.Kids'));
+  assert.equal(Model.isNewByPolicy(promotedKids, kids, entries), false);
+
+  const moved = Model.moveTo(promotedKids, entries, series.id, 0);
+  assert.equal(moved.order[0], series.id);
+  assert.equal(moved.order[2], 'pkg:tv.Movies');
+  assert.equal(moved.order[1], 'gone/.One');
+  assert.equal(moved.order[3], 'pkg:gone.app');
+
+  const renamedMovies = Model.rename(v4Base, movies, 'Films', entries).draft;
+  assert.deepEqual(renamedMovies.labels, { 'pkg:tv.Movies': 'Films' });
+  const clearedMovies = Model.rename(renamedMovies, movies, '', entries).draft;
+  assert.equal(clearedMovies.labels, undefined);
+
+  const renamedKids = Model.rename(v4Base, kids, 'Cartoons', entries).draft;
+  assert.equal(renamedKids.labels['pkg:tv.Kids'], 'Cartoons');
+
+  // Opening a v4 copy with pkg: + newApps + position: start merges cleanly and reports policy diffs.
+  const v4Copy = {
+    version: 4,
+    order: ['pkg:tv.Movies'],
+    shown: ['pkg:tv.Movies'],
+    newApps: { tv: 'hide', position: 'start' },
+  };
+  const opened = open(v4Copy, base);
+  assert.equal(opened.draft.version, 4);
+  assert.deepEqual(opened.draft.newApps, { tv: 'hide', position: 'start' });
+  assert.ok(opened.draft.order.includes('pkg:tv.Movies'));
+  assert.ok(!opened.draft.order.includes(movies.id));
+  const diffTitles = Model.changes(base, opened.draft, entries).map((line) => line.title);
+  assert.ok(diffTitles.includes('New TV apps: Show → Hide'), diffTitles.join('\n'));
+  assert.ok(diffTitles.includes('New apps position: End → Start'), diffTitles.join('\n'));
+
+  // A v4 file with only default newApps and no pkg:/fleet fields tidies back to version 3.
+  const downgraded = open({ version: 4, order: base.order, newApps: { tv: 'show', standard: 'hide', position: 'end' } }, base);
+  assert.equal(downgraded.draft.version, 3);
+  assert.equal(downgraded.draft.newApps, undefined);
+
+  // Fleet fields ($schema, meta, devices) are accepted and preserved intact in v4 copies.
+  const fleet = {
+    $schema: 'https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json',
+    version: 4,
+    meta: { name: 'household', revision: '2026-12-18.1' },
+    order: ['pkg:tv.Movies'],
+    devices: [{ id: 'office', match: { tvName: 'office' }, set: { theme: 'hearth' } }],
+  };
+  const openedFleet = open(fleet, base);
+  assert.equal(openedFleet.draft.version, 4);
+  assert.equal(openedFleet.draft.$schema, fleet.$schema);
+  assert.deepEqual(openedFleet.draft.meta, fleet.meta);
+  assert.deepEqual(openedFleet.draft.devices, fleet.devices);
 });

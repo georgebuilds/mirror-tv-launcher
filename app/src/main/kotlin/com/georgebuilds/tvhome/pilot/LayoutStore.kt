@@ -9,6 +9,7 @@ import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.ProfilePatch
+import com.georgebuilds.tvhome.core.ProfileVersion
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -129,12 +130,21 @@ internal class LayoutStore(
         )
     }
 
-    data class PanelScope(val profile: HomeProfile, val revision: String)
+    data class PanelScope(
+        val profile: HomeProfile,
+        val revision: String,
+        val documentVersion: Int = ProfileVersion.V3,
+    )
     data class CachedFeed(val saved: Long, val json: String)
 
     fun panelScope(): PanelScope = transaction {
         val identity = identityPrefs.identity()
-        PanelScope(read().active.effective(identity), prefs.getString("revision", "").orEmpty())
+        val slot = read().active
+        PanelScope(
+            profile = slot.effective(identity),
+            revision = prefs.getString("revision", "").orEmpty(),
+            documentVersion = ProfileVersion.lowest(slot.document),
+        )
     }
 
     fun cached(scope: PanelScope, id: String): CachedFeed? = transaction {

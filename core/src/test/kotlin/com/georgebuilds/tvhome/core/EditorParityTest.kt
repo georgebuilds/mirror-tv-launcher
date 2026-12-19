@@ -94,4 +94,29 @@ class EditorParityTest {
             assertEquals(unescape(row[2]).ifEmpty { null }, ProfileLabels.sanitize(typed), row.toString())
         }
     }
+
+    @Test
+    fun packageTargetRulesMatchTheSharedTable() {
+        for (row in rows("pkg-targets.tsv")) {
+            val id = unescape(row[0])
+            assertEquals(row[1] == "1", TargetId.isPackageTarget(id), row.toString())
+        }
+        assertTrue(TargetId.isPackageTarget("pkg:" + "a".repeat(251)))
+        assertEquals(false, TargetId.isPackageTarget("pkg:" + "a".repeat(252)))
+    }
+
+    @Test
+    fun newAppsPolicyMatchesTheSharedTable() {
+        for (row in rows("new-apps.tsv")) {
+            val policy = NewAppsPolicy(
+                tv = NewAppVisibility.entries.first { it.value == row[0] },
+                standard = NewAppVisibility.entries.first { it.value == row[1] },
+                position = NewAppPosition.entries.first { it.value == row[2] },
+            )
+            val profile = HomeProfile(newApps = policy)
+            assertEquals(row[3] == "1", policy.isDefault, row.toString())
+            assertEquals(row[4] == "1", profile.defaultHidden(AppKind.LEANBACK), row.toString())
+            assertEquals(row[5] == "1", profile.defaultHidden(AppKind.STANDARD), row.toString())
+        }
+    }
 }

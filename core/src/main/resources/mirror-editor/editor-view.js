@@ -141,7 +141,7 @@
     }
 
     function nameOf(entry) {
-      return Model.displayName(state.draft, entry);
+      return Model.displayName(state.draft, entry, entries());
     }
 
     function visible() {
@@ -287,7 +287,7 @@
       var entry = entryById(id);
       var before = state.draft;
       var position = positionOf(id);
-      apply(Model.toggle(state.draft, entry));
+      apply(Model.toggle(state.draft, entry, entries()));
       deselect();
       setToast(nameOf(entry) + ' hidden from Home. It is still installed and in All apps.', function () {
         apply(before);
@@ -300,7 +300,7 @@
     }
 
     function add(id) {
-      apply(Model.toggle(state.draft, entryById(id)));
+      apply(Model.toggle(state.draft, entryById(id), entries()));
       deselect();
       var position = positionOf(id);
       setToast('Added at position ' + position + ' (' + pageName(position) + ').');
@@ -336,7 +336,7 @@
       var save = button('Save name', 'rename-save', function () { commit(input.value); }, 'btn wide');
 
       function check() {
-        var result = Model.rename(state.draft, entry, input.value);
+        var result = Model.rename(state.draft, entry, input.value, entries());
         var other = result.error ? null : Model.duplicateName(state.draft, entries(), id, input.value);
         var text = result.error ? TEXT[result.error] : other ? 'Another item is also called ' + other + '.' : '';
         counter.textContent = Model.trimLabel(input.value).length + '/' + state.model.limits.labelLength;
@@ -347,7 +347,7 @@
       }
 
       function commit(value) {
-        var result = Model.rename(state.draft, entry, value);
+        var result = Model.rename(state.draft, entry, value, entries());
         if (result.error) return check();
         apply(result.draft);
         state.snapshot = state.draft;
@@ -527,8 +527,9 @@
 
     function offRow(entry) {
       var name = nameOf(entry);
-      var hidden = (state.draft.hidden || []).indexOf(entry.id) >= 0;
-      var tag = entry.kind === 'standard' ? 'Standard' : entry.kind === 'input' ? 'Input' : null;
+      var hidden = Model.isExplicitlyHidden(state.draft, entry, entries());
+      var isNew = Model.isNewByPolicy(state.draft, entry, entries());
+      var tag = entry.kind === 'standard' ? 'Standard' : entry.kind === 'input' ? 'Input' : isNew ? 'New' : null;
       return el('div', { 'class': 'listrow' },
         el('span', { 'class': 'ini', 'aria-hidden': 'true', text: Model.initials(name) }),
         el('span', { 'class': 'txt' },

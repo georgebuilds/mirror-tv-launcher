@@ -1,0 +1,20 @@
+# Package target ID, expected valid (1 valid, 0 invalid). Fields are separated by tabs.
+# \uXXXX stands for one UTF-16 code unit.
+pkg:com.netflix.ninja	1
+pkg:a	1
+pkg:com.example.a_1.$b	1
+pkg:com.example.\u00c9cran$x	1
+pkg:	0
+pkg:com..x	0
+pkg:.com	0
+pkg:com.	0
+pkg:1com	0
+pkg:com.1x	0
+pkg:com/x	0
+pkg:com x	0
+pkg:com\u200bx	0
+package:com.x	0
+com.x	0
+PKG:com.x	0
+com.netflix.ninja/com.netflix.ninja.MainActivity	0
+input:hdmi/1	0

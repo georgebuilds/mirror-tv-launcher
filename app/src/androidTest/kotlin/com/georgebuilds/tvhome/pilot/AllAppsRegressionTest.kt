@@ -17,7 +17,10 @@ import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.NewAppVisibility
+import com.georgebuilds.tvhome.core.NewAppsPolicy
 import com.georgebuilds.tvhome.core.RailPosition
+import com.georgebuilds.tvhome.core.TargetResolver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -517,6 +520,122 @@ class AllAppsRegressionTest {
             instrumentation.runOnMainSync {
                 screen.finish()
                 home?.finish()
+            }
+            resetStore()
+        }
+    }
+
+    @Test fun policyHiddenNewBadgeOnePressPromoteAndDeterministicPkgResolutionWorkEndToEnd() {
+        val catalog = context.readApps()
+        val entryA = catalog.firstOrNull { it.key == fixtureA }
+        val entryB = catalog.firstOrNull { it.key == fixtureB }
+        assertNotNull("Expected FixtureScreen in readApps()", entryA)
+        assertNotNull("Expected SecondFixture in readApps()", entryB)
+        assertEquals(AppKind.LEANBACK, checkNotNull(entryA).appKind)
+        assertEquals(AppKind.LEANBACK, checkNotNull(entryB).appKind)
+        assertEquals("com.georgebuilds.tvhome.fixture", entryA.owningPackageName)
+        assertEquals("com.georgebuilds.tvhome.fixture", entryB.owningPackageName)
+
+        // Deterministic alphabetical resolution against the dual-activity fixture package.
+        val fixturePkg = "pkg:com.georgebuilds.tvhome.fixture"
+        val resolved = HomeProfile(order = listOf(fixturePkg)).resolvedKeys(catalog)
+        assertEquals(fixtureA, resolved.canonical(fixturePkg))
+        assertEquals(fixturePkg, TargetResolver.preferredKey(fixtureA, resolved, 4))
+        assertEquals(fixtureB, TargetResolver.preferredKey(fixtureB, resolved, 4))
+
+        val newAppsHideTv = HomeProfile(
+            order = listOf(fixtureB),
+            hidden = setOf(fixtureB),
+            newApps = NewAppsPolicy(tv = NewAppVisibility.HIDE),
+        )
+        resetStore(newAppsHideTv)
+
+        val home = openHome()
+        var screen: AllAppsScreen? = null
+        try {
+            waitOnUi("Home should hide unpromoted TV apps when newApps.tv is hide") {
+                fixtureA in home.installedComponentIds &&
+                    fixtureA !in home.visibleComponentIds &&
+                    fixtureB !in home.visibleComponentIds
+            }
+
+            screen = openAllApps()
+            val allApps = checkNotNull(screen)
+
+            // Must be called on the UI thread.
+            fun rowCardDesc(componentKey: String): String {
+                val idx = allApps.displayedComponentIds.indexOf(componentKey)
+                val list = allApps.findViewById<ViewGroup>(R.id.all_apps_list)
+                val rows = (0 until list.childCount).map { list.getChildAt(it) }.filterIsInstance<ViewGroup>()
+                return rows[idx].getChildAt(0).contentDescription?.toString().orEmpty()
+            }
+
+            // fixtureA is hidden solely by newApps policy -> shows "New" badge/description;
+            // fixtureB is explicitly in hidden -> does not show "New".
+            val indexA = seekAllAppsKey(allApps, fixtureA)
+            var descA = ""
+            var descB = ""
+            instrumentation.runOnMainSync {
+                descA = rowCardDesc(fixtureA)
+                descB = rowCardDesc(fixtureB)
+            }
+            assertEquals("${entryA.label} · New app", descA)
+            assertEquals(entryB.label, descB)
+
+            // One-press promote in VISIBILITY writes pkg: key in v4 and clears the New badge immediately.
+            pressKey(allApps, KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitOnUi("Did not step to VISIBILITY on fixtureA") {
+                allApps.currentFocus == AllAppsFocus(indexA, AllAppsColumn.VISIBILITY)
+            }
+            pressKey(allApps, KeyEvent.KEYCODE_DPAD_CENTER)
+            waitOffUi("Promoting fixtureA in v4 did not write pkg: target into shown") {
+                fixturePkg in store.active().shown && fixtureA !in store.active().shown
+            }
+            waitOnUi("New badge did not clear after promoting fixtureA") {
+                !allApps.isBusy && rowCardDesc(fixtureA) == entryA.label
+            }
+
+            // Promoting fixtureB (second Leanback activity in same package) writes exact component key.
+            val indexB = seekAllAppsKey(allApps, fixtureB)
+            pressKey(allApps, KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitOnUi("Did not step to VISIBILITY on fixtureB") {
+                allApps.currentFocus == AllAppsFocus(indexB, AllAppsColumn.VISIBILITY)
+            }
+            pressKey(allApps, KeyEvent.KEYCODE_DPAD_CENTER)
+            waitOffUi("Promoting second activity fixtureB did not write exact key") {
+                fixtureB in store.active().shown && fixtureB !in store.active().hidden
+            }
+            waitOnUi("All apps still busy after promoting fixtureB") { !allApps.isBusy }
+
+            var refreshesBeforeReturn = 0
+            instrumentation.runOnMainSync {
+                refreshesBeforeReturn = home.completedRefreshCount
+                allApps.finish()
+            }
+            screen = null
+            waitOnUi("Home did not show promoted fixtureA and fixtureB") {
+                home.completedRefreshCount > refreshesBeforeReturn &&
+                    fixtureA in home.visibleComponentIds &&
+                    fixtureB in home.visibleComponentIds
+            }
+
+            // Key-style preservation when hiding a pkg:-ordered app in All apps.
+            resetStore(HomeProfile(order = listOf(fixturePkg, fixtureB)))
+            screen = openAllApps()
+            val allAppsPkg = checkNotNull(screen)
+            val pkgIdx = seekAllAppsKey(allAppsPkg, fixtureA)
+            pressKey(allAppsPkg, KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitOnUi("Did not step to VISIBILITY on pkg-ordered fixtureA") {
+                allAppsPkg.currentFocus == AllAppsFocus(pkgIdx, AllAppsColumn.VISIBILITY)
+            }
+            pressKey(allAppsPkg, KeyEvent.KEYCODE_DPAD_CENTER)
+            waitOffUi("Hiding pkg-ordered fixtureA did not preserve pkg: key") {
+                fixturePkg in store.active().hidden && fixtureA !in store.active().hidden
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                screen?.finish()
+                home.finish()
             }
             resetStore()
         }
