@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "items": {
+    "pkg:org.jellyfin.androidtv": {
+      "thumbnail": "https://cdn.example.com/jf.webp"
+    }
+  }
+}

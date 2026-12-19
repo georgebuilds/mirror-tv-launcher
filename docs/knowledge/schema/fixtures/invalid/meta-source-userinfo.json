@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "meta": {
+    "source": "https://user:pass@example.com/fleet.json"
+  }
+}

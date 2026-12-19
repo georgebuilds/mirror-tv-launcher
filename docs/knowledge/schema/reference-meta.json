@@ -1,0 +1,590 @@
+{
+  "groups": [
+    {
+      "id": "top",
+      "title": "Top-level & Metadata",
+      "summary": "File format marker, optional JSON Schema hint, and human-readable profile metadata."
+    },
+    {
+      "id": "home",
+      "title": "Home Content & Layout",
+      "summary": "App order or titled sections, initial focus target, configurable header text, visibility lists, and new-app policy."
+    },
+    {
+      "id": "items",
+      "title": "Per-Item Customizations",
+      "summary": "Custom labels, custom thumbnails, and per-tile Grid label visibility keyed by target ID."
+    },
+    {
+      "id": "appearance",
+      "title": "Appearance & Tile Styling",
+      "summary": "Color theme, dark/light polarity, Grid/List layout, rail/panel placement, typography, and tile corners, shadows, and labels."
+    },
+    {
+      "id": "panels",
+      "title": "LAN Panels",
+      "summary": "Up to two read-only local-network information panels polled over RFC 1918 IPv4."
+    },
+    {
+      "id": "screenRest",
+      "title": "Screen Rest",
+      "summary": "OLED-safe idle screen rest timer, drifting clock, and panel visibility."
+    },
+    {
+      "id": "schedule",
+      "title": "Local-Time Schedule",
+      "summary": "Non-overlapping local wall-clock windows that automatically adjust theme, color mode, or screen rest."
+    },
+    {
+      "id": "devices",
+      "title": "Household Device Overlays",
+      "summary": "Per-TV overrides matched locally by tvName and Android Build.DEVICE codename."
+    }
+  ],
+  "keys": {
+    "$schema": {
+      "group": "top",
+      "merge": "Document-level",
+      "editable": "JSON",
+      "default": "none",
+      "summary": "Optional https:// URL pointing editors such as VS Code or Cursor to Mirror's Draft 2020-12 JSON Schema. Mirror preserves it on export and never fetches it over the network.",
+      "example": "\"$schema\": \"https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json\""
+    },
+    "version": {
+      "group": "top",
+      "merge": "Document-level",
+      "editable": "JSON",
+      "default": "1 (required)",
+      "summary": "Canonical unified profile format version. Must be the exact integer 1.",
+      "example": "\"version\": 1"
+    },
+    "meta": {
+      "group": "top",
+      "merge": "Document-level",
+      "editable": "JSON / Sync",
+      "default": "omitted",
+      "summary": "Optional human-readable profile identity displayed in Preview diff headers and Profile Sync status.",
+      "example": "\"meta\": { \"name\": \"household\", \"revision\": \"2026-12-19.1\" }"
+    },
+    "meta.name": {
+      "group": "top",
+      "merge": "Document-level",
+      "editable": "JSON",
+      "default": "omitted",
+      "summary": "Short display name for this profile or household fleet (1 to 64 plain Unicode characters).",
+      "example": "\"name\": \"fernandez-household\""
+    },
+    "meta.revision": {
+      "group": "top",
+      "merge": "Document-level",
+      "editable": "JSON",
+      "default": "omitted",
+      "summary": "Optional version tag or date revision string shown in sync status (1 to 64 plain Unicode characters).",
+      "example": "\"revision\": \"2026-12-19.1\""
+    },
+    "meta.source": {
+      "group": "top",
+      "merge": "Document-level",
+      "editable": "JSON",
+      "default": "omitted",
+      "summary": "Optional provenance note or repository label (1 to 64 characters; embedded URL credentials are rejected).",
+      "example": "\"source\": \"git:georgebuilds/home-config\""
+    },
+    "home": {
+      "group": "home",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "empty object",
+      "summary": "Groups everything about what appears on Home: flat order or titled sections, initial focus, top header text, hidden/shown overrides, and new-app policy.",
+      "example": "\"home\": { \"order\": [\"pkg:org.jellyfin.androidtv\"] }"
+    },
+    "home.order": {
+      "group": "home",
+      "merge": "Replaces base",
+      "editable": "TV / Phone / JSON",
+      "default": "[]",
+      "summary": "Ordered list of unique target IDs (pkg:, component, or input:) for a flat Home layout. Mutually exclusive with home.sections; setting home.order in a device overlay clears inherited sections.",
+      "example": "\"order\": [\"pkg:org.jellyfin.androidtv\", \"input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW1\"]"
+    },
+    "home.sections": {
+      "group": "home",
+      "merge": "Replaces base",
+      "editable": "TV / Phone / JSON",
+      "default": "omitted",
+      "summary": "Up to 8 titled groups with explicit 6-tile page boundaries. Mutually exclusive with home.order. Empty sections are skipped on TVs without matching apps, and remaining visible apps appear under an implicit More section.",
+      "example": "\"sections\": [{ \"id\": \"watch\", \"title\": \"Watch\", \"items\": [\"pkg:org.jellyfin.androidtv\"] }]"
+    },
+    "home.sections[].id": {
+      "group": "home",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "required",
+      "summary": "Unique lowercase slug ID for the section (1 to 32 characters). Used by home.startFocus via section:<id>.",
+      "example": "\"id\": \"watch\""
+    },
+    "home.sections[].title": {
+      "group": "home",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "required",
+      "summary": "Heading rendered above the section tiles on Home (1 to 24 plain Unicode characters). Multi-page sections automatically append a counter such as Watch 1/2.",
+      "example": "\"title\": \"Watch\""
+    },
+    "home.sections[].showLabels": {
+      "group": "home",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "inherits appearance.tiles.showLabels",
+      "summary": "Optional section-level override for Grid tile label visibility. Overrides appearance.tiles.showLabels and can be overridden per tile by items.<id>.showLabel.",
+      "example": "\"showLabels\": false"
+    },
+    "home.sections[].items": {
+      "group": "home",
+      "merge": "Replaces base",
+      "editable": "TV / Phone / JSON",
+      "default": "required",
+      "summary": "Ordered list of unique target IDs inside this section. Holding OK on a TV lets you drag tiles within or across sections.",
+      "example": "\"items\": [\"pkg:org.jellyfin.androidtv\", \"pkg:com.plexapp.android\"]"
+    },
+    "home.startFocus": {
+      "group": "home",
+      "merge": "Replaces base (null clears)",
+      "editable": "Phone / JSON",
+      "default": "first visible tile",
+      "summary": "Initial focused tile or section (section:<id>) on cold start and Home button press. Returning from an app with Back preserves the app you launched. Set to null in a device overlay to clear.",
+      "example": "\"startFocus\": \"section:watch\""
+    },
+    "home.header": {
+      "group": "home",
+      "merge": "Field merge",
+      "editable": "Phone / JSON",
+      "default": "Mirror + remote hint",
+      "summary": "Optional top header text and visibility on Home. Merged field-by-field in device overlays so a room TV can set a custom title without changing visibility flags.",
+      "example": "\"header\": { \"title\": \"Living Room\", \"showSubtitle\": false }"
+    },
+    "home.header.title": {
+      "group": "home",
+      "merge": "Field merge (null clears)",
+      "editable": "Phone / JSON",
+      "default": "\"Mirror\"",
+      "summary": "Custom headline text rendered at the top of Home (1 to 40 plain Unicode characters). Omit or set to null in a device overlay to restore \"Mirror\".",
+      "example": "\"title\": \"Living Room\""
+    },
+    "home.header.showTitle": {
+      "group": "home",
+      "merge": "Field merge",
+      "editable": "Phone / JSON",
+      "default": "true",
+      "summary": "Shows or hides the top headline text on Home. When both showTitle and showSubtitle are false, the header collapses cleanly while idle.",
+      "example": "\"showTitle\": false"
+    },
+    "home.header.subtitle": {
+      "group": "home",
+      "merge": "Field merge (null clears)",
+      "editable": "Phone / JSON",
+      "default": "stock remote instructions",
+      "summary": "Custom resting subtitle line below the title (1 to 96 plain Unicode characters). Omit or set to null in a device overlay to restore the default remote hint.",
+      "example": "\"subtitle\": \"Press OK to open · Hold OK to reorder\""
+    },
+    "home.header.showSubtitle": {
+      "group": "home",
+      "merge": "Field merge",
+      "editable": "Phone / JSON",
+      "default": "true",
+      "summary": "Shows or hides the resting subtitle line on Home. Transient interaction status (Moving, Saving, errors) and the focused-tile readout when tile labels are hidden still display whenever active.",
+      "example": "\"showSubtitle\": false"
+    },
+    "home.hidden": {
+      "group": "home",
+      "merge": "Replaces base",
+      "editable": "TV / Phone / JSON",
+      "default": "[]",
+      "summary": "Unique target IDs explicitly hidden from Home (still reachable from All Apps). Cannot overlap with home.shown or conflict across pkg: and component targets for the same package.",
+      "example": "\"hidden\": [\"pkg:com.android.vending\"]"
+    },
+    "home.shown": {
+      "group": "home",
+      "merge": "Replaces base",
+      "editable": "TV / Phone / JSON",
+      "default": "[]",
+      "summary": "Unique app target IDs (pkg: or component) explicitly shown on Home even when home.newApps hides that category by default.",
+      "example": "\"shown\": [\"pkg:com.sideloaded.tool\"]"
+    },
+    "home.newApps": {
+      "group": "home",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "{ tv: \"show\", standard: \"hide\", position: \"end\" }",
+      "summary": "Controls visibility and placement of installed apps not explicitly listed in home.order, home.sections, home.hidden, or home.shown.",
+      "example": "\"newApps\": { \"tv\": \"hide\", \"standard\": \"hide\", \"position\": \"end\" }"
+    },
+    "home.newApps.tv": {
+      "group": "home",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "\"show\"",
+      "summary": "Default visibility for newly installed Android TV (leanback) apps not named elsewhere in the profile.",
+      "example": "\"tv\": \"hide\""
+    },
+    "home.newApps.standard": {
+      "group": "home",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "\"hide\"",
+      "summary": "Default visibility for newly installed standard/sideloaded apps not named elsewhere in the profile.",
+      "example": "\"standard\": \"hide\""
+    },
+    "home.newApps.position": {
+      "group": "home",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "\"end\"",
+      "summary": "Places unlisted visible apps (or the implicit More section when home.sections is used) at the start or end of Home.",
+      "example": "\"position\": \"end\""
+    },
+    "items": {
+      "group": "items",
+      "merge": "Key + field merge (null clears)",
+      "editable": "Phone / JSON",
+      "default": "{}",
+      "summary": "Map of target ID to per-item customizations (at most 256 entries, at most 64 thumbnails). Device overlays merge by target key and by individual field; setting an entry or field to null clears the inherited value.",
+      "example": "\"items\": { \"pkg:org.jellyfin.androidtv\": { \"label\": \"Jellyfin\", \"thumbnail\": \"assets/jellyfin.webp\" } }"
+    },
+    "items.<targetId>.label": {
+      "group": "items",
+      "merge": "Field merge (null clears)",
+      "editable": "Phone / JSON",
+      "default": "app or input default name",
+      "summary": "Custom display label for a single app or hardware input (1 to 32 plain Unicode characters). Exact component keys take precedence over pkg: keys.",
+      "example": "\"label\": \"Apple TV\""
+    },
+    "items.<targetId>.thumbnail": {
+      "group": "items",
+      "merge": "Field merge (null clears)",
+      "editable": "Phone / JSON",
+      "default": "stock app banner/icon",
+      "summary": "Custom 16:9 tile artwork as a shorthand source string or object with fit and background. Supports repo-relative sync assets (assets/...), unauthenticated RFC 1918 LAN image URLs, and phone-uploaded local:<sha256> WebP files. Public https:// URLs and data: URIs are rejected.",
+      "example": "\"thumbnail\": \"assets/jellyfin.webp\""
+    },
+    "items.<targetId>.thumbnail.source": {
+      "group": "items",
+      "merge": "Field merge",
+      "editable": "Phone / JSON",
+      "default": "required in object form",
+      "summary": "Asset path or reference (max 256 characters, static PNG/JPEG/WebP up to 512 KiB and 1920x1080, normalized on TV to <=480x270 WebP).",
+      "example": "\"source\": \"assets/plex-mark.png\""
+    },
+    "items.<targetId>.thumbnail.fit": {
+      "group": "items",
+      "merge": "Field merge",
+      "editable": "Phone / JSON",
+      "default": "\"cover\"",
+      "summary": "Controls how custom art scales inside the tile frame: cover fills edge-to-edge (center crop) and contain centers transparent logos with 8dp inner padding.",
+      "example": "\"fit\": \"contain\""
+    },
+    "items.<targetId>.thumbnail.background": {
+      "group": "items",
+      "merge": "Field merge",
+      "editable": "Phone / JSON",
+      "default": "active theme art plate",
+      "summary": "Optional #RRGGBB hex backdrop rendered behind transparent or contain custom thumbnails.",
+      "example": "\"background\": \"#1F2640\""
+    },
+    "items.<targetId>.showLabel": {
+      "group": "items",
+      "merge": "Field merge (null clears)",
+      "editable": "Phone / JSON",
+      "default": "inherits section or appearance.tiles.showLabels",
+      "summary": "Highest-precedence Grid label visibility override for one specific tile. Always ignored in List layout where labels stay visible for legibility.",
+      "example": "\"showLabel\": false"
+    },
+    "appearance": {
+      "group": "appearance",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "Lumen Dark Grid",
+      "summary": "Groups visual theme, color polarity, layout, rail/panel placement, typography, and tile geometry. Device overlays merge individual fields.",
+      "example": "\"appearance\": { \"theme\": \"hearth\", \"font\": \"atkinson\" }"
+    },
+    "appearance.theme": {
+      "group": "appearance",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "\"lumen\"",
+      "summary": "Color palette applied across Home, Profile, and Screen Rest: lumen (cool slate-blue), hearth (warm terracotta-charcoal), glade (calm spruce-sage), or filament (utilitarian amber-ink).",
+      "example": "\"theme\": \"hearth\""
+    },
+    "appearance.colorMode": {
+      "group": "appearance",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "\"dark\"",
+      "summary": "Dark or light surface polarity. Can also be switched automatically by local-time schedule windows.",
+      "example": "\"colorMode\": \"light\""
+    },
+    "appearance.layout": {
+      "group": "appearance",
+      "merge": "Field merge",
+      "editable": "Phone / JSON",
+      "default": "\"grid\"",
+      "summary": "Home tile arrangement: 3x2 grid (6 tiles per page) or 1-column list (6 rows per page, always showing labels).",
+      "example": "\"layout\": \"grid\""
+    },
+    "appearance.railPosition": {
+      "group": "appearance",
+      "merge": "Field merge",
+      "editable": "Phone / JSON",
+      "default": "\"left\"",
+      "summary": "Places the utility rail (All Apps, Profile, Settings) on the left or right edge of Home.",
+      "example": "\"railPosition\": \"right\""
+    },
+    "appearance.panelPlacement": {
+      "group": "appearance",
+      "merge": "Field merge",
+      "editable": "Phone / JSON",
+      "default": "\"top\"",
+      "summary": "Renders configured read-only LAN panels in a compact horizontal strip at the top or stacked inside the utility rail.",
+      "example": "\"panelPlacement\": \"rail\""
+    },
+    "appearance.font": {
+      "group": "appearance",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "\"system\"",
+      "summary": "Typography family applied to Home, Profile, and the Screen Rest clock: system (Android Roboto), atkinson (Atkinson Hyperlegible Next), inter (Inter), literata (Literata), or plex-mono (IBM Plex Mono). Bundled fonts use SIL OFL 1.1 with tabular numerals.",
+      "example": "\"font\": \"atkinson\""
+    },
+    "appearance.tiles": {
+      "group": "appearance",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "{ radius: \"rounded\", shadow: \"none\", showLabels: true }",
+      "summary": "Visual styling for Home app tiles. Merged field-by-field in device overlays.",
+      "example": "\"tiles\": { \"radius\": \"soft\", \"shadow\": \"subtle\", \"showLabels\": true }"
+    },
+    "appearance.tiles.radius": {
+      "group": "appearance",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "\"rounded\"",
+      "summary": "Concentric outer/inner corner radius token for tiles: sharp (0/0dp), subtle (6/3dp), rounded (12/8dp), soft (18/13dp), or large (24/19dp).",
+      "example": "\"radius\": \"soft\""
+    },
+    "appearance.tiles.shadow": {
+      "group": "appearance",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "\"none\"",
+      "summary": "Hardware-accelerated GPU elevation shadow on tiles (rest/focused): none (0/0dp), subtle (2/6dp), medium (5/12dp), or deep (10/20dp), tinted on Android 9+.",
+      "example": "\"shadow\": \"subtle\""
+    },
+    "appearance.tiles.showLabels": {
+      "group": "appearance",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "true",
+      "summary": "Global default for showing text names below Grid tiles. When hidden, artwork fills the tile and the focused item name appears in the top status bar. Overridden by section showLabels and item showLabel.",
+      "example": "\"showLabels\": false"
+    },
+    "panels": {
+      "group": "panels",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "[]",
+      "summary": "Up to 2 opt-in read-only LAN panels fetched directly over RFC 1918 IPv4 with zero redirects and Proxy.NO_PROXY. Changing panel URLs via Profile Sync always stages a Preview.",
+      "example": "\"panels\": [{ \"id\": \"agenda\", \"title\": \"Today\", \"template\": \"agenda\", \"source\": \"http://192.168.50.20:8080/agenda.json\", \"refreshSeconds\": 60 }]"
+    },
+    "panels[].id": {
+      "group": "panels",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "required",
+      "summary": "Unique lowercase slug identifier for the panel (1 to 32 characters).",
+      "example": "\"id\": \"office-agenda\""
+    },
+    "panels[].title": {
+      "group": "panels",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "required",
+      "summary": "Panel heading shown above its items (1 to 32 plain Unicode characters).",
+      "example": "\"title\": \"Today\""
+    },
+    "panels[].template": {
+      "group": "panels",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "required",
+      "summary": "Rendering template for the JSON payload: agenda (timed schedule rows) or chips (compact status pills).",
+      "example": "\"template\": \"agenda\""
+    },
+    "panels[].source": {
+      "group": "panels",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "required",
+      "summary": "Canonical RFC 1918 private IPv4 HTTP(S) URL (10.x, 172.16-31.x, 192.168.x) without userinfo, query string, or fragment.",
+      "example": "\"source\": \"http://192.168.50.20:8080/agenda.json\""
+    },
+    "panels[].refreshSeconds": {
+      "group": "panels",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "required",
+      "summary": "Polling cadence in exact integer seconds between 30 and 900 while Home or Screen Rest displays panels.",
+      "example": "\"refreshSeconds\": 60"
+    },
+    "screenRest": {
+      "group": "screenRest",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "{ idleMinutes: 0, showClock: true, showPanels: true }",
+      "summary": "OLED-safe Screen Rest configuration (renamed from ambient). Merged field-by-field in device overlays and overridable by schedule windows.",
+      "example": "\"screenRest\": { \"idleMinutes\": 15, \"showClock\": true, \"showPanels\": true }"
+    },
+    "screenRest.idleMinutes": {
+      "group": "screenRest",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "0 (Off)",
+      "summary": "Minutes of Home inactivity before Screen Rest enters automatically: 0 (Off), 5, 10, 15, or 30.",
+      "example": "\"idleMinutes\": 15"
+    },
+    "screenRest.showClock": {
+      "group": "screenRest",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "true",
+      "summary": "Shows a drifting OLED-safe clock in Screen Rest. When both showClock and showPanels are false (or no panels are configured), Screen Rest renders a pure black blackout.",
+      "example": "\"showClock\": true"
+    },
+    "screenRest.showPanels": {
+      "group": "screenRest",
+      "merge": "Field merge",
+      "editable": "TV / Phone / JSON",
+      "default": "true",
+      "summary": "Shows configured LAN panels during Screen Rest. Setting false pauses panel polling while resting.",
+      "example": "\"showPanels\": true"
+    },
+    "schedule": {
+      "group": "schedule",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "[]",
+      "summary": "Up to 6 non-overlapping local-time windows evaluated offline against the TV clock. Pauses gracefully if the TV clock is unset (year < 2026) and defers visual transitions during Hold-OK reordering.",
+      "example": "\"schedule\": [{ \"id\": \"daytime\", \"from\": \"07:00\", \"to\": \"18:30\", \"set\": { \"colorMode\": \"light\" } }]"
+    },
+    "schedule[].id": {
+      "group": "schedule",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "required",
+      "summary": "Unique lowercase slug ID for the schedule window (1 to 32 characters).",
+      "example": "\"id\": \"overnight\""
+    },
+    "schedule[].days": {
+      "group": "schedule",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "all 7 days",
+      "summary": "Optional non-empty list of unique weekdays (mon..sun) on which this window starts. Overnight windows (from > to) wrap past midnight into the next day.",
+      "example": "\"days\": [\"mon\", \"tue\", \"wed\", \"thu\", \"fri\"]"
+    },
+    "schedule[].from": {
+      "group": "schedule",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "required",
+      "summary": "Inclusive start time in 24-hour local TV wall-clock HH:MM format (00:00 to 23:59).",
+      "example": "\"from\": \"23:00\""
+    },
+    "schedule[].to": {
+      "group": "schedule",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "required",
+      "summary": "Exclusive end time in 24-hour local TV wall-clock HH:MM format. Must differ from from; if to < from, the window wraps across midnight.",
+      "example": "\"to\": \"06:00\""
+    },
+    "schedule[].set": {
+      "group": "schedule",
+      "merge": "Replaces base",
+      "editable": "Phone / JSON",
+      "default": "required (min 1 field)",
+      "summary": "Temporary overrides active during this window: theme, colorMode, and/or screenRest fields. Base values apply outside scheduled windows.",
+      "example": "\"set\": { \"colorMode\": \"light\" }"
+    },
+    "schedule[].set.theme": {
+      "group": "schedule",
+      "merge": "Window override",
+      "editable": "Phone / JSON",
+      "default": "inherits base appearance.theme",
+      "summary": "Temporary theme active during this schedule window.",
+      "example": "\"theme\": \"hearth\""
+    },
+    "schedule[].set.colorMode": {
+      "group": "schedule",
+      "merge": "Window override",
+      "editable": "Phone / JSON",
+      "default": "inherits base appearance.colorMode",
+      "summary": "Temporary dark or light mode active during this schedule window.",
+      "example": "\"colorMode\": \"light\""
+    },
+    "schedule[].set.screenRest": {
+      "group": "schedule",
+      "merge": "Window field override",
+      "editable": "Phone / JSON",
+      "default": "inherits base screenRest",
+      "summary": "Partial or complete Screen Rest override active during this schedule window (for example blackout after 23:00).",
+      "example": "\"screenRest\": { \"idleMinutes\": 5, \"showClock\": false, \"showPanels\": false }"
+    },
+    "devices": {
+      "group": "devices",
+      "merge": "Evaluated in order",
+      "editable": "JSON / Copy as overlay",
+      "default": "[]",
+      "summary": "Up to 16 conditional per-TV overlays evaluated in order on each TV so one Git repository manifest can configure an entire household.",
+      "example": "\"devices\": [{ \"id\": \"office\", \"match\": { \"tvName\": \"office\" }, \"set\": { \"appearance\": { \"railPosition\": \"right\" } } }]"
+    },
+    "devices[].id": {
+      "group": "devices",
+      "merge": "Overlay identity",
+      "editable": "JSON",
+      "default": "required",
+      "summary": "Unique lowercase slug identifying this device overlay in Preview diffs and Profile status.",
+      "example": "\"id\": \"office\""
+    },
+    "devices[].match": {
+      "group": "devices",
+      "merge": "Local matcher",
+      "editable": "JSON",
+      "default": "required (min 1 field)",
+      "summary": "Matches this TV locally without identifiers leaving the device. Requires tvName, deviceCodename, or both (ANDed).",
+      "example": "\"match\": { \"tvName\": \"office\", \"deviceCodename\": \"lushan\" }"
+    },
+    "devices[].match.tvName": {
+      "group": "devices",
+      "merge": "Local matcher",
+      "editable": "TV / JSON",
+      "default": "omitted",
+      "summary": "Matches the local TV name configured in Profile -> This TV name.",
+      "example": "\"tvName\": \"office\""
+    },
+    "devices[].match.deviceCodename": {
+      "group": "devices",
+      "merge": "Local matcher",
+      "editable": "JSON",
+      "default": "omitted",
+      "summary": "Matches Android's Build.DEVICE hardware codename (for example lushan or keoneae).",
+      "example": "\"deviceCodename\": \"lushan\""
+    },
+    "devices[].set": {
+      "group": "devices",
+      "merge": "Grouped patch",
+      "editable": "JSON / Copy as overlay",
+      "default": "required",
+      "summary": "Grouped override object with the same structure as top-level home, items, appearance, panels, screenRest, and schedule, plus null clearing for startFocus, home.header.title/subtitle, and items entries or fields.",
+      "example": "\"set\": { \"appearance\": { \"theme\": \"hearth\", \"tiles\": { \"radius\": \"soft\" } } }"
+    }
+  }
+}

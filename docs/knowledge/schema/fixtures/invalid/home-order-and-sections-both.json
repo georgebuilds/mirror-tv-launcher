@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "home": {
+    "order": [
+      "pkg:org.jellyfin.androidtv"
+    ],
+    "sections": [
+      {
+        "id": "watch",
+        "title": "Watch",
+        "items": [
+          "pkg:org.jellyfin.androidtv"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "schedule": [
+    {
+      "id": "bad",
+      "from": "25:00",
+      "to": "06:00",
+      "set": {
+        "colorMode": "dark"
+      }
+    }
+  ]
+}

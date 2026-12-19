@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
-"""Validate Mirror's v4 JSON Schema, landing byte parity, and shared fixture corpus."""
+"""Validate Mirror's unified v1 JSON Schema, landing parity, HTML examples, and fixture corpus."""
 
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CANONICAL_SCHEMA = REPO_ROOT / "docs/knowledge/schema/mirror-profile.v4.json"
-PUBLISHED_SCHEMA = REPO_ROOT / "landing/schema/mirror-profile.v4.json"
+CANONICAL_SCHEMA = REPO_ROOT / "docs/knowledge/schema/mirror-profile.v1.json"
+PUBLISHED_SCHEMA = REPO_ROOT / "landing/schema/mirror-profile.v1.json"
 FIXTURES_ROOT = REPO_ROOT / "docs/knowledge/schema/fixtures"
-EXISTING_V3_FIXTURE = REPO_ROOT / "docs/knowledge/fixtures/mirror-v3.json"
+LANDING_HTML_FILES = [
+    REPO_ROOT / "landing/index.html",
+    REPO_ROOT / "landing/docs/index.html",
+]
+SYNC_SCRIPT = REPO_ROOT / "scripts/sync-schema-docs.py"
 
 EXPECTED_META_SCHEMA = "https://json-schema.org/draft/2020-12/schema"
-EXPECTED_SCHEMA_ID = "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json"
+EXPECTED_SCHEMA_ID = "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json"
 
 ALLOWED_SCHEMA_KEYWORDS = {
     "$schema",
@@ -52,17 +58,27 @@ ALLOWED_SCHEMA_KEYWORDS = {
     "maximum",
 }
 
+PRE_EXAMPLE_RE = re.compile(
+    r"<pre\b[^>]*\bdata-validate-profile\b[^>]*>(.*?)</pre>",
+    re.DOTALL | re.IGNORECASE,
+)
+TAG_RE = re.compile(r"<[^>]+>")
 
-def load_json_no_duplicates(path: Path) -> Any:
+
+def parse_json_no_duplicates(raw_text: str, source_label: str) -> Any:
     def no_dups(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result: dict[str, Any] = {}
         for key, value in pairs:
             if key in result:
-                raise ValueError(f"{path}: duplicate JSON key {key!r}")
+                raise ValueError(f"{source_label}: duplicate JSON key {key!r}")
             result[key] = value
         return result
 
-    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=no_dups)
+    return json.loads(raw_text, object_pairs_hook=no_dups)
+
+
+def load_json_no_duplicates(path: Path) -> Any:
+    return parse_json_no_duplicates(path.read_text(encoding="utf-8"), str(path))
 
 
 def json_equal(left: Any, right: Any) -> bool:
@@ -165,10 +181,8 @@ def validate_stdlib(schema: dict[str, Any], instance: Any, root: dict[str, Any],
         errors.append(f"{path}: value {instance!r} not in enum {schema['enum']!r}")
 
     if "allOf" in schema:
-        for idx, sub in enumerate(schema["allOf"]):
-            sub_errors = validate_stdlib(sub, instance, root, path)
-            if sub_errors:
-                errors.extend(sub_errors)
+        for sub in schema["allOf"]:
+            errors.extend(validate_stdlib(sub, instance, root, path))
 
     if "anyOf" in schema:
         if not any(not validate_stdlib(sub, instance, root, path) for sub in schema["anyOf"]):
@@ -244,12 +258,49 @@ def validate_stdlib(schema: dict[str, Any], instance: Any, root: dict[str, Any],
     return errors
 
 
+def validate_html_examples(schema: dict[str, Any], js_validator: Any) -> tuple[int, list[str]]:
+    count = 0
+    failures: list[str] = []
+    for html_path in LANDING_HTML_FILES:
+        if not html_path.is_file():
+            failures.append(f"Missing HTML page for example validation: {html_path.relative_to(REPO_ROOT)}")
+            continue
+        text = html_path.read_text(encoding="utf-8")
+        if "\u2014" in text or "\u2015" in text:
+            failures.append(f"Disallowed em-dash or horizontal bar found in {html_path.relative_to(REPO_ROOT)}")
+        matches = list(PRE_EXAMPLE_RE.finditer(text))
+        if not matches:
+            failures.append(f"No <pre data-validate-profile> examples found in {html_path.relative_to(REPO_ROOT)}")
+        for idx, match in enumerate(matches, start=1):
+            count += 1
+            raw_inner = html.unescape(TAG_RE.sub("", match.group(1))).strip()
+            label = f"{html_path.relative_to(REPO_ROOT)}#example-{idx}"
+            try:
+                payload = parse_json_no_duplicates(raw_inner, label)
+            except Exception as exc:
+                failures.append(f"HTML example failed JSON parse ({label}): {exc}")
+                continue
+            stdlib_errors = validate_stdlib(schema, payload, schema)
+            if stdlib_errors:
+                failures.append(f"HTML example rejected by stdlib validator ({label}): {stdlib_errors[0]}")
+            if js_validator is not None:
+                js_errors = list(js_validator.iter_errors(payload))
+                if js_errors:
+                    failures.append(f"HTML example rejected by jsonschema ({label}): {js_errors[0].message}")
+    return count, failures
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Validate Mirror v4 JSON Schema and corpus.")
+    parser = argparse.ArgumentParser(description="Validate Mirror v1 JSON Schema, docs, and corpus.")
     parser.add_argument(
         "--require-jsonschema",
         action="store_true",
         help="Fail if python3-jsonschema (Draft202012Validator) is not installed.",
+    )
+    parser.add_argument(
+        "--skip-docs-check",
+        action="store_true",
+        help="Skip HTML example validation and sync-schema-docs --check (for early bootstrap).",
     )
     args = parser.parse_args()
 
@@ -286,10 +337,9 @@ def main() -> int:
     if not invalid_files:
         raise SystemExit(f"No invalid fixtures found under {FIXTURES_ROOT / 'invalid'}")
 
-    all_valid = [*valid_files, EXISTING_V3_FIXTURE]
     failures: list[str] = []
 
-    for fixture in all_valid:
+    for fixture in valid_files:
         payload = load_json_no_duplicates(fixture)
         stdlib_errors = validate_stdlib(schema, payload, schema)
         if stdlib_errors:
@@ -311,6 +361,18 @@ def main() -> int:
             if not js_errors:
                 failures.append(f"INVALID fixture accepted by jsonschema ({fixture.relative_to(REPO_ROOT)})")
 
+    html_example_count = 0
+    if not args.skip_docs_check:
+        html_example_count, html_failures = validate_html_examples(schema, js_validator)
+        failures.extend(html_failures)
+        sync_proc = subprocess.run(
+            [sys.executable, str(SYNC_SCRIPT), "--check"],
+            capture_output=True,
+            text=True,
+        )
+        if sync_proc.returncode != 0:
+            failures.append(sync_proc.stderr.strip() or sync_proc.stdout.strip() or "sync-schema-docs.py --check failed")
+
     if failures:
         for msg in failures:
             print(msg, file=sys.stderr)
@@ -319,8 +381,8 @@ def main() -> int:
     engine = "stdlib + jsonschema Draft202012Validator" if js_validator is not None else "stdlib Draft 2020-12"
     print(
         f"Schema validation passed ({engine}): "
-        f"{len(all_valid)} valid fixture(s) accepted, {len(invalid_files)} invalid fixture(s) rejected, "
-        f"and {PUBLISHED_SCHEMA.relative_to(REPO_ROOT)} matches {CANONICAL_SCHEMA.relative_to(REPO_ROOT)} byte-for-byte."
+        f"{len(valid_files)} valid fixtures accepted, {len(invalid_files)} invalid fixtures rejected, "
+        f"{html_example_count} HTML example(s) validated, and docs/schema parity verified."
     )
     return 0
 

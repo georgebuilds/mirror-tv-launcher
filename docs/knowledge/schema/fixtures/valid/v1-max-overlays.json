@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "meta": {},
+  "home": {
+    "order": [],
+    "hidden": [],
+    "shown": []
+  },
+  "appearance": {},
+  "panels": [],
+  "screenRest": {},
+  "schedule": [],
+  "devices": [
+    {
+      "id": "room-1",
+      "match": {
+        "tvName": "room-1"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-2",
+      "match": {
+        "tvName": "room-2"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-3",
+      "match": {
+        "tvName": "room-3"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-4",
+      "match": {
+        "tvName": "room-4"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-5",
+      "match": {
+        "tvName": "room-5"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-6",
+      "match": {
+        "tvName": "room-6"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-7",
+      "match": {
+        "tvName": "room-7"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-8",
+      "match": {
+        "tvName": "room-8"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-9",
+      "match": {
+        "tvName": "room-9"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-10",
+      "match": {
+        "tvName": "room-10"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-11",
+      "match": {
+        "tvName": "room-11"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-12",
+      "match": {
+        "tvName": "room-12"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-13",
+      "match": {
+        "tvName": "room-13"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-14",
+      "match": {
+        "tvName": "room-14"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-15",
+      "match": {
+        "tvName": "room-15"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "room-16",
+      "match": {
+        "tvName": "room-16"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    }
+  ]
+}

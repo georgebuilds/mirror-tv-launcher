@@ -1,5 +1,6 @@
 {
-  "version": 4,
-  "order": [],
-  "unexpectedField": true
+  "version": 1,
+  "ambient": {
+    "idleMinutes": 10
+  }
 }

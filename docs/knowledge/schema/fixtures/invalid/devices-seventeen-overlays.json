@@ -1,0 +1,192 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "tv-1",
+      "match": {
+        "tvName": "tv-1"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-2",
+      "match": {
+        "tvName": "tv-2"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-3",
+      "match": {
+        "tvName": "tv-3"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-4",
+      "match": {
+        "tvName": "tv-4"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-5",
+      "match": {
+        "tvName": "tv-5"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-6",
+      "match": {
+        "tvName": "tv-6"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-7",
+      "match": {
+        "tvName": "tv-7"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-8",
+      "match": {
+        "tvName": "tv-8"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-9",
+      "match": {
+        "tvName": "tv-9"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-10",
+      "match": {
+        "tvName": "tv-10"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-11",
+      "match": {
+        "tvName": "tv-11"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-12",
+      "match": {
+        "tvName": "tv-12"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-13",
+      "match": {
+        "tvName": "tv-13"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-14",
+      "match": {
+        "tvName": "tv-14"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-15",
+      "match": {
+        "tvName": "tv-15"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-16",
+      "match": {
+        "tvName": "tv-16"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    },
+    {
+      "id": "tv-17",
+      "match": {
+        "tvName": "tv-17"
+      },
+      "set": {
+        "appearance": {
+          "theme": "lumen"
+        }
+      }
+    }
+  ]
+}

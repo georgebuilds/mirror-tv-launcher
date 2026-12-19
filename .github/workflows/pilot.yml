@@ -26,7 +26,7 @@ jobs:
       - name: Test the phone editor in Node and headless Chrome
         run: |
           ./gradlew :core:writeEditorFixture
-          node --test core/src/test/js/editor-model.test.js core/src/test/js/editor-view.test.js
+          node --test core/src/test/js/editor-model.test.js core/src/test/js/editor-view.test.js core/src/test/js/sync-seal.test.js
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v6
         with:

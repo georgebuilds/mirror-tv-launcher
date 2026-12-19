@@ -1,7 +1,3 @@
 {
-  "version": 1,
-  "order": [
-    "com.example.tv/com.example.tv.MainActivity",
-    "com.example.media/com.example.media.TvActivity"
-  ]
+  "version": 1
 }

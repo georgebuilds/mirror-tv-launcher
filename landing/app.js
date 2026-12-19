@@ -1,316 +1,416 @@
-/*
- * Interactive Mirror TV home screen specimen.
- * Palette values match app/src/main/kotlin/com/georgebuilds/tvhome/pilot/HomePalette.kt.
- */
 (() => {
+  "use strict";
+
   const PALETTES = {
-    lumen: {
-      dark: {
-        bg: '#0b0f1a',
-        surface: '#141a2a',
-        art: '#1f2640',
-        surface3: '#2a334a',
-        border: '#1f2640',
-        text: '#e4e8f2',
-        sec: '#8a93a8',
-        ter: '#5a6478',
-        ring: '#9db2dc',
-        accentText: '#0b0f1a',
-        ok: '#88b595',
-      },
-      light: {
-        bg: '#f2f4f8',
-        surface: '#e6ebf2',
-        art: '#ffffff',
-        surface3: '#d8dee8',
-        border: '#d8dee8',
-        text: '#0e1422',
-        sec: '#5a6478',
-        ter: '#8a93a8',
-        ring: '#5b72a8',
-        accentText: '#f2f4f8',
-        ok: '#5a8a6f',
-      },
+    "lumen-dark": {
+      bg: "#0B0F1A", surface: "#141A2A", art: "#1F2640", surface3: "#2A334A",
+      border: "#1F2640", text: "#E4E8F2", secondary: "#8A93A8", ring: "#9DB2DC",
+      accentText: "#0B0F1A", success: "#88B595"
     },
-    hearth: {
-      dark: {
-        bg: '#131110',
-        surface: '#1b1815',
-        art: '#221e1a',
-        surface3: '#2a2520',
-        border: '#2d2722',
-        text: '#f2ebe0',
-        sec: '#b8afa1',
-        ter: '#6f665b',
-        ring: '#e8956f',
-        accentText: '#1f1a14',
-        ok: '#92c47a',
-      },
-      light: {
-        bg: '#faf6ef',
-        surface: '#f2ece0',
-        art: '#ffffff',
-        surface3: '#e9e1d2',
-        border: '#e0d6c5',
-        text: '#1f1a14',
-        sec: '#5c5246',
-        ter: '#9a8e7e',
-        ring: '#c26241',
-        accentText: '#faf6ef',
-        ok: '#6f9a56',
-      },
+    "lumen-light": {
+      bg: "#F2F4F8", surface: "#E6EBF2", art: "#FFFFFF", surface3: "#D8DEE8",
+      border: "#D8DEE8", text: "#0E1422", secondary: "#5A6478", ring: "#5B72A8",
+      accentText: "#F2F4F8", success: "#5A8A6F"
     },
-    glade: {
-      dark: {
-        bg: '#0f1612',
-        surface: '#18211b',
-        art: '#243029',
-        surface3: '#2f3d34',
-        border: '#243029',
-        text: '#e0e8dc',
-        sec: '#92a292',
-        ter: '#6a776a',
-        ring: '#88ac8e',
-        accentText: '#0f1612',
-        ok: '#88ac8e',
-      },
-      light: {
-        bg: '#f4f2ec',
-        surface: '#eae8dd',
-        art: '#fbfaf6',
-        surface3: '#dddcc9',
-        border: '#d5dcc8',
-        text: '#1a2418',
-        sec: '#5a6a56',
-        ter: '#88947d',
-        ring: '#4a6b4f',
-        accentText: '#f4f2ec',
-        ok: '#4a6b4f',
-      },
+    "hearth-dark": {
+      bg: "#131110", surface: "#1B1815", art: "#221E1A", surface3: "#2A2520",
+      border: "#2D2722", text: "#F2EBE0", secondary: "#B8AFA1", ring: "#E8956F",
+      accentText: "#1F1A14", success: "#92C47A"
     },
-    filament: {
-      dark: {
-        bg: '#07070a',
-        surface: '#0e0e14',
-        art: '#1e1e2a',
-        surface3: '#2a2a38',
-        border: '#1e1e2a',
-        text: '#f4f4f6',
-        sec: '#8a8a98',
-        ter: '#5a5a68',
-        ring: '#ff3d8b',
-        accentText: '#07070a',
-        ok: '#00e5a5',
-      },
-      light: {
-        bg: '#f4f4f6',
-        surface: '#e8e8ec',
-        art: '#ffffff',
-        surface3: '#d8d8e0',
-        border: '#d8d8e0',
-        text: '#0a0a0f',
-        sec: '#5c5c68',
-        ter: '#9090a0',
-        ring: '#c8175e',
-        accentText: '#f4f4f6',
-        ok: '#007f8c',
-      },
+    "hearth-light": {
+      bg: "#FAF6EF", surface: "#F2ECE0", art: "#FFFFFF", surface3: "#E9E1D2",
+      border: "#E0D6C5", text: "#1F1A14", secondary: "#5C5246", ring: "#C26241",
+      accentText: "#FAF6EF", success: "#6F9A56"
     },
+    "glade-dark": {
+      bg: "#0F1612", surface: "#18211B", art: "#243029", surface3: "#2F3D34",
+      border: "#243029", text: "#E0E8DC", secondary: "#92A292", ring: "#88AC8E",
+      accentText: "#0F1612", success: "#88AC8E"
+    },
+    "glade-light": {
+      bg: "#F4F2EC", surface: "#EAE8DD", art: "#FBFAF6", surface3: "#DDDCC9",
+      border: "#D5DCC8", text: "#1A2418", secondary: "#5A6A56", ring: "#4A6B4F",
+      accentText: "#F4F2EC", success: "#4A6B4F"
+    },
+    "filament-dark": {
+      bg: "#07070A", surface: "#0E0E14", art: "#1E1E2A", surface3: "#2A2A38",
+      border: "#1E1E2A", text: "#F4F4F6", secondary: "#8A8A98", ring: "#FF3D8B",
+      accentText: "#07070A", success: "#00E5A5"
+    },
+    "filament-light": {
+      bg: "#F4F4F6", surface: "#E8E8EC", art: "#FFFFFF", surface3: "#D8D8E0",
+      border: "#D8D8E0", text: "#0A0A0F", secondary: "#5C5C68", ring: "#C8175E",
+      accentText: "#F4F4F6", success: "#007F8C"
+    }
   };
 
-  let currentTheme = 'lumen';
-  let currentMode = 'dark';
-  let currentLayout = 'grid';
-  let lastTileIndex = 0;
+  const RADII = {
+    sharp: { outer: "0px", inner: "0px" },
+    subtle: { outer: "6px", inner: "3px" },
+    rounded: { outer: "12px", inner: "8px" },
+    soft: { outer: "18px", inner: "13px" },
+    large: { outer: "24px", inner: "19px" }
+  };
 
-  const screen = document.getElementById('tv-screen');
-  const grid = document.getElementById('tv-grid');
-  const statusLabel = document.getElementById('tv-status-label');
-  const liveStatus = document.getElementById('tv-live-status');
-  const modeBtn = document.getElementById('toggle-mode');
-  const layoutBtn = document.getElementById('toggle-layout');
-  const themeButtons = Array.from(document.querySelectorAll('[data-theme]'));
-  const railButtons = Array.from(document.querySelectorAll('.tv-rail-btn'));
-  const tiles = Array.from(document.querySelectorAll('.tv-tile'));
-  const focusables = [...railButtons, ...tiles];
+  const SHADOWS = {
+    none: { rest: "none", focus: "none" },
+    subtle: { rest: "0 2px 6px rgba(0,0,0,0.22)", focus: "0 6px 14px rgba(0,0,0,0.34)" },
+    medium: { rest: "0 5px 12px rgba(0,0,0,0.3)", focus: "0 11px 22px rgba(0,0,0,0.44)" },
+    deep: { rest: "0 9px 20px rgba(0,0,0,0.4)", focus: "0 16px 32px rgba(0,0,0,0.56)" }
+  };
 
-  if (!screen || !grid || !statusLabel || !modeBtn || !layoutBtn) return;
+  const FONTS = {
+    system: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    atkinson: '"Atkinson Hyperlegible Next", sans-serif',
+    inter: '"Inter", sans-serif',
+    literata: '"Literata", Georgia, serif',
+    "plex-mono": '"IBM Plex Mono", monospace'
+  };
 
-  function applyPalette(announce = false) {
-    const p = PALETTES[currentTheme][currentMode];
-    screen.style.setProperty('--m-bg', p.bg);
-    screen.style.setProperty('--m-surface', p.surface);
-    screen.style.setProperty('--m-art', p.art);
-    screen.style.setProperty('--m-surface3', p.surface3);
-    screen.style.setProperty('--m-border', p.border);
-    screen.style.setProperty('--m-text', p.text);
-    screen.style.setProperty('--m-sec', p.sec);
-    screen.style.setProperty('--m-ter', p.ter);
-    screen.style.setProperty('--m-ring', p.ring);
-    screen.style.setProperty('--m-accent-text', p.accentText);
-    screen.style.setProperty('--m-ok', p.ok);
-    screen.dataset.theme = currentTheme;
-    screen.dataset.mode = currentMode;
-    screen.dataset.layout = currentLayout;
-
-    const summary = `${currentTheme.toUpperCase()} · ${currentMode.toUpperCase()} · ${currentLayout.toUpperCase()}`;
-    statusLabel.textContent = summary;
-    if (announce && liveStatus) {
-      liveStatus.textContent = `Preview updated to ${currentTheme} ${currentMode} ${currentLayout} view.`;
+  const SECTIONS = {
+    watch: {
+      header: "Watch · 1/2",
+      items: [
+        { id: "pkg:org.jellyfin.androidtv", name: "Jellyfin", badge: "JF", artMode: "cover", artTag: "cover · 480x270" },
+        { id: "pkg:com.plexapp.android", name: "Plex", badge: "PLEX", artMode: "contain", artTag: "contain · #1F2640" },
+        { id: "pkg:com.google.android.youtube.tv", name: "YouTube", badge: "YT", artMode: "stock" },
+        { id: "pkg:com.netflix.ninja", name: "Netflix", badge: "NF", artMode: "stock" },
+        { id: "pkg:com.spotify.tv.android", name: "Spotify", badge: "SP", artMode: "stock" },
+        { id: "pkg:org.videolan.vlc", name: "VLC", badge: "VLC", artMode: "stock" }
+      ]
+    },
+    inputs: {
+      header: "Inputs · 2/2",
+      items: [
+        { id: "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW1", name: "Apple TV (HDMI 1)", badge: "HDMI 1", artMode: "stock" },
+        { id: "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW2", name: "Switch (HDMI 2)", badge: "HDMI 2", artMode: "stock" },
+        { id: "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW3", name: "HDMI 3", badge: "HDMI 3", artMode: "stock" }
+      ]
     }
-  }
+  };
 
-  function setFocusedItem(target, moveDomFocus = false) {
-    focusables.forEach((el) => {
-      const active = el === target;
-      el.classList.toggle('focused', active);
-      el.setAttribute('aria-pressed', String(active));
-    });
-    const tileIdx = tiles.indexOf(target);
-    if (tileIdx >= 0) {
-      lastTileIndex = tileIdx;
+  const state = {
+    theme: "lumen",
+    colorMode: "dark",
+    schedule: false,
+    layout: "grid",
+    radius: "rounded",
+    shadow: "none",
+    font: "system",
+    showLabels: true,
+    showTitle: true,
+    showSubtitle: true,
+    section: "watch",
+    thumbnails: true,
+    focusedIndex: 0
+  };
+
+  const screenEl = document.getElementById("tv-screen");
+  const gridEl = document.getElementById("tv-grid");
+  const headerEl = document.getElementById("tv-header");
+  const titleEl = document.getElementById("tv-title");
+  const subtitleEl = document.getElementById("tv-subtitle");
+  const sectionTitleEl = document.getElementById("tv-section-title");
+  const modeTagEl = document.getElementById("tv-mode-tag");
+  const syncLabelEl = document.getElementById("tv-sync-label");
+  const focusSummaryEl = document.getElementById("tv-focus-summary");
+  const jsonOutputEl = document.getElementById("studio-json-output");
+  const clockEl = document.getElementById("tv-clock");
+
+  function buildStudioProfile() {
+    const profile = {
+      $schema: "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json",
+      version: 1,
+      home: {
+        sections: [
+          {
+            id: "watch",
+            title: "Watch",
+            items: ["pkg:org.jellyfin.androidtv", "pkg:com.plexapp.android", "pkg:com.google.android.youtube.tv"]
+          },
+          {
+            id: "inputs",
+            title: "Inputs",
+            items: [
+              "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW1",
+              "input:com.mediatek.tvinput/.hdmi.HDMIInputService/HW2"
+            ]
+          }
+        ],
+        startFocus: state.section === "inputs" ? "section:inputs" : "section:watch"
+      },
+      appearance: {
+        theme: state.theme,
+        colorMode: state.colorMode,
+        layout: state.layout
+      }
+    };
+
+    const header = { title: "Living Room" };
+    if (!state.showTitle) header.showTitle = false;
+    if (!state.showSubtitle) header.showSubtitle = false;
+    profile.home.header = header;
+
+    if (state.font !== "system") {
+      profile.appearance.font = state.font;
     }
-    if (moveDomFocus) {
-      target.focus();
+
+    const tiles = {};
+    if (state.radius !== "rounded") tiles.radius = state.radius;
+    if (state.shadow !== "none") tiles.shadow = state.shadow;
+    if (!state.showLabels) tiles.showLabels = false;
+    if (Object.keys(tiles).length > 0) {
+      profile.appearance.tiles = tiles;
     }
-  }
 
-  function gridColumns() {
-    if (currentLayout === 'list') return 1;
-    const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length;
-    return Math.max(1, cols);
-  }
-
-  themeButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const next = btn.dataset.theme;
-      if (!next || !PALETTES[next]) return;
-      currentTheme = next;
-      themeButtons.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
-      applyPalette(true);
-    });
-  });
-
-  modeBtn.addEventListener('click', () => {
-    currentMode = currentMode === 'dark' ? 'light' : 'dark';
-    modeBtn.textContent = currentMode === 'dark' ? 'Dark' : 'Light';
-    modeBtn.setAttribute('aria-pressed', String(currentMode === 'dark'));
-    modeBtn.setAttribute('aria-label', `Color mode: ${currentMode === 'dark' ? 'Dark' : 'Light'}`);
-    applyPalette(true);
-  });
-
-  layoutBtn.addEventListener('click', () => {
-    currentLayout = currentLayout === 'grid' ? 'list' : 'grid';
-    grid.classList.toggle('is-list', currentLayout === 'list');
-    layoutBtn.textContent = currentLayout === 'list' ? 'List' : 'Grid';
-    layoutBtn.setAttribute('aria-pressed', String(currentLayout === 'list'));
-    layoutBtn.setAttribute('aria-label', `Layout: ${currentLayout === 'list' ? 'List' : 'Grid'}`);
-    applyPalette(true);
-  });
-
-  focusables.forEach((item) => {
-    item.addEventListener('click', () => setFocusedItem(item));
-    item.addEventListener('focus', () => setFocusedItem(item));
-    item.addEventListener('keydown', (event) => {
-      const key = event.key;
-      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
-      event.preventDefault();
-
-      const railIdx = railButtons.indexOf(item);
-      if (railIdx >= 0) {
-        if (key === 'ArrowDown' && railIdx < railButtons.length - 1) {
-          setFocusedItem(railButtons[railIdx + 1], true);
-        } else if (key === 'ArrowUp' && railIdx > 0) {
-          setFocusedItem(railButtons[railIdx - 1], true);
-        } else if (key === 'ArrowRight' && tiles[lastTileIndex]) {
-          setFocusedItem(tiles[lastTileIndex], true);
+    if (state.thumbnails) {
+      profile.items = {
+        "pkg:org.jellyfin.androidtv": {
+          label: "Jellyfin",
+          thumbnail: "assets/jellyfin.webp"
+        },
+        "pkg:com.plexapp.android": {
+          thumbnail: {
+            source: "assets/plex-mark.png",
+            fit: "contain",
+            background: "#1F2640"
+          }
         }
+      };
+    }
+
+    if (state.schedule) {
+      profile.schedule = [
+        {
+          id: "daytime",
+          from: "07:00",
+          to: "18:30",
+          set: { colorMode: "light" }
+        }
+      ];
+    }
+
+    return profile;
+  }
+
+  function renderStudio() {
+    const effectiveMode = state.schedule ? "light" : state.colorMode;
+    const pal = PALETTES[`${state.theme}-${effectiveMode}`];
+    const rad = RADII[state.radius];
+    const shd = SHADOWS[state.shadow];
+
+    screenEl.style.setProperty("--tv-bg", pal.bg);
+    screenEl.style.setProperty("--tv-surface", pal.surface);
+    screenEl.style.setProperty("--tv-art", pal.art);
+    screenEl.style.setProperty("--tv-surface3", pal.surface3);
+    screenEl.style.setProperty("--tv-border", pal.border);
+    screenEl.style.setProperty("--tv-text", pal.text);
+    screenEl.style.setProperty("--tv-secondary", pal.secondary);
+    screenEl.style.setProperty("--tv-ring", pal.ring);
+    screenEl.style.setProperty("--tv-accent-text", pal.accentText);
+    screenEl.style.setProperty("--tv-success", pal.success);
+    screenEl.style.setProperty("--tv-radius-outer", rad.outer);
+    screenEl.style.setProperty("--tv-radius-inner", rad.inner);
+    screenEl.style.setProperty("--tv-shadow-rest", shd.rest);
+    screenEl.style.setProperty("--tv-shadow-focus", shd.focus);
+    screenEl.style.setProperty("--tv-font", FONTS[state.font]);
+
+    const sec = SECTIONS[state.section];
+    const items = state.layout === "list" ? sec.items.slice(0, 4) : sec.items;
+    if (state.focusedIndex >= items.length) state.focusedIndex = 0;
+
+    gridEl.classList.toggle("is-list", state.layout === "list");
+    gridEl.classList.toggle("labels-hidden", !state.showLabels);
+
+    gridEl.innerHTML = "";
+    items.forEach((item, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tv-tile" + (idx === state.focusedIndex ? " focused" : "");
+      btn.setAttribute("aria-pressed", idx === state.focusedIndex ? "true" : "false");
+      btn.setAttribute("aria-label", item.name);
+
+      const art = document.createElement("span");
+      art.className = "tv-tile-art";
+      if (state.thumbnails && item.artMode === "cover") {
+        art.classList.add("art-cover");
+        art.innerHTML = `<span>${item.badge}</span><span class="tv-art-tag">${item.artTag}</span>`;
+      } else if (state.thumbnails && item.artMode === "contain") {
+        art.classList.add("art-contain");
+        art.innerHTML = `<span class="tv-art-mark">${item.badge}</span><span class="tv-art-tag">${item.artTag}</span>`;
+      } else {
+        art.textContent = item.badge;
+      }
+
+      const label = document.createElement("span");
+      label.className = "tv-tile-label";
+      label.textContent = item.name;
+
+      btn.appendChild(art);
+      btn.appendChild(label);
+      btn.addEventListener("click", () => {
+        state.focusedIndex = idx;
+        renderStudio();
+      });
+      gridEl.appendChild(btn);
+    });
+
+    const focusedItem = items[state.focusedIndex];
+    const hiddenLabelReadout = !state.showLabels && state.layout === "grid";
+
+    titleEl.hidden = !state.showTitle;
+    if (hiddenLabelReadout) {
+      subtitleEl.hidden = false;
+      subtitleEl.textContent = `${focusedItem.name} · Hold OK to move`;
+      subtitleEl.classList.add("focused-readout");
+    } else if (state.showSubtitle) {
+      subtitleEl.hidden = false;
+      subtitleEl.textContent = "Press OK to open · Hold OK to move";
+      subtitleEl.classList.remove("focused-readout");
+    } else {
+      subtitleEl.hidden = true;
+      subtitleEl.classList.remove("focused-readout");
+    }
+    headerEl.hidden = titleEl.hidden && subtitleEl.hidden;
+
+    sectionTitleEl.textContent = sec.header;
+    modeTagEl.textContent = `${state.theme.toUpperCase()} · ${effectiveMode.toUpperCase()}${state.schedule ? " (SCHEDULED)" : ""}`;
+    clockEl.textContent = state.schedule ? "13:15" : "19:45";
+    syncLabelEl.textContent = state.schedule ? "Daytime until 18:30" : "Offline · v1";
+    focusSummaryEl.textContent = `Focused: ${focusedItem.name}`;
+
+    jsonOutputEl.textContent = JSON.stringify(buildStudioProfile(), null, 2);
+  }
+
+  document.querySelectorAll("[data-control]").forEach((group) => {
+    const key = group.getAttribute("data-control");
+    group.querySelectorAll("button[data-value]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const raw = btn.getAttribute("data-value");
+        state[key] = raw === "true" ? true : raw === "false" ? false : raw;
+        if (key === "colorMode") {
+          state.schedule = false;
+          document.getElementById("toggle-schedule").setAttribute("aria-pressed", "false");
+        }
+        group.querySelectorAll("button[data-value]").forEach((b) => {
+          b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+        });
+        renderStudio();
+      });
+    });
+  });
+
+  document.getElementById("toggle-schedule").addEventListener("click", (e) => {
+    state.schedule = !state.schedule;
+    e.currentTarget.setAttribute("aria-pressed", String(state.schedule));
+    renderStudio();
+  });
+
+  document.getElementById("toggle-header-title").addEventListener("click", (e) => {
+    state.showTitle = !state.showTitle;
+    e.currentTarget.setAttribute("aria-pressed", String(state.showTitle));
+    renderStudio();
+  });
+
+  document.getElementById("toggle-header-subtitle").addEventListener("click", (e) => {
+    state.showSubtitle = !state.showSubtitle;
+    e.currentTarget.setAttribute("aria-pressed", String(state.showSubtitle));
+    renderStudio();
+  });
+
+  document.getElementById("toggle-thumbnails").addEventListener("click", (e) => {
+    state.thumbnails = !state.thumbnails;
+    e.currentTarget.setAttribute("aria-pressed", String(state.thumbnails));
+    renderStudio();
+  });
+
+  document.querySelectorAll("button[data-section]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.section = btn.getAttribute("data-section");
+      state.focusedIndex = 0;
+      document.querySelectorAll("button[data-section]").forEach((b) => {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      renderStudio();
+    });
+  });
+
+  screenEl.addEventListener("keydown", (e) => {
+    const sec = SECTIONS[state.section];
+    const items = state.layout === "list" ? sec.items.slice(0, 4) : sec.items;
+    const cols = state.layout === "list" ? 1 : 3;
+    let next = state.focusedIndex;
+    if (e.key === "ArrowRight") next = Math.min(items.length - 1, state.focusedIndex + 1);
+    else if (e.key === "ArrowLeft") next = Math.max(0, state.focusedIndex - 1);
+    else if (e.key === "ArrowDown") {
+      if (state.focusedIndex + cols < items.length) {
+        next = state.focusedIndex + cols;
+      } else if (state.section === "watch") {
+        state.section = "inputs";
+        state.focusedIndex = 0;
+        document.querySelectorAll("button[data-section]").forEach((b) => {
+          b.setAttribute("aria-pressed", b.getAttribute("data-section") === "inputs" ? "true" : "false");
+        });
+        e.preventDefault();
+        renderStudio();
         return;
       }
-
-      const tileIdx = tiles.indexOf(item);
-      if (tileIdx < 0) return;
-      const cols = gridColumns();
-      const row = Math.floor(tileIdx / cols);
-      const col = tileIdx % cols;
-
-      if (key === 'ArrowLeft') {
-        if (col === 0) {
-          const targetRail = railButtons[Math.min(row, railButtons.length - 1)];
-          if (targetRail) setFocusedItem(targetRail, true);
-        } else {
-          setFocusedItem(tiles[tileIdx - 1], true);
-        }
-      } else if (key === 'ArrowRight') {
-        if (col + 1 < cols && tileIdx + 1 < tiles.length) {
-          setFocusedItem(tiles[tileIdx + 1], true);
-        }
-      } else if (key === 'ArrowUp') {
-        if (tileIdx - cols >= 0) {
-          setFocusedItem(tiles[tileIdx - cols], true);
-        }
-      } else if (key === 'ArrowDown') {
-        if (tileIdx + cols < tiles.length) {
-          setFocusedItem(tiles[tileIdx + cols], true);
-        }
+    } else if (e.key === "ArrowUp") {
+      if (state.focusedIndex - cols >= 0) {
+        next = state.focusedIndex - cols;
+      } else if (state.section === "inputs") {
+        state.section = "watch";
+        state.focusedIndex = 0;
+        document.querySelectorAll("button[data-section]").forEach((b) => {
+          b.setAttribute("aria-pressed", b.getAttribute("data-section") === "watch" ? "true" : "false");
+        });
+        e.preventDefault();
+        renderStudio();
+        return;
       }
+    } else {
+      return;
+    }
+    e.preventDefault();
+    state.focusedIndex = next;
+    renderStudio();
+  });
+
+  // Progressive example tabs
+  const tabs = Array.from(document.querySelectorAll(".tab-btn"));
+  tabs.forEach((tab) => {
+    tab.addEventListener("click", () => {
+      tabs.forEach((t) => {
+        const active = t === tab;
+        t.setAttribute("aria-selected", String(active));
+        const panel = document.getElementById(t.getAttribute("aria-controls"));
+        if (panel) panel.hidden = !active;
+      });
     });
   });
 
-  applyPalette(false);
-
-  const copyBtn = document.getElementById('copy-schema-btn');
-  const copyStatus = document.getElementById('copy-schema-status');
-  if (copyBtn) {
-    let resetTimer = null;
-    const defaultLabel = copyBtn.textContent || 'Copy URL';
-
-    function fallbackCopy(text) {
-      const area = document.createElement('textarea');
-      area.value = text;
-      area.setAttribute('readonly', '');
-      area.style.position = 'fixed';
-      area.style.opacity = '0';
-      document.body.appendChild(area);
-      area.select();
-      let copied = false;
+  function wireCopy(btn, getText) {
+    if (!btn) return;
+    btn.addEventListener("click", async () => {
+      const original = btn.textContent;
       try {
-        copied = document.execCommand('copy');
+        await navigator.clipboard.writeText(getText());
+        btn.textContent = "Copied";
       } catch {
-        copied = false;
+        btn.textContent = "Copy ready";
       }
-      document.body.removeChild(area);
-      return copied;
-    }
-
-    function markCopied(ok) {
-      if (resetTimer) clearTimeout(resetTimer);
-      copyBtn.classList.toggle('is-copied', ok);
-      copyBtn.textContent = ok ? 'Copied' : 'Copy failed';
-      if (copyStatus) {
-        copyStatus.textContent = ok
-          ? 'Schema URL copied to clipboard.'
-          : 'Could not copy schema URL. Select the link text manually.';
-      }
-      resetTimer = setTimeout(() => {
-        copyBtn.classList.remove('is-copied');
-        copyBtn.textContent = defaultLabel;
-      }, 2000);
-    }
-
-    copyBtn.addEventListener('click', async () => {
-      const text = copyBtn.dataset.copyText || '';
-      if (!text) return;
-      try {
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          await navigator.clipboard.writeText(text);
-          markCopied(true);
-          return;
-        }
-      } catch {
-        // Fall through to execCommand fallback for file:// or restricted contexts.
-      }
-      markCopied(fallbackCopy(text));
+      setTimeout(() => {
+        btn.textContent = original;
+      }, 1500);
     });
   }
+
+  wireCopy(document.getElementById("copy-studio-json"), () => jsonOutputEl.textContent);
+  wireCopy(document.getElementById("copy-schema-url"), () => document.getElementById("schema-url-text").textContent.trim());
+  document.querySelectorAll("[data-copy-target]").forEach((btn) => {
+    const id = btn.getAttribute("data-copy-target");
+    wireCopy(btn, () => document.getElementById(id).textContent.trim());
+  });
+
+  renderStudio();
 })();

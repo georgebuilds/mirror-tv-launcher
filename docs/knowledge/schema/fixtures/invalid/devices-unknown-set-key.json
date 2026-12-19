@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "office",
+      "match": {
+        "tvName": "office"
+      },
+      "set": {
+        "theme": "glade"
+      }
+    }
+  ]
+}

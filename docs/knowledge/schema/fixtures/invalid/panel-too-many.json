@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "panels": [
+    {
+      "id": "p1",
+      "title": "Panel 1",
+      "template": "chips",
+      "source": "http://192.168.1.10/p1.json",
+      "refreshSeconds": 60
+    },
+    {
+      "id": "p2",
+      "title": "Panel 2",
+      "template": "chips",
+      "source": "http://192.168.1.10/p2.json",
+      "refreshSeconds": 60
+    },
+    {
+      "id": "p3",
+      "title": "Panel 3",
+      "template": "chips",
+      "source": "http://192.168.1.10/p3.json",
+      "refreshSeconds": 60
+    }
+  ]
+}

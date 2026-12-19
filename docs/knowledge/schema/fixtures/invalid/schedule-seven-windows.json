@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "schedule": [
+    {
+      "id": "w1",
+      "from": "01:00",
+      "to": "01:30",
+      "set": {
+        "colorMode": "light"
+      }
+    },
+    {
+      "id": "w2",
+      "from": "02:00",
+      "to": "02:30",
+      "set": {
+        "colorMode": "light"
+      }
+    },
+    {
+      "id": "w3",
+      "from": "03:00",
+      "to": "03:30",
+      "set": {
+        "colorMode": "light"
+      }
+    },
+    {
+      "id": "w4",
+      "from": "04:00",
+      "to": "04:30",
+      "set": {
+        "colorMode": "light"
+      }
+    },
+    {
+      "id": "w5",
+      "from": "05:00",
+      "to": "05:30",
+      "set": {
+        "colorMode": "light"
+      }
+    },
+    {
+      "id": "w6",
+      "from": "06:00",
+      "to": "06:30",
+      "set": {
+        "colorMode": "light"
+      }
+    },
+    {
+      "id": "w7",
+      "from": "07:00",
+      "to": "07:30",
+      "set": {
+        "colorMode": "light"
+      }
+    }
+  ]
+}

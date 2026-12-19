@@ -1,0 +1,13 @@
+{
+  "$schema": "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json",
+  "version": 1,
+  "home": {
+    "order": [
+      "pkg:org.jellyfin.androidtv",
+      "pkg:com.google.android.youtube.tv"
+    ]
+  },
+  "appearance": {
+    "theme": "lumen"
+  }
+}

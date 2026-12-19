@@ -37,18 +37,21 @@ Open **Layout profile** and export to a USB drive or other local document provid
 
 ```json
 {
-  "version": 3,
-  "order": [],
-  "hidden": [],
-  "theme": "lumen",
-  "colorMode": "dark",
-  "layout": "grid",
-  "railPosition": "left",
-  "panels": []
+  "$schema": "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json",
+  "version": 1,
+  "home": {
+    "order": []
+  },
+  "appearance": {
+    "theme": "lumen",
+    "colorMode": "dark",
+    "layout": "grid",
+    "railPosition": "left"
+  }
 }
 ```
 
-Shipped `theme` values are `lumen` (default), `hearth`, `glade`, and `filament`. Shipped `colorMode` values are `dark` (default) and `light`. The other layout is `list`. Legacy `spruce-night` and `warm-paper` theme names remain readable in stored preferences and imported v2/v3 JSON files: `spruce-night` maps to `glade` with `dark` when `colorMode` is omitted, and `warm-paper` maps to `hearth` with `light` when `colorMode` is omitted. Exports always write canonical `theme`, `colorMode`, and sorted `hidden` values, include a sorted `shown` array when at least one standard app is promoted to Home, omit `"shown"` and `"labels"` when empty, and omit `"ambient"` when at defaults. In v2 and v3, omitting a visual field uses the default for that field (`lumen`, `dark`, `grid`, `left`, `top`). In v3, `order` and `hidden` accept both Android component IDs (`package/class`) and hardware TV input IDs (`input:<inputId>`), `shown` is an optional array of Android component IDs (`package/class`) for promoted standard apps (rejecting duplicates, invalid IDs, and any ID overlapping `hidden`), `"labels"` is an optional object mapping valid v3 target IDs to trimmed plain-Unicode display labels (1-32 UTF-16 code units, up to 256 entries, rejecting control/format/surrogate/line-separator characters and duplicate keys), and `"ambient"` is an optional object (`idleMinutes` in `0`, `5`, `10`, `15`, or `30`; boolean `showClock`; boolean `showPanels`) that defaults to `{ "idleMinutes": 0, "showClock": true, "showPanels": true }` when omitted. Hardware `input:` IDs, `"hidden"`, `"shown"`, `"labels"`, and `"ambient"` are all rejected in v1 and v2. Overlap between `order` and `hidden` or `shown` is allowed: `order` remains the canonical sequence of all apps and inputs (visible, hidden TV/input, promoted standard, unpromoted standard, and unavailable), while `hidden` and `shown` act as visibility overrides so hiding and later re-showing a tile restores its original Home slot and couch reordering visible tiles preserves hidden positions. Omitting `hidden`, `shown`, `labels`, or `ambient` in v1, v2, or v3 imports resets that field to default (and Review lists every affected tile, reset label, or Screen Rest change before Apply). Unavailable entries in `order`, `hidden`, `shown`, and `labels` are retained across imports, storage, and exports so reinstalling an app or reconnecting a hardware input restores its slot, visibility, and custom label automatically. Fill `order` with the complete IDs from a real export. Installed apps and hardware inputs left out of the file follow in their current order. Version 1 files import app order and preserve the active theme, color mode, and layout. Unavailable IDs in a v1 file are reported and skipped.
+Unified version 1 groups profile settings under `home` (`order` or up to 8 titled `sections`, `startFocus`, configurable `header` with `title`/`showTitle`/`subtitle`/`showSubtitle`, `hidden`, `shown`, `newApps`), `items` (per-target `label`, custom `thumbnail`, and Grid `showLabel`), `appearance` (`theme`, `colorMode`, `layout`, `railPosition`, `panelPlacement`, `font`, and `tiles` for `radius`/`shadow`/`showLabels`), `panels`, `screenRest`, `schedule` (up to 6 non-overlapping local-time windows), and `devices` (up to 16 conditional per-TV overlays). Shipped `theme` values are `lumen` (default), `hearth`, `glade`, and `filament`. Shipped `font` values are `system` (default), `atkinson`, `inter`, `literata`, and `plex-mono` (SIL OFL 1.1). Shipped `tiles.radius` tokens are `sharp`, `subtle`, `rounded` (default), `soft`, and `large`; shipped `tiles.shadow` tokens are `none` (default), `subtle`, `medium`, and `deep`. When Grid tile labels are hidden, artwork expands to fill the tile and the focused item name appears in the top status bar. Pre-launch `profiles_v3` and `profiles_v2` device storage migrates automatically on first boot into `profiles_v4` via `LegacyV3StorageMigrator`.
 
 **App order updated** appears only when the proposed order differs from the sequence the TV already shows: the saved order, then any installed apps that it does not name. A file or phone send that only writes that sequence out in full is not reported as a move.
 
@@ -128,9 +131,9 @@ Choose **Preview transfer file** and review the result on the TV. Mirror keeps t
 
 [TV pilot design and provenance](pilot.md)
 
-## LAN panels in v3
+## LAN panels
 
-Import the [complete v3 profile](fixtures/mirror-v3.json) and serve the [agenda response](fixtures/agenda.json) and [chips response](fixtures/chips.json) at the two paths in it. These files use synthetic data. Replace the example IPv4 address and port with the local LAN gateway's private address and port. During local review, the TV shows each title, template, GET URL and refresh interval. **See on Home** shows placeholders. Apply starts the feeds on return to Home. Android 17 and later also require the local-network permission. After denial, grant Nearby devices in Mirror's app settings or review and Apply again.
+Import the [household fleet v1 profile](schema/fixtures/valid/v1-household-fleet.json) and serve the [agenda response](fixtures/agenda.json) and [chips response](fixtures/chips.json) at the local gateway paths. These files use synthetic data. Replace the example IPv4 address and port with the local LAN gateway's private address and port. During local review, the TV shows each title, template, GET URL and refresh interval. **See on Home** shows placeholders. Apply starts the feeds on return to Home. Android 17 and later also require the local-network permission. After denial, grant Nearby devices in Mirror's app settings or review and Apply again.
 
 Set `railPosition` to `left` or `right` for either layout. A v1, v2, or v3 file without a side uses the left rail. With a right rail, press Right from the last occupied app in a row for Device settings. Press Left from either rail control to return to the last app. V1 keeps the current theme and layout. Older imports and v3 profiles without panels disable all feeds. Undo restores the entire previous configuration after restart.
 
