@@ -412,7 +412,12 @@ class LayoutProfileRegressionTest {
         val base = HomeProfile(order = listOf(a, b))
         val ambientOnlyText = ProfileScreen.Proposal(base, timedClockOnly, listOf(first, second), listOf(first, second), emptyList()).description(0)
         assertTrue(ambientOnlyText, ambientOnlyText.contains("• Screen rest: Off -> 15 min (Clock only)"))
-        assertTrue(ambientOnlyText, ambientOnlyText.contains("Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top)"))
+        assertTrue(
+            ambientOnlyText,
+            ambientOnlyText.contains(
+                "Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), Font (System), Tile corners (Rounded), Tile shadow (None), Tile labels (Show)",
+            ),
+        )
 
         val resetToDefaultText = ProfileScreen.Proposal(timedClockOnly, base, listOf(first, second), listOf(first, second), emptyList()).description(0)
         assertTrue(resetToDefaultText, resetToDefaultText.contains("• Screen rest: 15 min (Clock only) -> Off"))
@@ -627,7 +632,12 @@ class LayoutProfileRegressionTest {
             val restyled = preview(base.copy(appearance = HomeAppearance(HomeTheme.HEARTH)))
             assertTrue(restyled, restyled.contains("• Theme: Lumen -> Hearth"))
             assertFalse(restyled, restyled.contains("App order updated"))
-            assertTrue(restyled, restyled.contains("Panels (Top), App order, "))
+            assertTrue(
+                restyled,
+                restyled.contains(
+                    "Panels (Top), Font (System), Tile corners (Rounded), Tile shadow (None), Tile labels (Show), App order, ",
+                ),
+            )
 
             val untouched = preview(base)
             assertTrue(untouched, untouched.contains("This file matches the current TV layout."))
@@ -650,7 +660,12 @@ class LayoutProfileRegressionTest {
         val singleDiff = ProfileScreen.Proposal(gladeProfile, lumenProfile, listOf(first, second), listOf(first, second), emptyList()).description(0)
         assertTrue(singleDiff, singleDiff.contains("Changes from current TV layout:"))
         assertTrue(singleDiff, singleDiff.contains("• Theme: Glade -> Lumen"))
-        assertTrue(singleDiff, singleDiff.contains("Unchanged: Mode (Dark), Layout (Grid), Rail (Left), Panels (Top)"))
+        assertTrue(
+            singleDiff,
+            singleDiff.contains(
+                "Unchanged: Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), Font (System), Tile corners (Rounded), Tile shadow (None), Tile labels (Show)",
+            ),
+        )
         assertFalse(singleDiff, singleDiff.contains("• Mode:"))
 
         // Multi-field diff with reordered apps and unavailable ID
@@ -737,7 +752,12 @@ class LayoutProfileRegressionTest {
         assertTrue(hiddenOnlyText, hiddenOnlyText.contains("  Hide (not installed): $missingNew"))
         assertTrue(hiddenOnlyText, hiddenOnlyText.contains("  Show on Home: First App"))
         assertTrue(hiddenOnlyText, hiddenOnlyText.contains("  Stop hiding (not installed): $missingOld"))
-        assertTrue(hiddenOnlyText, hiddenOnlyText.contains("Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), App order"))
+        assertTrue(
+            hiddenOnlyText,
+            hiddenOnlyText.contains(
+                "Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), Font (System), Tile corners (Rounded), Tile shadow (None), Tile labels (Show), App order",
+            ),
+        )
         assertTrue(hiddenOnlyText, hiddenOnlyText.contains("1. First App  (was hidden)"))
         assertTrue(hiddenOnlyText, hiddenOnlyText.contains("Unavailable hidden:\n$missingNew"))
         assertFalse(hiddenOnlyText, hiddenOnlyText.contains("\nUnavailable:\n"))
