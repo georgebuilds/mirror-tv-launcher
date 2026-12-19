@@ -3,7 +3,7 @@
 set -eu
 pkg=com.georgebuilds.tvhome.pilot
 adb install -r app/build/outputs/apk/foss/debug/app-foss-debug.apk
-adb shell am start -W -n "$pkg/.HomeScreen" >/dev/null
+timeout 30 adb shell am start -W -n "$pkg/.HomeScreen" >/dev/null
 
 wait_for_row() {
     for attempt in $(seq 1 20); do

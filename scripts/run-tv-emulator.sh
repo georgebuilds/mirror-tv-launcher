@@ -22,6 +22,11 @@ emulator_pid=$!
 cleanup() {
     status=$?
     if [ "$status" -ne 0 ]; then
+        echo "=== Android crash logcat ===" >&2
+        timeout 10 adb logcat -d -b crash -v time 2>/dev/null | tail -120 >&2 || true
+        echo "=== AndroidRuntime / System.err logcat ===" >&2
+        timeout 10 adb logcat -d -v time '*:S' AndroidRuntime:E System.err:W 2>/dev/null | tail -80 >&2 || true
+        echo "=== Emulator log tail ===" >&2
         tail -80 "$log" >&2
     fi
     kill "$emulator_pid" 2>/dev/null || true

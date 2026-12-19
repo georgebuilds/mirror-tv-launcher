@@ -92,6 +92,22 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         }
     }
 
+    private var palette = HomePalette.of(HomeTheme.LUMEN, HomeColorMode.DARK)
+    private var currentAppearance = HomeAppearance()
+    private var currentHeader = HomeHeader.DEFAULT
+    private var currentPreview = false
+    private var currentBaseMessage = ""
+    private var currentIsTransientMessage = false
+    private var currentSetupContent: HomeSetupCardContent? = null
+    private var currentSetupDeferrable = true
+    private var currentLayout = HomeLayout.GRID
+    private var currentPanelCount = 0
+    private var setupDeferred = false
+    private var focus = HomeNavigation.SETTINGS
+    private var moving = false
+    private var rebuilding = false
+    private var thumbBindGen = 0
+
     private val title = text(30f, bold = true)
     private val hint = text(15f)
     private val sectionHeader = text(14f, bold = true).apply {
@@ -132,21 +148,6 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
     private val tiles = mutableMapOf<Int, Tile>()
-    private var palette = HomePalette.of(HomeTheme.LUMEN, HomeColorMode.DARK)
-    private var currentAppearance = HomeAppearance()
-    private var currentHeader = HomeHeader.DEFAULT
-    private var currentPreview = false
-    private var currentBaseMessage = ""
-    private var currentIsTransientMessage = false
-    private var currentSetupContent: HomeSetupCardContent? = null
-    private var currentSetupDeferrable = true
-    private var currentLayout = HomeLayout.GRID
-    private var currentPanelCount = 0
-    private var setupDeferred = false
-    private var focus = HomeNavigation.SETTINGS
-    private var moving = false
-    private var rebuilding = false
-    private var thumbBindGen = 0
     var onFocus = IntConsumer {}
     var onActivate = IntConsumer {}
     var onSetupDeferred: (() -> Unit)? = null

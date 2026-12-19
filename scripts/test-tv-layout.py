@@ -58,6 +58,10 @@ PROFILE_ORDER = [
     "Edit on your phone",
     "Theme",
     "Mode",
+    "Font",
+    "Tile corners",
+    "Tile shadow",
+    "Tile labels",
     "Rest screen now",
     "Ambient timer",
     "Ambient display",
@@ -71,7 +75,7 @@ PROFILE_ORDER = [
 
 
 def seek_profile_action(label):
-    for _ in range(20):
+    for _ in range(25):
         rows, selected = tv.wait_for(
             profile_rows,
             lambda state: state[1] is not None and bool(state[0]),

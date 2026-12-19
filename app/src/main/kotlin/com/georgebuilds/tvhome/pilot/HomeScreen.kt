@@ -796,10 +796,16 @@ class HomeScreen : Activity() {
 
     private fun registerTimeReceiver() {
         if (timeReceiverRegistered) return
-        registerReceiver(timeChanges, IntentFilter().apply {
+        val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
-        })
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(timeChanges, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(timeChanges, filter)
+        }
         timeReceiverRegistered = true
     }
 
@@ -1215,13 +1221,19 @@ class HomeScreen : Activity() {
         } else if (pendingAction != ExternalAction.NONE) {
             pendingAction = ExternalAction.NONE
         }
-        registerReceiver(packageChanges, IntentFilter().apply {
+        val packageFilter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
             addAction(Intent.ACTION_PACKAGE_CHANGED)
             addAction(Intent.ACTION_PACKAGE_REPLACED)
             addDataScheme("package")
-        })
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(packageChanges, packageFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(packageChanges, packageFilter)
+        }
         bindTvInputObserver()
         unregisterSyncListener?.invoke()
         unregisterSyncListener = syncCoordinator.addListener(syncListener)

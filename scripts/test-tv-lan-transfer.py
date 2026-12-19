@@ -301,7 +301,7 @@ def run_journey(flavor):
     layout.choose("Undo last change")
     tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "LAN Undo returned to Home")
     layout.restart()
-    layout.profiles_menu(columns=1 if current_profile["layout"] == "list" else 3)
+    layout.profiles_menu(columns=1 if app_cfg["layout"] == "list" else 3)
     layout.profile_case(
         f"lan-undone-{flavor}",
         lambda s: "Lumen" in s["visible"] and "Dark" in s["visible"],
