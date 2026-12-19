@@ -21,13 +21,20 @@ import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
+import com.georgebuilds.tvhome.core.LabelsDiff
+import com.georgebuilds.tvhome.core.NewAppPosition
+import com.georgebuilds.tvhome.core.NewAppVisibility
+import com.georgebuilds.tvhome.core.NewAppsPolicy
 import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.PanelTemplate
 import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.ProfileVersion
 import com.georgebuilds.tvhome.core.RailPosition
 import com.georgebuilds.tvhome.core.ShownAppsDiff
 import com.georgebuilds.tvhome.core.TvInputPort
+import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -1056,7 +1063,7 @@ class LayoutProfileRegressionTest {
             """{"version":3,"order":[],"panelPlacement":"rail","panelPlacement":"top"}""",
             """{"version":1,"order":["com.example/3Player"]}""",
             """{"version":1,"order":["com.example/Activity\u0001Name"]}""",
-            """{"version":4,"order":[]}""",
+            """{"version":5,"order":[]}""",
             """{"version":2,"order":[],"theme":"unexpected"}""",
             """{"version":2,"order":[],"theme":"warm-paper","theme":"spruce-night"}""",
             """{"version":1,"order":[],"colorMode":"light"}""",
@@ -1165,7 +1172,7 @@ class LayoutProfileRegressionTest {
         )
         val resetCatalog = listOf(zebraRenamed, beta, hdmiRenamed)
             .relabelFor(HomeProfile())
-            .orderedBy(emptyList())
+            .orderedBy(HomeProfile())
         assertEquals(listOf(betaKey, zebraKey, hdmiKey), resetCatalog.map { it.key })
         assertEquals(listOf("Beta", "Zebra", "HDMI 1"), resetCatalog.map { it.label })
     }
@@ -1208,6 +1215,281 @@ class LayoutProfileRegressionTest {
             }
         } finally {
             instrumentation.runOnMainSync { screen.finish() }
+        }
+    }
+
+    @Test fun v4PackageTargetsAndNewAppsAcceptExportAndStoreRoundTrip() = withStore { store, _, _ ->
+        val hdmi1 = "input:com.oem/.Hdmi1/HW1"
+        val hdmi2 = "input:com.oem/.Hdmi2/HW2"
+        val fullV4 = """
+            {
+              "version": 4,
+              "order": ["pkg:com.netflix.ninja", "$a", "$hdmi1", "pkg:gone.app"],
+              "hidden": ["pkg:com.hidden.tv", "$hdmi2"],
+              "shown": ["pkg:com.allowed.tv", "$b"],
+              "labels": {
+                "pkg:com.netflix.ninja": "Movies",
+                "$a": "First",
+                "$hdmi1": "PS5"
+              },
+              "newApps": {
+                "tv": "hide",
+                "standard": "show",
+                "position": "start"
+              },
+              "theme": "hearth",
+              "colorMode": "light",
+              "layout": "list",
+              "railPosition": "right",
+              "panelPlacement": "rail"
+            }
+        """.trimIndent()
+        val imported = LayoutProfile.read(fullV4.byteInputStream())
+        val expectedPolicy = NewAppsPolicy(
+            tv = NewAppVisibility.HIDE,
+            standard = NewAppVisibility.SHOW,
+            position = NewAppPosition.START,
+        )
+        assertEquals(listOf("pkg:com.netflix.ninja", a, hdmi1, "pkg:gone.app"), imported.order)
+        assertEquals(listOf("pkg:com.hidden.tv", hdmi2), imported.hidden)
+        assertEquals(listOf("pkg:com.allowed.tv", b), imported.shown)
+        assertEquals(mapOf("pkg:com.netflix.ninja" to "Movies", a to "First", hdmi1 to "PS5"), imported.labels)
+        assertEquals(expectedPolicy, imported.newApps)
+
+        val proposed = imported.propose(HomeProfile(), emptyList())
+        assertEquals(4, ProfileVersion.lowest(proposed))
+        val doc = LayoutProfile.document(proposed)
+        assertEquals(4, doc.getInt("version"))
+        assertNotNull(doc.optJSONObject("newApps"))
+        assertEquals(proposed, LayoutProfile.readStored(doc))
+
+        // Canonical encode -> read -> propose -> encode is byte-identical.
+        val encoded = LayoutProfile.encode(proposed)
+        val roundTripped = LayoutProfile.read(encoded.inputStream()).propose(HomeProfile(), emptyList())
+        assertEquals(proposed, roundTripped)
+        assertArrayEquals(encoded, LayoutProfile.encode(roundTripped))
+
+        // Stored round-trip through LayoutStore and Undo.
+        assertEquals(LayoutStore.Result.SAVED, store.apply(HomeProfile(), proposed))
+        assertEquals(proposed, store.active())
+        assertTrue(store.undo())
+        assertEquals(HomeProfile(), store.active())
+
+        // Partial newApps fills omitted keys with defaults; pkg:-only v4 omits default newApps.
+        val partialTv = LayoutProfile.read("""{"version":4,"order":[],"newApps":{"tv":"hide"}}""".byteInputStream())
+        assertEquals(NewAppsPolicy(tv = NewAppVisibility.HIDE), partialTv.newApps)
+        val partialStd = LayoutProfile.read("""{"version":4,"order":[],"newApps":{"standard":"show"}}""".byteInputStream())
+        assertEquals(NewAppsPolicy(standard = NewAppVisibility.SHOW), partialStd.newApps)
+        val partialPos = LayoutProfile.read("""{"version":4,"order":[],"newApps":{"position":"start"}}""".byteInputStream())
+        assertEquals(NewAppsPolicy(position = NewAppPosition.START), partialPos.newApps)
+        val emptyPolicy = LayoutProfile.read("""{"version":4,"order":["pkg:com.netflix.ninja"],"newApps":{}}""".byteInputStream())
+        assertEquals(NewAppsPolicy(), emptyPolicy.newApps)
+        val pkgOnly = emptyPolicy.propose(HomeProfile(), emptyList())
+        val pkgOnlyDoc = LayoutProfile.document(pkgOnly)
+        assertEquals(4, pkgOnlyDoc.getInt("version"))
+        assertFalse(pkgOnlyDoc.has("newApps"))
+
+        // Malformed stored newApps falls back to defaults cleanly.
+        val badStored = LayoutProfile.document(proposed).put(
+            "newApps",
+            JSONObject().put("tv", "bogus").put("standard", 42).put("position", "middle"),
+        )
+        assertEquals(NewAppsPolicy(), LayoutProfile.readStored(badStored).newApps)
+
+        // End-to-end catalog ordering, relabeling, visibility, and diffs with pkg: targets and newApps.
+        val netflixMain = "com.netflix.ninja/com.netflix.ninja.MainActivity"
+        val allowedTv = "com.allowed.tv/com.allowed.tv.Main"
+        val hiddenTv = "com.hidden.tv/com.hidden.tv.Main"
+        val unnamedTv = "com.unnamed.tv/com.unnamed.tv.Main"
+        val unnamedStd = "com.unnamed.std/com.unnamed.std.Main"
+        val catalog = listOf(
+            target(netflixMain, "Netflix", AppKind.LEANBACK),
+            target(allowedTv, "Allowed TV", AppKind.LEANBACK),
+            target(hiddenTv, "Hidden TV", AppKind.LEANBACK),
+            target(unnamedTv, "Unnamed TV", AppKind.LEANBACK),
+            target(unnamedStd, "Unnamed Std", AppKind.STANDARD),
+        )
+        val v4Profile = HomeProfile(
+            order = listOf("pkg:com.netflix.ninja", "pkg:com.allowed.tv"),
+            hidden = setOf("pkg:com.hidden.tv"),
+            shown = setOf("pkg:com.allowed.tv"),
+            labels = mapOf("pkg:com.netflix.ninja" to "Movies"),
+            newApps = NewAppsPolicy(
+                tv = NewAppVisibility.HIDE,
+                standard = NewAppVisibility.SHOW,
+                position = NewAppPosition.START,
+            ),
+        )
+        val keys = v4Profile.resolvedKeys(catalog)
+        val relabeled = catalog.relabelFor(v4Profile, keys)
+        assertEquals("Movies", relabeled.first { it.key == netflixMain }.label)
+        val ordered = relabeled.orderedBy(v4Profile, keys)
+        val visible = ordered.filter { v4Profile.isOnHome(it, keys) }
+        // Unnamed standard app shows (standard=SHOW) and comes first (position=START);
+        // unnamed TV app is hidden (tv=HIDE); allowedTv is allowlisted via shown; hiddenTv is hidden.
+        assertEquals(listOf(unnamedStd, allowedTv), visible.map { it.key })
+
+        // Restyling component <-> pkg: for the same installed app reports zero diff.
+        val installedIds = catalog.mapTo(hashSetOf()) { it.key }
+        assertFalse(HiddenAppsDiff.compute(setOf(hiddenTv), setOf("pkg:com.hidden.tv"), installedIds, keys = keys).changed)
+        assertFalse(ShownAppsDiff.compute(setOf(allowedTv), setOf("pkg:com.allowed.tv"), installedIds, keys = keys).changed)
+        assertFalse(LabelsDiff.compute(mapOf(netflixMain to "Movies"), mapOf("pkg:com.netflix.ninja" to "Movies"), installedIds, keys).changed)
+    }
+
+    @Test fun v4PackageTargetsAndNewAppsRejectInvalidAndLowerVersions() {
+        val requireV4 = "Package targets and newApps require v4."
+        val lowerVersionCases = listOf(
+            """{"version":1,"order":["pkg:com.netflix.ninja"]}""",
+            """{"version":2,"order":["pkg:com.netflix.ninja"]}""",
+            """{"version":3,"order":["pkg:com.netflix.ninja"]}""",
+            """{"version":3,"order":[],"hidden":["pkg:com.netflix.ninja"]}""",
+            """{"version":3,"order":[],"shown":["pkg:com.netflix.ninja"]}""",
+            """{"version":3,"order":[],"labels":{"pkg:com.netflix.ninja":"Movies"}}""",
+            """{"version":1,"order":[],"newApps":{}}""",
+            """{"version":2,"order":[],"newApps":{"tv":"show"}}""",
+            """{"version":3,"order":[],"newApps":{"tv":"show","standard":"hide","position":"end"}}""",
+            """{"version":3,"order":[],"newApps":{"tv":"hide"}}""",
+        )
+        for (json in lowerVersionCases) {
+            val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
+            assertTrue(json, error is IllegalArgumentException)
+            assertEquals(json, requireV4, error?.message)
+        }
+
+        val badVersions = listOf(
+            """{"version":0,"order":[]}""",
+            """{"version":5,"order":[]}""",
+            """{"version":"4","order":[]}""",
+            """{"version":4.5,"order":[]}""",
+        )
+        for (json in badVersions) {
+            val error = runCatching { LayoutProfile.read(json.byteInputStream()) }.exceptionOrNull()
+            assertTrue(json, error is IllegalArgumentException)
+            assertEquals(json, "Expected profile version 1, 2, 3 or 4.", error?.message)
+        }
+
+        val tooLongPkg = "pkg:" + "a".repeat(252)
+        val invalidV4 = listOf(
+            // Malformed pkg: targets across all four fields.
+            """{"version":4,"order":["pkg:"]}""",
+            """{"version":4,"order":["pkg:com..bad"]}""",
+            """{"version":4,"order":["pkg:1bad"]}""",
+            """{"version":4,"order":["pkg:com/Act"]}""",
+            """{"version":4,"order":["$tooLongPkg"]}""",
+            """{"version":4,"order":[],"hidden":["pkg:"]}""",
+            """{"version":4,"order":[],"shown":["pkg:com..bad"]}""",
+            """{"version":4,"order":[],"shown":["input:com.oem/.Hdmi1/HW1"]}""",
+            """{"version":4,"order":[],"labels":{"pkg:1bad":"Bad"}}""",
+            // Duplicate pkg: entries in the same list or labels object.
+            """{"version":4,"order":["pkg:com.a","pkg:com.a"]}""",
+            """{"version":4,"order":[],"hidden":["pkg:com.a","pkg:com.a"]}""",
+            """{"version":4,"order":[],"shown":["pkg:com.a","pkg:com.a"]}""",
+            """{"version":4,"order":[],"labels":{"pkg:com.a":"A","pkg:com.a":"B"}}""",
+            // Contradictory hidden/shown conflicts involving pkg: targets.
+            """{"version":4,"order":[],"hidden":["pkg:com.a"],"shown":["pkg:com.a"]}""",
+            """{"version":4,"order":[],"hidden":["pkg:com.a"],"shown":["com.a/com.a.Main"]}""",
+            """{"version":4,"order":[],"hidden":["com.a/com.a.Main"],"shown":["pkg:com.a"]}""",
+            // Malformed newApps objects, unknown or duplicate keys, and bad enum values.
+            """{"version":4,"order":[],"newApps":null}""",
+            """{"version":4,"order":[],"newApps":[]}""",
+            """{"version":4,"order":[],"newApps":"hide"}""",
+            """{"version":4,"order":[],"newApps":{"unknown":"show"}}""",
+            """{"version":4,"order":[],"newApps":{"tv":"show","tv":"hide"}}""",
+            """{"version":4,"order":[],"newApps":{"tv":"yes"}}""",
+            """{"version":4,"order":[],"newApps":{"tv":true}}""",
+            """{"version":4,"order":[],"newApps":{"standard":"always"}}""",
+            """{"version":4,"order":[],"newApps":{"standard":1}}""",
+            """{"version":4,"order":[],"newApps":{"position":"top"}}""",
+            """{"version":4,"order":[],"newApps":{"position":null}}""",
+            """{"version":4,"order":[],"unexpected":true}""",
+        )
+        for (json in invalidV4) {
+            assertTrue(json, runCatching { LayoutProfile.read(json.byteInputStream()) }.isFailure)
+        }
+
+        // Non-contradictory exact + pkg: in the same list (exact wins; review notes shadow) and
+        // distinct exact components of the same package across hidden/shown remain valid in v4.
+        val shadowed = LayoutProfile.read(
+            """{"version":4,"order":["pkg:example.tv","$a"],"hidden":["pkg:com.x","com.x/com.x.A"],"shown":["com.y/com.y.B"],"labels":{"pkg:example.tv":"Pkg","$a":"Exact"}}""".byteInputStream(),
+        )
+        assertEquals(listOf("pkg:example.tv", a), shadowed.order)
+        val distinctExact = LayoutProfile.read(
+            """{"version":4,"order":[],"hidden":["$a"],"shown":["$b"]}""".byteInputStream(),
+        )
+        assertEquals(listOf(a), distinctExact.hidden)
+        assertEquals(listOf(b), distinctExact.shown)
+    }
+
+    @Test fun v3ProfilesAndFixturesRoundTripByteIdenticallyAsV3() {
+        // Every existing repository profile fixture reads cleanly and exports canonically as v3.
+        val fixtureBytes = InstrumentationRegistry.getInstrumentation().context.assets.open("mirror-v3.json").use {
+            it.readBytes()
+        }
+        val fixtureProfile = LayoutProfile.read(fixtureBytes.inputStream()).propose(HomeProfile(), emptyList())
+        assertEquals(NewAppsPolicy(), fixtureProfile.newApps)
+        assertEquals(3, ProfileVersion.lowest(fixtureProfile))
+        val fixtureExport = LayoutProfile.encode(fixtureProfile)
+        val fixtureJson = JSONObject(fixtureExport.toString(Charsets.UTF_8))
+        assertEquals(3, fixtureJson.getInt("version"))
+        assertFalse(fixtureJson.has("newApps"))
+        assertArrayEquals(
+            fixtureExport,
+            LayoutProfile.encode(LayoutProfile.read(fixtureExport.inputStream()).propose(HomeProfile(), emptyList())),
+        )
+
+        // Exact byte-for-byte v3 canonical exports across minimal and full v3 shapes.
+        val hdmi1 = "input:com.oem/.Hdmi1/HW1"
+        val panel = HookPanel(
+            id = "office-agenda",
+            title = "Office agenda",
+            template = PanelTemplate.AGENDA,
+            source = "http://192.168.50.20:8080/agenda.json",
+            refreshSeconds = 30,
+        )
+        val fullV3 = HomeProfile(
+            order = listOf(a, hdmi1, b),
+            appearance = HomeAppearance(
+                theme = HomeTheme.GLADE,
+                colorMode = HomeColorMode.LIGHT,
+                layout = HomeLayout.LIST,
+                railPosition = RailPosition.RIGHT,
+                panelPlacement = PanelPlacement.RAIL,
+            ),
+            panels = listOf(panel),
+            hidden = setOf(b, hdmi1),
+            shown = setOf(a),
+            labels = mapOf(hdmi1 to "Console", a to "Alpha"),
+            ambient = AmbientConfig(idleMinutes = 10, showClock = true, showPanels = false),
+        )
+        val expectedEmptyV3 = (
+            JSONObject()
+                .put("version", 3)
+                .put("order", JSONArray())
+                .put("hidden", JSONArray())
+                .put("theme", "lumen")
+                .put("colorMode", "dark")
+                .put("layout", "grid")
+                .put("railPosition", "left")
+                .put("panels", JSONArray())
+                .toString(2) + "\n"
+            ).toByteArray(Charsets.UTF_8)
+        assertArrayEquals(expectedEmptyV3, LayoutProfile.encode(HomeProfile()))
+
+        // A v4 file that declares only v3 features (including explicit default newApps) exports back as v3.
+        val v4WithDefaultOnly = LayoutProfile.read(
+            """{"version":4,"order":[],"newApps":{"tv":"show","standard":"hide","position":"end"}}""".byteInputStream(),
+        ).propose(HomeProfile(), emptyList())
+        assertArrayEquals(expectedEmptyV3, LayoutProfile.encode(v4WithDefaultOnly))
+
+        for (profile in listOf(HomeProfile(), HomeProfile(listOf(a, b), daylight), fullV3, fixtureProfile)) {
+            assertEquals(3, ProfileVersion.lowest(profile))
+            val firstBytes = LayoutProfile.encode(profile)
+            val parsedJson = JSONObject(firstBytes.toString(Charsets.UTF_8))
+            assertEquals(3, parsedJson.getInt("version"))
+            assertFalse(parsedJson.has("newApps"))
+            val reparsed = LayoutProfile.read(firstBytes.inputStream()).propose(HomeProfile(), emptyList())
+            assertEquals(profile, reparsed)
+            assertArrayEquals(firstBytes, LayoutProfile.encode(reparsed))
         }
     }
 }

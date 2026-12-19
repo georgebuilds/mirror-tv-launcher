@@ -42,6 +42,7 @@ import com.georgebuilds.tvhome.core.KeyAction
 import com.georgebuilds.tvhome.core.KeyDisposition
 import com.georgebuilds.tvhome.core.NativeSetupTarget
 import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.ResolvedKeys
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.function.IntConsumer
@@ -70,6 +71,7 @@ class HomeScreen : Activity() {
     private data class RefreshPayload(
         val scope: LayoutStore.PanelScope,
         val installed: List<Target>,
+        val keys: ResolvedKeys,
         val hasInputs: Boolean,
         val homeSnapshot: HomeSnapshot,
         val alternateSnapshot: AlternateRouteSnapshot,
@@ -103,6 +105,8 @@ class HomeScreen : Activity() {
     private var generation = 0
     private var resumed = false
     private var installedApps = emptyList<Target>()
+    /** How the profile's keys, including `pkg:` targets, map onto [installedApps]. */
+    private var installedKeys = ResolvedKeys.NONE
     private var apps = emptyList<Target>()
     internal val installedComponentIds get() = installedApps.map { it.key }
     internal val visibleComponentIds get() = apps.map { it.key }
@@ -440,7 +444,7 @@ class HomeScreen : Activity() {
             setupDeferrable = !manualPromptRequested,
             installedCount = installedApps.size,
             hiddenInstalledCount = installedApps.count {
-                !it.defaultHiddenOnHome && !active.isVisible(it.key, defaultHidden = false)
+                !active.isDefaultHidden(it) && !active.isVisible(it.key, defaultHidden = false, keys = installedKeys)
             },
         )
         syncBackHandler()
@@ -780,7 +784,9 @@ class HomeScreen : Activity() {
         syncAmbientIdleTimer()
         show(restore())
         val expected = active
-        val result = expected.copy(order = ProfileImport(apps.map { it.key }, null).mergeOrder(expected, apps.map { it.key }))
+        val result = expected.copy(
+            order = ProfileImport(apps.map { it.key }, null).mergeOrder(expected, apps.map { it.key }, installedKeys),
+        )
         io.execute {
             val applied = runCatching { store.saveOrder(expected, result.order) }.getOrDefault(LayoutStore.Result.FAILED)
             runOnUiThread {
@@ -1036,10 +1042,11 @@ class HomeScreen : Activity() {
                 val storedHidden = setupPrefs.isHidden()
                 val scope = store.panelScope()
                 val catalog = readCatalog(scope.profile, artwork = true, inputSource = tvInputDataSource)
-                val installed = catalog.all.orderedBy(scope.profile.order)
+                val keys = scope.profile.resolvedKeys(catalog.all)
+                val installed = catalog.all.orderedBy(scope.profile, keys)
                 val homeSnapshot = homeSnapshotProvider()
                 val alternateSnapshot = alternateSnapshotProvider()
-                RefreshPayload(scope, installed, catalog.inputs.isNotEmpty(), homeSnapshot, alternateSnapshot, storedHidden)
+                RefreshPayload(scope, installed, keys, catalog.inputs.isNotEmpty(), homeSnapshot, alternateSnapshot, storedHidden)
             }
             runOnUiThread {
                 if (request != generation || !resumed || beforeMove != null || saving || isDestroyed) return@runOnUiThread
@@ -1047,8 +1054,9 @@ class HomeScreen : Activity() {
                     active = payload.scope.profile
                     bindPanels(payload.scope)
                     installedApps = payload.installed
+                    installedKeys = payload.keys
                     hasHardwareInputs = payload.hasInputs
-                    apps = payload.installed.filter { active.isVisible(it.key, it.defaultHiddenOnHome) }
+                    apps = payload.installed.filter { active.isOnHome(it, installedKeys) }
                     message = when (HomeEmptyState.of(installedApps.size, apps.size)) {
                         HomeEmptyState.NO_APPS_INSTALLED -> R.string.home_empty
                         HomeEmptyState.ALL_APPS_HIDDEN -> R.string.home_all_hidden_hint

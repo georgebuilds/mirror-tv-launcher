@@ -9,11 +9,16 @@ import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
+import com.georgebuilds.tvhome.core.NewAppPosition
+import com.georgebuilds.tvhome.core.NewAppVisibility
+import com.georgebuilds.tvhome.core.NewAppsPolicy
 import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.ProfileLabels
+import com.georgebuilds.tvhome.core.ProfileVersion
 import com.georgebuilds.tvhome.core.RailPosition
 import com.georgebuilds.tvhome.core.TargetId
+import com.georgebuilds.tvhome.core.TargetResolver
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -39,8 +44,12 @@ internal object LayoutProfile {
         HomeColorMode.entries.firstOrNull { it.value == value }
             ?: throw IllegalArgumentException("Unknown color mode.")
 
+    /**
+     * The stored and exported form. It declares the lowest version that holds [profile], so a v3
+     * profile writes exactly the v3 document it always has and v4 appears only with v4 features.
+     */
     fun document(profile: HomeProfile): JSONObject = JSONObject()
-        .put("version", 3)
+        .put("version", ProfileVersion.lowest(profile))
         .put("order", JSONArray(profile.order))
         .put("hidden", JSONArray(profile.hidden.sorted()))
         .apply { if (profile.shown.isNotEmpty()) put("shown", JSONArray(profile.shown.sorted())) }
@@ -49,6 +58,17 @@ internal object LayoutProfile {
                 val map = JSONObject()
                 for ((key, value) in profile.labels.toSortedMap()) map.put(key, value)
                 put("labels", map)
+            }
+        }
+        .apply {
+            if (!profile.newApps.isDefault) {
+                put(
+                    "newApps",
+                    JSONObject()
+                        .put("tv", profile.newApps.tv.value)
+                        .put("standard", profile.newApps.standard.value)
+                        .put("position", profile.newApps.position.value),
+                )
             }
         }
         .put("theme", profile.appearance.theme.value)
@@ -100,6 +120,13 @@ internal object LayoutProfile {
                 labels[key] = map.getString(key)
             }
         }
+        val newApps = document.optJSONObject("newApps")?.let { obj ->
+            NewAppsPolicy(
+                tv = NewAppVisibility.entries.firstOrNull { it.value == obj.optString("tv") } ?: NewAppVisibility.SHOW,
+                standard = NewAppVisibility.entries.firstOrNull { it.value == obj.optString("standard") } ?: NewAppVisibility.HIDE,
+                position = NewAppPosition.entries.firstOrNull { it.value == obj.optString("position") } ?: NewAppPosition.END,
+            )
+        } ?: NewAppsPolicy()
         return HomeProfile(
             List(order.length(), order::getString),
             HomeAppearance(
@@ -114,6 +141,7 @@ internal object LayoutProfile {
             shown = document.optJSONArray("shown")?.let { arr -> List(arr.length(), arr::getString).toSet() }.orEmpty(),
             labels = labels.toMap(),
             ambient = ambient,
+            newApps = newApps,
         )
     }
 
@@ -174,6 +202,39 @@ internal object LayoutProfile {
         return AmbientConfig(idleMinutes = idleMinutes, showClock = showClock, showPanels = showPanels)
     }
 
+    private fun readVisibility(reader: JsonReader): NewAppVisibility {
+        require(reader.peek() == JsonToken.STRING) { "Expected show or hide in newApps." }
+        val value = reader.nextString()
+        return NewAppVisibility.entries.firstOrNull { it.value == value }
+            ?: throw IllegalArgumentException("Expected show or hide in newApps.")
+    }
+
+    private fun readNewApps(reader: JsonReader): NewAppsPolicy {
+        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a newApps object." }
+        var policy = NewAppsPolicy()
+        val seen = mutableSetOf<String>()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val field = reader.nextName()
+            require(seen.add(field)) { "Unknown or duplicate newApps field." }
+            policy = when (field) {
+                "tv" -> policy.copy(tv = readVisibility(reader))
+                "standard" -> policy.copy(standard = readVisibility(reader))
+                "position" -> {
+                    require(reader.peek() == JsonToken.STRING) { "Expected end or start in newApps position." }
+                    val value = reader.nextString()
+                    policy.copy(
+                        position = NewAppPosition.entries.firstOrNull { it.value == value }
+                            ?: throw IllegalArgumentException("Expected end or start in newApps position."),
+                    )
+                }
+                else -> throw IllegalArgumentException("Unknown or duplicate newApps field.")
+            }
+        }
+        reader.endObject()
+        return policy
+    }
+
     fun read(stream: InputStream): ProfileImport {
         val bytes = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
@@ -197,6 +258,7 @@ internal object LayoutProfile {
         var placement = PanelPlacement.TOP
         var panels = emptyList<HookPanel>()
         var ambient = AmbientConfig.DEFAULT
+        var newApps = NewAppsPolicy()
         val fields = mutableSetOf<String>()
         JsonReader(source.reader()).use { reader ->
             reader.beginObject()
@@ -205,12 +267,13 @@ internal object LayoutProfile {
                 require(fields.add(field)) { "Duplicate profile field: $field." }
                 when (field) {
                     "version" -> {
-                        require(reader.peek() == JsonToken.NUMBER) { "Expected profile version 1, 2 or 3." }
+                        require(reader.peek() == JsonToken.NUMBER) { "Expected profile version 1, 2, 3 or 4." }
                         version = when (reader.nextString()) {
                             "1" -> 1
                             "2" -> 2
                             "3" -> 3
-                            else -> throw IllegalArgumentException("Expected profile version 1, 2 or 3.")
+                            "4" -> 4
+                            else -> throw IllegalArgumentException("Expected profile version 1, 2, 3 or 4.")
                         }
                     }
                     "order" -> {
@@ -218,7 +281,7 @@ internal object LayoutProfile {
                         while (reader.hasNext()) {
                             require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
                             val id = reader.nextString()
-                            require(TargetId.isValidV3(id) && ids.add(id)) { "Invalid or duplicate component ID." }
+                            require(TargetId.isValidV4(id) && ids.add(id)) { "Invalid or duplicate component ID." }
                         }
                         reader.endArray()
                     }
@@ -227,7 +290,7 @@ internal object LayoutProfile {
                         while (reader.hasNext()) {
                             require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
                             val id = reader.nextString()
-                            require(TargetId.isValidV3(id) && hiddenIds.add(id)) { "Invalid or duplicate hidden component ID." }
+                            require(TargetId.isValidV4(id) && hiddenIds.add(id)) { "Invalid or duplicate hidden component ID." }
                         }
                         reader.endArray()
                     }
@@ -236,7 +299,9 @@ internal object LayoutProfile {
                         while (reader.hasNext()) {
                             require(reader.peek() == JsonToken.STRING) { "Expected a component ID." }
                             val id = reader.nextString()
-                            require(TargetId.isComponent(id) && shownIds.add(id)) { "Invalid or duplicate shown component ID." }
+                            require((TargetId.isComponent(id) || TargetId.isPackageTarget(id)) && shownIds.add(id)) {
+                                "Invalid or duplicate shown component ID."
+                            }
                         }
                         reader.endArray()
                     }
@@ -247,7 +312,7 @@ internal object LayoutProfile {
                             val key = reader.nextName()
                             require(key !in labels) { "Duplicate custom label key." }
                             require(labels.size < ProfileLabels.MAX_ENTRIES) { "Use at most 256 custom labels." }
-                            require(TargetId.isValidV3(key)) { "Invalid custom label target ID." }
+                            require(TargetId.isValidV4(key)) { "Invalid custom label target ID." }
                             require(reader.peek() == JsonToken.STRING) { "Expected a custom label string." }
                             val sanitized = ProfileLabels.sanitize(reader.nextString())
                                 ?: throw IllegalArgumentException("Invalid custom label.")
@@ -269,6 +334,7 @@ internal object LayoutProfile {
                     }
                     "panels" -> panels = PanelJson.panels(reader)
                     "ambient" -> ambient = readAmbient(reader)
+                    "newApps" -> newApps = readNewApps(reader)
                     "theme" -> {
                         require(reader.peek() == JsonToken.STRING) { "Expected a theme name." }
                         resolvedTheme = resolveTheme(reader.nextString())
@@ -289,15 +355,22 @@ internal object LayoutProfile {
             reader.endObject()
             require(version != 0 && "order" in fields && reader.peek() == JsonToken.END_DOCUMENT) { "Incomplete profile." }
         }
-        require(version == 3 || fields.none { it == "hidden" || it == "railPosition" || it == "panels" || it == "panelPlacement" }) {
+        require(
+            version >= 4 ||
+                ("newApps" !in fields && (ids + hiddenIds + shownIds + labels.keys).none(TargetId::isPackageTarget)),
+        ) { "Package targets and newApps require v4." }
+        require(version >= 3 || fields.none { it == "hidden" || it == "railPosition" || it == "panels" || it == "panelPlacement" }) {
             "Hidden apps, panels, placement and rail position require v3."
         }
-        require(version == 3 || "shown" !in fields) { "Shown apps require v3." }
-        require(version == 3 || "ambient" !in fields) { "Ambient rest requires v3." }
-        require(version == 3 || ("labels" !in fields && ids.none(TargetId::isInputId))) {
+        require(version >= 3 || "shown" !in fields) { "Shown apps require v3." }
+        require(version >= 3 || "ambient" !in fields) { "Ambient rest requires v3." }
+        require(version >= 3 || ("labels" !in fields && ids.none(TargetId::isInputId))) {
             "TV inputs and custom labels require v3."
         }
         require(hiddenIds.none { it in shownIds }) { "A component ID cannot appear in both hidden and shown." }
+        require(!TargetResolver.hasPackageConflict(hiddenIds, shownIds)) {
+            "A package target and an app from the same package cannot be both hidden and shown."
+        }
         require(version != 1 || (resolvedTheme == null && colorMode == null && layout == null)) { "Version 1 accepts app order only." }
         val effectiveTheme = resolvedTheme ?: ResolvedTheme(HomeTheme.LUMEN, HomeColorMode.DARK)
         val appearance = if (version == 1) null
@@ -316,6 +389,7 @@ internal object LayoutProfile {
             shown = shownIds.toList(),
             labels = labels.toMap(),
             ambient = ambient,
+            newApps = newApps,
         )
     }
 }

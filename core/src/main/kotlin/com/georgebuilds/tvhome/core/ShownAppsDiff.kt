@@ -1,5 +1,6 @@
 package com.georgebuilds.tvhome.core
 
+/** The shown-list change between two profiles, compared on resolved components like [HiddenAppsDiff]. */
 data class ShownAppsDiff(
     val changed: Boolean,
     val newlyShownInstalled: List<String>,
@@ -14,20 +15,16 @@ data class ShownAppsDiff(
             proposedShown: Set<String>,
             installedIds: Set<String>,
             importedShownOrder: List<String> = emptyList(),
+            keys: ResolvedKeys = ResolvedKeys.NONE,
         ): ShownAppsDiff {
-            val rank = importedShownOrder.withIndex().associate { it.value to it.index }
-            val proposedOrdered = proposedShown.sortedWith(
-                compareBy<String> { rank[it] ?: Int.MAX_VALUE }.thenBy { it },
-            )
-            val newlyShown = proposedOrdered.filter { it !in currentShown }
-            val newlyHidden = (currentShown - proposedShown).sorted()
+            val sets = ResolvedSetDiff.compute(currentShown, proposedShown, installedIds, importedShownOrder, keys)
             return ShownAppsDiff(
-                changed = currentShown != proposedShown,
-                newlyShownInstalled = newlyShown.filter { it in installedIds },
-                newlyShownUnavailable = newlyShown.filter { it !in installedIds },
-                newlyHiddenInstalled = newlyHidden.filter { it in installedIds },
-                newlyHiddenUnavailable = newlyHidden.filter { it !in installedIds },
-                unavailableShown = proposedOrdered.filter { it !in installedIds },
+                changed = sets.changed,
+                newlyShownInstalled = sets.addedInstalled,
+                newlyShownUnavailable = sets.addedUnavailable,
+                newlyHiddenInstalled = sets.removedInstalled,
+                newlyHiddenUnavailable = sets.removedUnavailable,
+                unavailableShown = sets.unavailable,
             )
         }
     }

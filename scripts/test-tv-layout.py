@@ -291,7 +291,7 @@ def profiles():
     assert after["railPosition"] == "right"
     applied = pull("shared_prefs/layout.xml")
     for name, bad in [("truncated", '{"version":1,"order":['),
-                      ("version", '{"version":4,"order":[]}'),
+                      ("version", '{"version":5,"order":[]}'),
                       ("bad-escape", r'{"ver\sion":1,"order":[]}'),
                       ("duplicate", json.dumps({"version": 1, "order": [ID_A, ID_A]}))]:
         push_profile(bad)
