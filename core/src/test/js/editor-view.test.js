@@ -764,6 +764,7 @@ themeFixture.base = {
     sections: [{ id: 'watch', title: 'Watch', items: [firstFixtureId, secondFixtureId] }],
     startFocus: firstFixtureId,
     newApps: { tv: 'hide' },
+    shown: [firstFixtureId, secondFixtureId],
     header: { title: 'Living room', showSubtitle: false },
   },
   items: { [firstFixtureId]: { label: longFixtureLabel } },

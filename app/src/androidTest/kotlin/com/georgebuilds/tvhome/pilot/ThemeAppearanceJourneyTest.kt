@@ -218,6 +218,7 @@ class ThemeAppearanceJourneyTest {
         sections = listOf(HomeSection("watch", "Watch", listOf(ID_A, ID_B))),
         startFocus = ID_A,
         newApps = NewAppsPolicy(tv = NewAppVisibility.HIDE),
+        shown = setOf(ID_A, ID_B),
         header = HomeHeader(title = "Living room", showSubtitle = false),
         items = mapOf(ID_A to ItemConfig(label = LONG_LABEL)),
         appearance = appearance,
