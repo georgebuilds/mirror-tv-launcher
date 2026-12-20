@@ -2,6 +2,8 @@
 
 ## 2026-12-20
 
+- Shared session Undo tracking between **Layout profile** and **All apps**. Extracted review paging and the read-only **See on Home** dialog, which shares Home's D-pad direction handling and restores focus to the review page on Back. Added JVM session tests and an Android TV check of review paging and navigation between preview sections. See [offline layout profiles](layout-profile.md).
+
 - Moved profile proposal and comparison logic into the Kotlin core. [Layout review](layout-profile.md) and the phone's [Profile Sync connection test](profile-sync.md) share comparison data while preserving their input order and override rules. Added JVM coverage for profile and catalog differences, preview freshness, and local and remote proposals, plus an Android TV check of the live phone test route.
 
 ## 2026-12-19

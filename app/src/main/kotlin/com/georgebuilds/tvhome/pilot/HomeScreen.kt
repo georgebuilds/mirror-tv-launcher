@@ -861,13 +861,7 @@ class HomeScreen : Activity() {
             }
             return true
         }
-        val direction = when (code) {
-            KeyEvent.KEYCODE_DPAD_LEFT -> HomeDirection.LEFT
-            KeyEvent.KEYCODE_DPAD_RIGHT -> HomeDirection.RIGHT
-            KeyEvent.KEYCODE_DPAD_UP -> HomeDirection.UP
-            KeyEvent.KEYCODE_DPAD_DOWN -> HomeDirection.DOWN
-            else -> null
-        }
+        val direction = homeDpadDirection(code)
         if (direction == null) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN && !saving) {
             if (beforeMove == null || event.repeatCount == 0) moveFocus(direction)

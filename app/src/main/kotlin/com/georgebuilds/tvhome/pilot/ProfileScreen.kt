@@ -19,8 +19,6 @@ import android.util.AtomicFile
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.view.WindowManager
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -37,13 +35,10 @@ import com.georgebuilds.tvhome.core.FleetDocument
 import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
-import com.georgebuilds.tvhome.core.HomeDirection
 import com.georgebuilds.tvhome.core.HomeFont
-import com.georgebuilds.tvhome.core.HomeNavigation
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeResolution
 import com.georgebuilds.tvhome.core.HomeRoleState
-import com.georgebuilds.tvhome.core.HomeSections
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.LanTransferHtml
 import com.georgebuilds.tvhome.core.NativeSetupTarget
@@ -52,7 +47,6 @@ import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.ProfilePatch
 import com.georgebuilds.tvhome.core.ProfileProposal
 import com.georgebuilds.tvhome.core.ResolvedKeys
-import com.georgebuilds.tvhome.core.SessionUndo
 import com.georgebuilds.tvhome.core.TargetId
 import com.georgebuilds.tvhome.core.ThumbnailRules
 import com.georgebuilds.tvhome.core.ThumbnailSource
@@ -89,23 +83,24 @@ class ProfileScreen : Activity() {
     private var focusedRowId = ROW_THEME
     private var rebuilding = false
     private var busy = false
-    private var currentProfile = HomeProfile()
-    private var currentUndo: HomeProfile? = null
-    private var currentDocument = FleetDocument()
-    private var currentOverride = ProfilePatch.EMPTY
-    private var currentIdentity = DeviceIdentity(null, Build.DEVICE.orEmpty())
+    private val undoSession = SessionUndoTracker(DeviceIdentity(null, Build.DEVICE.orEmpty()), rebaseOnIdentityChange = true)
+    private val currentProfile get() = undoSession.current.active
+    private val currentUndo get() = undoSession.current.undo
+    private val currentDocument get() = undoSession.current.activeSlot.document
+    private val currentOverride get() = undoSession.current.activeSlot.override
+    private val currentIdentity get() = undoSession.current.identity
     private var currentHomeSnapshot = HomeSnapshot(HomeResolution.Unknown, HomeRoleState.UNAVAILABLE, false)
     private var currentSync = SyncUiSnapshot(ProfileSyncConfig(), ProfileSyncStatus(), null, false, null, null)
     private var currentStagedDocument: FleetDocument? = null
-    private var sessionStart: HomeProfile? = null
-    private var sessionStartSlot: LayoutStore.StoredSlot? = null
-    private var sessionUndo: HomeProfile? = null
-    private var sessionUndoEntry: LayoutStore.UndoEntry? = null
-    private var reviewDialog: AlertDialog? = null
-    private var inlineSeeOnHomeButton: Button? = null
+    private val reviewDialogs = ProfileReviewDialogs(
+        this,
+        setPreviewOpen = { syncCoordinator.setPreviewOpen(it) },
+        restoreMenuFocus = {
+            if (!isFinishing && !isDestroyed && !busy) rows[focusedRowId]?.card?.requestFocus()
+        },
+    )
     private var tvNameDialog: AlertDialog? = null
     private var syncActionDialog: AlertDialog? = null
-    private var homeDialog: Dialog? = null
     private var lanTransferDialog: LanTransferDialog? = null
     private var pendingStatusMessage: String? = null
     private var pendingLanImport: ReviewTarget.Import? = null
@@ -121,9 +116,9 @@ class ProfileScreen : Activity() {
     internal val statusText: String get() = status.text.toString()
     internal val syncStatusText: String get() = syncStatusView?.text?.toString().orEmpty()
     internal val isBusy: Boolean get() = busy
-    internal val isReviewShowing: Boolean get() = reviewDialog?.isShowing == true
-    internal val activeReviewDialog: AlertDialog? get() = reviewDialog
-    internal val activeHomePreviewDialog: Dialog? get() = homeDialog
+    internal val isReviewShowing: Boolean get() = reviewDialogs.reviewDialog?.isShowing == true
+    internal val activeReviewDialog: AlertDialog? get() = reviewDialogs.reviewDialog
+    internal val activeHomePreviewDialog: Dialog? get() = reviewDialogs.homeDialog
     internal val activeSyncActionDialog: AlertDialog? get() = syncActionDialog
     internal val activeLanTransferDialog: LanTransferDialog? get() = lanTransferDialog
     internal val focusedRowKey: String get() = focusedRowId
@@ -137,7 +132,7 @@ class ProfileScreen : Activity() {
     private val syncListener = object : ProfileSyncCoordinator.Listener {
         override fun onSyncStateChanged() {
             if (!isFinishing && !isDestroyed && !busy &&
-                lanTransferDialog == null && reviewDialog == null &&
+                lanTransferDialog == null && reviewDialogs.reviewDialog == null &&
                 syncActionDialog == null && tvNameDialog == null
             ) {
                 refreshStateQuietly()
@@ -288,7 +283,7 @@ class ProfileScreen : Activity() {
         if (!busy && lanTransferDialog == null) runIo("Reading profiles…", {
             Triple(store.state(), probeHomeSnapshot(), loadSyncBundle())
         }) { (state, snapshot, syncBundle) ->
-            syncSession(state)
+            undoSession.observe(state)
             currentHomeSnapshot = snapshot
             currentSync = syncBundle.first
             currentStagedDocument = syncBundle.second
@@ -336,7 +331,7 @@ class ProfileScreen : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed || busy) return@runOnUiThread
                 result.onSuccess { (state, snapshot, syncBundle) ->
-                    syncSession(state)
+                    undoSession.observe(state)
                     currentHomeSnapshot = snapshot
                     currentSync = syncBundle.first
                     currentStagedDocument = syncBundle.second
@@ -349,24 +344,6 @@ class ProfileScreen : Activity() {
                 }
             }
         }
-    }
-
-    private fun syncSession(state: LayoutStore.State) {
-        if (sessionStart == null ||
-            state.active != currentProfile ||
-            state.undo != currentUndo ||
-            state.identity != currentIdentity
-        ) {
-            sessionStart = state.active
-            sessionStartSlot = state.activeSlot
-            sessionUndo = state.undo
-            sessionUndoEntry = state.undoEntry
-        }
-        currentProfile = state.active
-        currentUndo = state.undo
-        currentDocument = state.activeSlot.document
-        currentOverride = state.activeSlot.override
-        currentIdentity = state.identity
     }
 
     private fun addSectionHeader(label: String, palette: HomePalette, topSpacing: Int) {
@@ -893,7 +870,7 @@ class ProfileScreen : Activity() {
         tvNameDialog = dialog
         dialog.setOnDismissListener {
             tvNameDialog = null
-            if (!isFinishing && !isDestroyed && !busy && reviewDialog == null) {
+            if (!isFinishing && !isDestroyed && !busy && reviewDialogs.reviewDialog == null) {
                 rows[focusedRowId]?.card?.requestFocus()
             }
         }
@@ -1055,7 +1032,7 @@ class ProfileScreen : Activity() {
         syncActionDialog = dialog
         dialog.setOnDismissListener {
             syncActionDialog = null
-            if (!isFinishing && !isDestroyed && !busy && reviewDialog == null && lanTransferDialog == null) {
+            if (!isFinishing && !isDestroyed && !busy && reviewDialogs.reviewDialog == null && lanTransferDialog == null) {
                 rows[focusedRowId]?.card?.requestFocus()
             }
         }
@@ -1067,7 +1044,7 @@ class ProfileScreen : Activity() {
         val result = store.discardOverrides()
         Triple(result, store.state(), loadSyncBundle())
     }) { (result, state, syncBundle) ->
-        syncSession(state)
+        undoSession.observe(state)
         currentSync = syncBundle.first
         currentStagedDocument = syncBundle.second
         renderMenu()
@@ -1174,7 +1151,7 @@ class ProfileScreen : Activity() {
             } == true
             Triple(saved, store.state(), loadSyncBundle())
         }) { (saved, state, syncBundle) ->
-            syncSession(state)
+            undoSession.observe(state)
             currentSync = syncBundle.first
             currentStagedDocument = syncBundle.second
             renderMenu()
@@ -1231,7 +1208,7 @@ class ProfileScreen : Activity() {
         val cleared = syncCoordinator.disconnect(keepOverrides = keepOverrides, expectedVersion = version)
         Triple(cleared, store.state(), loadSyncBundle())
     }) { (cleared, state, syncBundle) ->
-        syncSession(state)
+        undoSession.observe(state)
         currentSync = syncBundle.first
         currentStagedDocument = syncBundle.second
         focusedRowId = if (cleared) ROW_SYNC_SOURCE else ROW_SYNC_DISCONNECT
@@ -1242,20 +1219,13 @@ class ProfileScreen : Activity() {
     private fun commitAmbient(nextAmbient: AmbientConfig, announcement: String) {
         if (busy) return
         val expected = currentProfile
-        val start = sessionStart ?: expected
-        val startSlot = sessionStartSlot
         val nextProfile = expected.copy(screenRest = nextAmbient)
-        val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
-        val undoEntry = when {
-            nextProfile == start -> sessionUndoEntry
-            startSlot != null -> LayoutStore.UndoEntry(startSlot)
-            else -> undoTarget?.let { LayoutStore.UndoEntry(LayoutStore.StoredSlot(FleetDocument(base = it))) }
-        }
+        val (restoreSlot, undoEntry) = undoSession.planEdit(nextProfile)
         busy = true
         io.execute {
             val result = runCatching {
-                val saveResult = if (nextProfile == start && startSlot != null) {
-                    store.saveSlot(expected, startSlot, sessionUndoEntry)
+                val saveResult = if (restoreSlot != null) {
+                    store.saveSlot(expected, restoreSlot, undoEntry)
                 } else {
                     store.saveAmbientWithUndo(expected, nextAmbient, undoEntry)
                 }
@@ -1267,24 +1237,12 @@ class ProfileScreen : Activity() {
                 result.onSuccess { (saveResult, latest) ->
                     when (saveResult) {
                         LayoutStore.Result.SAVED -> {
-                            currentProfile = latest.active
-                            currentUndo = latest.undo
-                            currentDocument = latest.activeSlot.document
-                            currentOverride = latest.activeSlot.override
-                            currentIdentity = latest.identity
+                            undoSession.recordSave(latest)
                             renderMenu()
                             status.text = statusWithSaveTarget(announcement, latest)
                         }
                         LayoutStore.Result.CHANGED -> {
-                            sessionStart = latest.active
-                            sessionStartSlot = latest.activeSlot
-                            sessionUndo = latest.undo
-                            sessionUndoEntry = latest.undoEntry
-                            currentProfile = latest.active
-                            currentUndo = latest.undo
-                            currentDocument = latest.activeSlot.document
-                            currentOverride = latest.activeSlot.override
-                            currentIdentity = latest.identity
+                            undoSession.reset(latest)
                             renderMenu()
                             status.text = "Profile changed elsewhere. Updated view."
                         }
@@ -1303,20 +1261,13 @@ class ProfileScreen : Activity() {
     private fun commitAppearance(nextAppearance: HomeAppearance, announcement: String) {
         if (busy) return
         val expected = currentProfile
-        val start = sessionStart ?: expected
-        val startSlot = sessionStartSlot
         val nextProfile = expected.copy(appearance = nextAppearance)
-        val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
-        val undoEntry = when {
-            nextProfile == start -> sessionUndoEntry
-            startSlot != null -> LayoutStore.UndoEntry(startSlot)
-            else -> undoTarget?.let { LayoutStore.UndoEntry(LayoutStore.StoredSlot(FleetDocument(base = it))) }
-        }
+        val (restoreSlot, undoEntry) = undoSession.planEdit(nextProfile)
         busy = true
         io.execute {
             val result = runCatching {
-                val saveResult = if (nextProfile == start && startSlot != null) {
-                    store.saveSlot(expected, startSlot, sessionUndoEntry)
+                val saveResult = if (restoreSlot != null) {
+                    store.saveSlot(expected, restoreSlot, undoEntry)
                 } else {
                     store.saveAppearanceWithUndo(expected, nextAppearance, undoEntry)
                 }
@@ -1328,24 +1279,12 @@ class ProfileScreen : Activity() {
                 result.onSuccess { (saveResult, latest) ->
                     when (saveResult) {
                         LayoutStore.Result.SAVED -> {
-                            currentProfile = latest.active
-                            currentUndo = latest.undo
-                            currentDocument = latest.activeSlot.document
-                            currentOverride = latest.activeSlot.override
-                            currentIdentity = latest.identity
+                            undoSession.recordSave(latest)
                             renderMenu()
                             status.text = statusWithSaveTarget(announcement, latest)
                         }
                         LayoutStore.Result.CHANGED -> {
-                            sessionStart = latest.active
-                            sessionStartSlot = latest.activeSlot
-                            sessionUndo = latest.undo
-                            sessionUndoEntry = latest.undoEntry
-                            currentProfile = latest.active
-                            currentUndo = latest.undo
-                            currentDocument = latest.activeSlot.document
-                            currentOverride = latest.activeSlot.override
-                            currentIdentity = latest.identity
+                            undoSession.reset(latest)
                             renderMenu()
                             status.text = "Profile changed elsewhere. Updated view."
                         }
@@ -1389,7 +1328,7 @@ class ProfileScreen : Activity() {
             finish()
         } else {
             state?.let {
-                syncSession(it)
+                undoSession.observe(it)
                 renderMenu()
             }
             status.text = "Could not restore the previous layout."
@@ -1936,7 +1875,6 @@ class ProfileScreen : Activity() {
                 connectTarget != null -> getString(R.string.profile_sync_connect_title)
                 else -> "Preview layout"
             })
-            .setView(reviewBody(candidate, fromPhone, includeInlineHomePreview = hasConflicts))
         if (stagedTarget != null && hasConflicts) {
             builder
                 .setNegativeButton(R.string.profile_sync_choice_not_now) { _, _ ->
@@ -1953,7 +1891,6 @@ class ProfileScreen : Activity() {
                 .setNegativeButton(R.string.profile_sync_choice_not_now) { _, _ ->
                     applyStagedChoice(stagedTarget, candidate, ConflictChoice.NOT_NOW)
                 }
-                .setNeutralButton("See on Home", null)
                 .setPositiveButton("Apply") { _, _ ->
                     applyStagedChoice(stagedTarget, candidate, ConflictChoice.USE_REPO_VERSION)
                 }
@@ -1961,31 +1898,16 @@ class ProfileScreen : Activity() {
             builder
                 .setNegativeButton("Cancel") { _, _ -> cancelSyncConnect(connectTarget) }
                 .setOnCancelListener { cancelSyncConnect(connectTarget) }
-                .setNeutralButton("See on Home", null)
                 .setPositiveButton("Apply") { _, _ -> applySyncConnect(connectTarget, candidate) }
         } else {
             builder
                 .setNegativeButton("Cancel") { _, _ -> openingEditor?.let { keepPhoneDraft(it, candidate) } }
                 .setOnCancelListener { openingEditor?.let { keepPhoneDraft(it, candidate) } }
-                .setNeutralButton("See on Home", null)
                 .setPositiveButton("Apply") { _, _ -> apply(target, candidate) }
         }
-        val dialog = builder.create()
-        reviewDialog = dialog
-        syncCoordinator.setPreviewOpen(true)
-        dialog.setOnDismissListener {
-            reviewDialog = null
-            inlineSeeOnHomeButton = null
-            syncCoordinator.setPreviewOpen(false)
-            if (!isFinishing && !isDestroyed && !busy) {
-                rows[focusedRowId]?.card?.requestFocus()
-            }
-        }
-        dialog.show()
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
-        if (!hasConflicts) {
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { showHome(candidate) }
-        }
+        reviewDialogs.showReview(
+            builder, candidate.pageCount, candidate::description, fromPhone, inlineHomePreview = hasConflicts,
+        ) { showHome(candidate) }
     }
 
     private fun isFromPhone(target: ReviewTarget): Boolean =
@@ -1997,73 +1919,6 @@ class ProfileScreen : Activity() {
         focusedRowId = ROW_LAN_TRANSFER
         status.setText(R.string.profile_phone_edits_kept)
         decorateRows()
-    }
-
-    private fun reviewBody(
-        candidate: Proposal,
-        fromPhone: Boolean,
-        includeInlineHomePreview: Boolean = false,
-    ): LinearLayout {
-        val message = TextView(this).apply {
-            textSize = 16f
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        val scroll = ScrollView(this).apply { addView(message) }
-        val padding = dp(24)
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(padding, 0, padding, 0)
-        }
-        if (fromPhone) {
-            body.addView(TextView(this).apply {
-                setText(R.string.profile_review_from_phone)
-                textSize = 16f
-                setTypeface(null, Typeface.BOLD)
-                setPadding(0, 0, 0, dp(8))
-            })
-        }
-        inlineSeeOnHomeButton = null
-        if (includeInlineHomePreview) {
-            val previewButton = Button(this).apply {
-                text = "See on Home"
-                setOnClickListener { showHome(candidate) }
-            }
-            inlineSeeOnHomeButton = previewButton
-            body.addView(
-                previewButton,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { bottomMargin = dp(6) },
-            )
-        }
-        if (candidate.pageCount == 1) {
-            message.text = candidate.description(0)
-            body.addView(scroll)
-            return body
-        }
-
-        val paging = LinearLayout(this)
-        val previous = Button(this).apply { text = "Previous page" }
-        val next = Button(this).apply { text = "Next page" }
-        var page = 0
-        fun showPage() {
-            message.text = getString(R.string.home_pages, page + 1, candidate.pageCount) +
-                "\n" + candidate.description(page)
-            scroll.scrollTo(0, 0)
-            previous.isEnabled = page > 0
-            next.isEnabled = page < candidate.pageCount - 1
-            if (page == 0 && previous.hasFocus()) next.requestFocus()
-            if (page == candidate.pageCount - 1 && next.hasFocus()) previous.requestFocus()
-        }
-        previous.setOnClickListener { page--; showPage() }
-        next.setOnClickListener { page++; showPage() }
-        paging.addView(previous)
-        paging.addView(next)
-        body.addView(paging)
-        body.addView(scroll)
-        showPage()
-        return body
     }
 
     private fun apply(target: ReviewTarget, candidate: Proposal) = runIo("Saving profile…", {
@@ -2091,18 +1946,18 @@ class ProfileScreen : Activity() {
                 }
                 if (latest.proposed.usesLocalNetwork() && android.os.Build.VERSION.SDK_INT >= 37 &&
                     checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    syncSession(state)
+                    undoSession.observe(state)
                     renderMenu()
                     requestPermissions(arrayOf(android.Manifest.permission.ACCESS_LOCAL_NETWORK), 37)
                 } else finish()
             }
             LayoutStore.Result.CHANGED -> {
-                syncSession(state)
+                undoSession.observe(state)
                 renderMenu()
                 reviewAfterChange(target, latest)
             }
             LayoutStore.Result.FAILED -> {
-                syncSession(state)
+                undoSession.observe(state)
                 renderMenu()
                 showReview(target, latest, saveFailed = true)
             }
@@ -2131,7 +1986,7 @@ class ProfileScreen : Activity() {
         },
     ) { (result, latest, stateAndSync) ->
         val (state, syncBundle) = stateAndSync
-        syncSession(state)
+        undoSession.observe(state)
         currentSync = syncBundle.first
         currentStagedDocument = syncBundle.second
         when (result) {
@@ -2249,7 +2104,7 @@ class ProfileScreen : Activity() {
         Triple(outcome, latest, store.state() to loadSyncBundle())
     }) { (outcome, latest, stateAndSync) ->
         val (state, syncBundle) = stateAndSync
-        syncSession(state)
+        undoSession.observe(state)
         currentSync = syncBundle.first
         currentStagedDocument = syncBundle.second
         when (outcome) {
@@ -2305,93 +2160,12 @@ class ProfileScreen : Activity() {
         }
 
     private fun showHome(candidate: Proposal) {
-        val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
-        val home = HomeView(this)
-        val proposed = candidate.proposed
-        val appearance = AppearanceSchedule.evaluate(proposed, ZonedDateTime.now()).appearance(proposed.appearance)
-        val pageLayout = HomeSections.buildPages(candidate.proposed, candidate.after, Target::key, candidate.keys)
-        val orderedAfter = pageLayout.visibleItems
-        val nav = HomeNavigation(pageLayout.pages, appearance.layout, appearance.railPosition)
-        val installedCount = candidate.installed.size
-        val hiddenInstalledCount = candidate.installed.count {
-            !candidate.proposed.isDefaultHidden(it) &&
-                !candidate.proposed.isVisible(it.key, defaultHidden = false, keys = candidate.keys)
-        }
-        val thumbCache = ThumbnailCache.get(this)
-        val syncSourceId = currentSync.config.source?.identity()
-        var lastApp = 0
-        var page = 0
-        fun show(index: Int) {
-            if (index >= 0) page = HomeSections.pageIndexOf(pageLayout.pages, index)
-            val currentPage = pageLayout.pages.getOrNull(page)
-            val pageApps = if (currentPage != null) {
-                orderedAfter.subList(currentPage.startIndex, currentPage.endIndexExclusive.coerceAtMost(orderedAfter.size))
-            } else {
-                emptyList()
-            }
-            val sectionShowLabels = currentPage?.sectionShowLabels
-            home.show(
-                apps = orderedAfter,
-                appearance = appearance,
-                page = page,
-                selected = index,
-                isMoving = false,
-                message = "Preview only. Press Back to return to review.",
-                preview = true,
-                panels = candidate.proposed.panels,
-                installedCount = installedCount,
-                hiddenInstalledCount = hiddenInstalledCount,
-                header = candidate.proposed.header,
-                isTransientMessage = true,
-                pageTitle = currentPage?.headerText,
-                pageApps = pageApps,
-                pageStartIndex = currentPage?.startIndex ?: 0,
-                totalPagesOverride = pageLayout.pages.size.coerceAtLeast(1),
-                showLabelFor = { target -> candidate.proposed.effectiveShowLabel(target.key, sectionShowLabels, candidate.keys) },
-                thumbnailFor = { target -> candidate.proposed.effectiveThumbnail(target.key, candidate.keys) },
-                thumbnailCache = thumbCache,
-                syncSourceIdentity = syncSourceId,
-            )
-        }
-        val initialFocus = when {
-            orderedAfter.isNotEmpty() -> HomeSections.resolveStartFocus(
-                candidate.proposed.startFocus,
-                orderedAfter.map { it.key },
-                pageLayout.pages,
-                candidate.keys,
-            ) ?: 0
-            installedCount > 0 -> HomeNavigation.ALL_APPS
-            else -> HomeNavigation.SETTINGS
-        }
-        show(initialFocus)
-        dialog.setContentView(home)
-        dialog.setOnKeyListener { _, key, event ->
-            val direction = when (key) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> HomeDirection.LEFT
-                KeyEvent.KEYCODE_DPAD_RIGHT -> HomeDirection.RIGHT
-                KeyEvent.KEYCODE_DPAD_UP -> HomeDirection.UP
-                KeyEvent.KEYCODE_DPAD_DOWN -> HomeDirection.DOWN
-                else -> null
-            }
-            if (direction == null) false
-            else {
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    val to = nav.step(home.focusedIndex, lastApp, direction)
-                    if (to >= 0) lastApp = to
-                    if (to >= 0 && HomeSections.pageIndexOf(pageLayout.pages, to) != page) show(to)
-                    else home.select(to)
-                }
-                true
-            }
-        }
-        dialog.setOnDismissListener {
-            homeDialog = null
-            val returnTarget = inlineSeeOnHomeButton ?: reviewDialog?.getButton(AlertDialog.BUTTON_NEUTRAL)
-            returnTarget?.requestFocus()
-        }
-        homeDialog = dialog
-        dialog.show()
-        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        reviewDialogs.showHome(
+            createHomePreviewDialog(
+                this, candidate.proposed, candidate.after, candidate.installed, candidate.keys,
+                syncSourceIdentity = currentSync.config.source?.identity(),
+            ),
+        )
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -2439,11 +2213,10 @@ class ProfileScreen : Activity() {
         syncCoordinator.setPreviewOpen(false)
         unregisterAlternateObserver?.invoke()
         unregisterAlternateObserver = null
-        homeDialog?.dismiss()
+        reviewDialogs.homeDialog?.dismiss()
         tvNameDialog?.dismiss()
         syncActionDialog?.dismiss()
-        reviewDialog?.dismiss()
-        inlineSeeOnHomeButton = null
+        reviewDialogs.dismissReview()
         io.shutdown()
         super.onDestroy()
     }

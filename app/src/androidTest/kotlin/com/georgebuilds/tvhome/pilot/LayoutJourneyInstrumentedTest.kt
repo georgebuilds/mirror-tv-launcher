@@ -2,7 +2,14 @@ package com.georgebuilds.tvhome.pilot
 
 import android.app.AlertDialog
 import android.view.KeyEvent
+import android.view.View
+import android.widget.Button
 import com.georgebuilds.tvhome.core.HomeNavigation
+import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.HomeSection
+import com.georgebuilds.tvhome.core.NewAppsPolicy
+import com.georgebuilds.tvhome.core.NewAppVisibility
+import com.georgebuilds.tvhome.core.TargetId
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.FIXTURE_PKG
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.ID_A
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.ID_B
@@ -149,6 +156,82 @@ class LayoutJourneyInstrumentedTest {
                 focusedContentDesc(restartedHome.surface) == LABEL_A
         }
         assertEquals("Short OK must launch fixture exactly once", 1, countFixtureLaunchEvents())
+    }
+
+    @Test fun reviewKeepsItsPageAndFocusAfterNavigatingHomePreviewSections() {
+        home = openFreshHome()
+        val screen = openProfileFromHome(checkNotNull(home))
+        profile = screen
+        val proposal = HomeProfile(
+            sections = listOf(
+                HomeSection("first", "Fixture One", listOf(ID_A)),
+                HomeSection("second", "Fixture Two", listOf(ID_B)),
+                HomeSection("absent", "Unavailable apps", (1..7).map { "pkg:com.example.missing$it" }),
+            ),
+            startFocus = TargetId.sectionRef("first"),
+            shown = setOf(ID_A, ID_B),
+            newApps = NewAppsPolicy(tv = NewAppVisibility.HIDE),
+        )
+        val savedPrefs = layoutPrefsSnapshot()
+        writeImportFile(LayoutProfile.encode(proposal).toString(Charsets.UTF_8))
+        val previewRow = "Preview transfer file"
+        seekProfileRow(screen, previewRow)
+        lateinit var openingCard: View
+        instrumentation.runOnMainSync {
+            openingCard = screen.menuRowCards.single { (label, _) -> label == previewRow }.second
+        }
+        waitOnUi("$previewRow did not have input focus before opening review") {
+            screen.hasWindowFocus() && screen.window.currentFocus === openingCard
+        }
+        val review = openPreviewTransfer(screen, "first review page") { texts ->
+            texts.any { it.startsWith("Page 1 of ") && LABEL_A in it }
+        }
+
+        fun pressPageButton(label: String) {
+            instrumentation.runOnMainSync {
+                val matches = arrayListOf<View>()
+                checkNotNull(review.window).decorView.findViewsWithText(matches, label, View.FIND_VIEWS_WITH_TEXT)
+                val button = matches.filterIsInstance<Button>().single { it.text.toString() == label }
+                assertTrue(button.isEnabled && button.requestFocus())
+            }
+            injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        }
+
+        pressPageButton("Next page")
+        waitOnUi("Review did not advance to its unavailable items") {
+            dialogTexts(review).any { it.startsWith("Page 2 of ") && "pkg:com.example.missing7" in it }
+        }
+        instrumentation.runOnMainSync {
+            assertTrue(review.getButton(AlertDialog.BUTTON_NEUTRAL).requestFocus())
+        }
+        injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        waitOnUi("Home preview did not start in the first section") {
+            val preview = screen.activeHomePreviewDialog ?: return@waitOnUi false
+            preview.window?.decorView?.hasWindowFocus() == true && "Fixture One" in dialogTexts(preview)
+        }
+        injectKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        waitOnUi("Down did not move the Home preview to the second section") {
+            val preview = screen.activeHomePreviewDialog ?: return@waitOnUi false
+            "Fixture Two" in dialogTexts(preview) && LABEL_B in dialogTexts(preview)
+        }
+
+        injectKey(KeyEvent.KEYCODE_BACK)
+        waitForReturnFromHomePreview(screen, review, "Back did not restore See on Home focus")
+        waitOnUi("Returning from Home preview lost the review page") {
+            dialogTexts(review).any { it.startsWith("Page 2 of ") }
+        }
+        pressPageButton("Previous page")
+        waitOnUi("Previous page did not return to the first review page") {
+            dialogTexts(review).any { it.startsWith("Page 1 of ") }
+        }
+        instrumentation.runOnMainSync {
+            assertTrue(review.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus())
+        }
+        injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        waitOnUi("Cancel did not restore Profile window focus and input focus to the $previewRow card") {
+            screen.activeReviewDialog == null && screen.hasWindowFocus() && screen.window.currentFocus === openingCard
+        }
+        assertEquals("Preview navigation and Cancel leave the saved profile and Undo intact", savedPrefs, layoutPrefsSnapshot())
     }
 
     @Test fun profileExportPreviewSeeOnHomeApplyInvalidFilesCatalogChangeUndoAndQuickSettings() {
