@@ -43,6 +43,12 @@ internal object JourneyTestSupport {
     val context: Context get() = instrumentation.targetContext
     val store: LayoutStore get() = LayoutStore(context)
 
+    fun openPhoneEditorSession(profile: ProfileScreen): ProfileScreen.PhoneEditorSession {
+        lateinit var session: Lazy<ProfileScreen.PhoneEditorSession>
+        instrumentation.runOnMainSync { session = profile.beginPhoneEditorSession() }
+        return session.value
+    }
+
     val HomeScreen.surface: HomeView
         get() = findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as HomeView
 

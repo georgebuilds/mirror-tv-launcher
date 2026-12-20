@@ -153,7 +153,7 @@ class ProfileScreen : Activity() {
         data class Import(
             val imported: ProfileImport,
             val fromEditor: Boolean = false,
-            val openingLayout: LayoutStore.State? = null,
+            val openingEditor: PhoneEditorBaseline? = null,
         ) : ReviewTarget
         data object Reset : ReviewTarget
         data class TvNameChange(val newTvName: String?) : ReviewTarget
@@ -180,8 +180,14 @@ class ProfileScreen : Activity() {
         val value: TextView?,
     )
 
-    /** [json] is the whole proposed profile, and [base] is the TV layout it was made from. */
-    private data class PhoneDraft(val base: HomeProfile, val json: String)
+    internal data class PhoneEditorBaseline(val layout: LayoutStore.State, val entries: List<EditorEntry>) {
+        fun matches(current: LayoutStore.State, catalog: List<EditorEntry>): Boolean =
+            layout.matchesLayout(current.activeSlot, current.identity) && entries == catalog
+    }
+
+    internal data class PhoneEditorSession(val baseline: PhoneEditorBaseline, val model: EditorModel)
+
+    private data class PhoneDraft(val baseline: PhoneEditorBaseline, val json: String)
 
     internal data class Proposal(
         val current: HomeProfile,
@@ -1812,12 +1818,8 @@ class ProfileScreen : Activity() {
     private fun launchLanTransferDialog(initialTab: String? = null) {
         if (isFinishing || isDestroyed || busy) return
         stopLanTransfer()
-        val carried = phoneDraft
-        // A draft made from another layout is reported to the phone once and then dropped.
-        if (carried != null && carried.base != currentProfile) phoneDraft = null
         val syncHandler = createProfileSyncLanHandler()
-        // All editors in this transfer session see the same starting snapshot, including on reload.
-        val openingLayout = lazy { store.state() }
+        val openingEditor = beginPhoneEditorSession()
         val dialog = LanTransferDialog(
             activity = this,
             appearance = currentProfile.appearance,
@@ -1825,12 +1827,12 @@ class ProfileScreen : Activity() {
             io = io,
             exportProfile = ::exportCurrentProfileBytes,
             parseProfile = { bytes -> LayoutProfile.read(ByteArrayInputStream(bytes)) },
-            editorModel = { editorModel(openingLayout.value.active, carried) },
+            editorModel = { openingEditor.value.model },
             onProfileReceived = { imported, fromEditor ->
                 lanTransferDialog = null
                 syncCoordinator.setPhoneEditorListening(false)
                 if (!isFinishing && !isDestroyed) {
-                    handleLanProfileReceived(imported, fromEditor, openingLayout.takeIf { it.isInitialized() }?.value)
+                    handleLanProfileReceived(imported, fromEditor, openingEditor.takeIf { it.isInitialized() }?.value?.baseline)
                 }
             },
             onClosed = { handoff ->
@@ -1969,9 +1971,9 @@ class ProfileScreen : Activity() {
     internal fun handleLanProfileReceived(
         imported: ProfileImport,
         fromEditor: Boolean = false,
-        openingLayout: LayoutStore.State? = null,
+        openingEditor: PhoneEditorBaseline? = null,
     ) {
-        val target = ReviewTarget.Import(imported, fromEditor, openingLayout.takeIf { fromEditor })
+        val target = ReviewTarget.Import(imported, fromEditor, openingEditor.takeIf { fromEditor })
         if (busy) {
             pendingLanImport = target
         } else {
@@ -2095,29 +2097,44 @@ class ProfileScreen : Activity() {
         return LayoutProfile.encode(profile.copy(order = profile.effectiveOrder(installed.map { it.key }, keys)))
     }
 
-    /** What the phone editor renders: the installed items, the current profile and the palettes. */
-    private fun editorModel(profile: HomeProfile, carried: PhoneDraft?): EditorModel {
-        val installed = installedTargets(profile)
-        return EditorModel(
-            entries = installed.map { target ->
-                EditorEntry(
-                    id = target.key,
-                    name = target.label,
-                    tvName = target.defaultLabel,
-                    kind = when {
-                        target.kind == TargetKind.TV_INPUT -> EditorEntryKind.INPUT
-                        target.isStandardApp -> EditorEntryKind.STANDARD
-                        else -> EditorEntryKind.APP
-                    },
-                    badge = target.inputBadge?.code,
-                )
+    /** One opening model per transfer, including reloads and phones joining the same session. */
+    internal fun beginPhoneEditorSession(): Lazy<PhoneEditorSession> {
+        val carried = phoneDraft
+        return lazy {
+            val layout = store.state()
+            val installed = installedTargets(layout.active)
+            val baseline = PhoneEditorBaseline(layout, editorEntries(installed))
+            val recoveredDraft = carried?.let {
+                if (it.baseline.matches(layout, baseline.entries)) {
+                    EditorCarried(it.json, tvChanged = false)
+                } else {
+                    runOnUiThread { if (phoneDraft === it) phoneDraft = null }
+                    EditorCarried(null, tvChanged = true)
+                }
+            }
+            PhoneEditorSession(
+                baseline,
+                EditorModel(
+                    entries = baseline.entries,
+                    baseJson = transferBytes(layout.active, installed).toString(Charsets.UTF_8),
+                    palettes = editorPalettes(),
+                    carried = recoveredDraft,
+                ),
+            )
+        }
+    }
+
+    private fun editorEntries(installed: List<Target>): List<EditorEntry> = installed.map { target ->
+        EditorEntry(
+            id = target.key,
+            name = target.label,
+            tvName = target.defaultLabel,
+            kind = when {
+                target.kind == TargetKind.TV_INPUT -> EditorEntryKind.INPUT
+                target.isStandardApp -> EditorEntryKind.STANDARD
+                else -> EditorEntryKind.APP
             },
-            baseJson = transferBytes(profile, installed).toString(Charsets.UTF_8),
-            palettes = editorPalettes(),
-            carried = carried?.let {
-                if (it.base == profile) EditorCarried(it.json, tvChanged = false)
-                else EditorCarried(null, tvChanged = true)
-            },
+            badge = target.inputBadge?.code,
         )
     }
 
@@ -2401,7 +2418,7 @@ class ProfileScreen : Activity() {
             proposedDocument = proposedDocument,
             phonePatch = phonePatch,
             phoneLayoutChanged = target is ReviewTarget.Import && target.fromEditor &&
-                target.openingLayout?.matchesLayout(state.activeSlot, state.identity) != true,
+                target.openingEditor?.matches(state, editorEntries(orderedBefore)) != true,
             currentTvName = currentId.tvName,
             unchangedSummary = if (target is ReviewTarget.TvNameChange) {
                 "This TV name change does not alter the current TV layout."
@@ -2426,6 +2443,7 @@ class ProfileScreen : Activity() {
         }
         status.setText(R.string.profile_idle_hint)
         val fromPhone = isFromPhone(target)
+        val openingEditor = (target as? ReviewTarget.Import)?.openingEditor
         val stagedTarget = target as? ReviewTarget.SyncStaged
         val connectTarget = target as? ReviewTarget.SyncConnect
         val hasConflicts = stagedTarget != null && stagedTarget.staged.conflicts.isNotEmpty()
@@ -2465,8 +2483,8 @@ class ProfileScreen : Activity() {
                 .setPositiveButton("Apply") { _, _ -> applySyncConnect(connectTarget, candidate) }
         } else {
             builder
-                .setNegativeButton("Cancel") { _, _ -> if (fromPhone) keepPhoneDraft(candidate) }
-                .setOnCancelListener { if (fromPhone) keepPhoneDraft(candidate) }
+                .setNegativeButton("Cancel") { _, _ -> openingEditor?.let { keepPhoneDraft(it, candidate) } }
+                .setOnCancelListener { openingEditor?.let { keepPhoneDraft(it, candidate) } }
                 .setNeutralButton("See on Home", null)
                 .setPositiveButton("Apply") { _, _ -> apply(target, candidate) }
         }
@@ -2498,9 +2516,9 @@ class ProfileScreen : Activity() {
     private fun isPhoneEdit(target: ReviewTarget.Import): Boolean =
         isFromPhone(target) && !target.imported.hasFleetFields
 
-    private fun keepPhoneDraft(candidate: Proposal) {
+    private fun keepPhoneDraft(baseline: PhoneEditorBaseline, candidate: Proposal) {
         // Keep the whole document the phone sent, fleet fields included, for the next editor session.
-        phoneDraft = PhoneDraft(candidate.current, LayoutProfile.encode(candidate.proposedDocument).toString(Charsets.UTF_8))
+        phoneDraft = PhoneDraft(baseline, LayoutProfile.encode(candidate.proposedDocument).toString(Charsets.UTF_8))
         focusedRowId = ROW_LAN_TRANSFER
         status.setText(R.string.profile_phone_edits_kept)
         decorateRows()
@@ -2580,8 +2598,8 @@ class ProfileScreen : Activity() {
         } else {
             when (target) {
                 is ReviewTarget.Import -> latest.phonePatch?.let {
-                    store.applyPatch(latest.current, it, expectedLayout = target.openingLayout)
-                } ?: store.applyDocument(latest.current, latest.proposedDocument, expectedLayout = target.openingLayout)
+                    store.applyPatch(latest.current, it, expectedLayout = target.openingEditor?.layout)
+                } ?: store.applyDocument(latest.current, latest.proposedDocument, expectedLayout = target.openingEditor?.layout)
                 ReviewTarget.Reset -> store.applyDocument(latest.current, FleetDocument())
                 is ReviewTarget.TvNameChange -> store.applyTvName(latest.current, latest.currentTvName, target.newTvName)
                 is ReviewTarget.SyncStaged -> syncCoordinator.applyStagedChoice(
