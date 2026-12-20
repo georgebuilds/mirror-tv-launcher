@@ -45,7 +45,7 @@ In unified v1 profiles, Mirror rejects any JSON object key whose case-insensitiv
 ```
 
 - **One-shot upgrade migration (`LegacyV3StorageMigrator`)**: When `profiles_v4` is absent and pre-launch `profiles_v3` or `profiles_v2` exists, `LayoutStore` migrates `active` and `undo` into unified v1 `FleetDocument` / `ProfilePatch` slots (including mapping legacy `spruce-night` / `warm-paper`, `labels` -> `items`, and `ambient` -> `screenRest`), persists `profiles_v4`, and leaves `tvName` and Keystore credentials intact.
-- **Phone editor sends (`FleetProfile.diff`, `LayoutStore.applyPatch`)**: A send from **Edit on your phone** without fleet fields is diffed against this TV's effective profile and stored like a couch edit, so it lands in the matched overlay (or `base`) with Profile Sync off and in `active.override` with Profile Sync on. Fleet files and file or `curl` uploads still replace the document.
+- **Phone editor sends (`FleetProfile.phoneEditPatch`, `LayoutStore.applyPatch`)**: A send from **Edit on your phone** (marked with `X-Mirror-Editor: 1`) without fleet fields is diffed against this TV's effective profile, keeping the stored order unless the phone moved something, and stored like a couch edit, so it lands in the matched overlay (or `base`) with Profile Sync off and in `active.override` with Profile Sync on. Fleet files and file or `curl` uploads still replace the document.
 - **Lossless export**: Exporting a profile folds any active override and encodes the complete canonical unified `"version": 1` `FleetDocument`.
 
 ## This TV identity (`DeviceIdentityPrefs`) and review provenance

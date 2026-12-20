@@ -289,6 +289,53 @@ class FleetProfileTest {
         assertEquals(before, FleetProfile.apply(after, FleetProfile.diff(after, before)))
     }
 
+    @Test fun anEditorShapedColourOnlySendDoesNotPinTheOrder() {
+        val office = DeviceIdentity("office", "lushan")
+        val doc = FleetDocument(
+            meta = ProfileMeta(name = "household"),
+            base = HomeProfile(),
+            devices = listOf(DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch(theme = HomeTheme.GLADE))),
+        )
+        val installed = listOf("pkg:com.example.a", "pkg:com.example.b", "pkg:com.example.c")
+        val current = FleetProfile.resolve(doc, office)
+        // The editor starts from the full effective order and sends all of it back.
+        val editorOrder = current.effectiveOrder(installed)
+        assertEquals(installed, editorOrder)
+        val lightOnly = ProfileImport(order = editorOrder, appearance = current.appearance.copy(colorMode = HomeColorMode.LIGHT))
+            .propose(current, installed)
+        assertTrue(FleetProfile.diff(current, lightOnly).keys.contains(ProfileKey.ORDER))
+        val patch = FleetProfile.phoneEditPatch(current, lightOnly, installed)
+        assertEquals(setOf(ProfileKey.COLOR_MODE), patch.keys)
+        // With Profile Sync on, the override holds only the colour, so later repo reorders still apply.
+        assertEquals(setOf(ProfileKey.COLOR_MODE), FleetProfile.prune(FleetProfile.merge(ProfilePatch.EMPTY, patch), current).keys)
+        assertEquals(emptyList(), FleetProfile.apply(current, patch).order)
+
+        // A real move from the phone still sends the order.
+        val moved = ProfileImport(order = editorOrder.reversed(), appearance = current.appearance).propose(current, installed)
+        assertEquals(setOf(ProfileKey.ORDER), FleetProfile.phoneEditPatch(current, moved, installed).keys)
+        assertEquals(editorOrder.reversed(), FleetProfile.apply(current, FleetProfile.phoneEditPatch(current, moved, installed)).order)
+    }
+
+    @Test fun aPhoneEditReviewHeaderSaysWhereTheEditIsStored() {
+        val office = DeviceIdentity("office", "lushan")
+        val doc = FleetDocument(
+            meta = ProfileMeta(name = "household"),
+            devices = listOf(DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch(theme = HomeTheme.GLADE))),
+        )
+        val synced = FleetProfile.reviewHeader(doc, doc, office)
+        assertEquals("Saved to: office overlay", synced.last())
+        assertEquals(synced, FleetProfile.phoneEditReviewHeader(doc, office, syncActive = false))
+        assertEquals(
+            synced.dropLast(1) + FleetProfile.SAVED_UNSYNCED_LABEL,
+            FleetProfile.phoneEditReviewHeader(doc, office, syncActive = true),
+        )
+        assertEquals(emptyList(), FleetProfile.phoneEditReviewHeader(FleetDocument(), office, syncActive = false))
+        assertEquals(
+            listOf(FleetProfile.SAVED_UNSYNCED_LABEL),
+            FleetProfile.phoneEditReviewHeader(FleetDocument(), office, syncActive = true),
+        )
+    }
+
     @Test fun aDiffFromThePhoneKeepsFleetFieldsWhetherFoldedOrKeptAsAnOverride() {
         val office = DeviceIdentity("office", "lushan")
         val officeOverlay = DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch(theme = HomeTheme.GLADE))

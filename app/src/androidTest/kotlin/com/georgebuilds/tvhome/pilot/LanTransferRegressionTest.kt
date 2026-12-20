@@ -90,6 +90,7 @@ class LanTransferRegressionTest {
         val downloadsLatch = CountDownLatch(2)
         val validationError = AtomicReference<String?>(null)
         val received = AtomicReference<ProfileImport?>(null)
+        val receivedFromEditor = AtomicReference<Boolean?>(null)
         val receivedLatch = CountDownLatch(1)
         val syncReceived = AtomicReference<PendingProfileSyncSave?>(null)
         val syncReceivedLatch = CountDownLatch(1)
@@ -110,7 +111,8 @@ class LanTransferRegressionTest {
             validationError.set(reason)
         }
 
-        override fun onProfileReceived(imported: ProfileImport) {
+        override fun onProfileReceived(imported: ProfileImport, fromEditor: Boolean) {
+            receivedFromEditor.set(fromEditor)
             received.set(imported)
             receivedLatch.countDown()
         }
@@ -358,6 +360,7 @@ class LanTransferRegressionTest {
             assertTrue(JSONObject(okPair.second).getBoolean("ok"))
             assertTrue(listener.receivedLatch.await(5, TimeUnit.SECONDS))
             val imported = checkNotNull(listener.received.get())
+            assertEquals("A file upload is never a phone edit", false, listener.receivedFromEditor.get())
             assertEquals(HomeTheme.HEARTH, imported.appearance?.theme)
             assertEquals(HomeColorMode.LIGHT, imported.appearance?.colorMode)
             assertEquals(HomeLayout.LIST, imported.appearance?.layout)
@@ -698,9 +701,15 @@ class LanTransferRegressionTest {
             )
             draft.put("screenRest", JSONObject().put("idleMinutes", 10).put("showClock", true).put("showPanels", false))
             draft.put("items", JSONObject().put("example.tv/example.tv.First", JSONObject().put("label", "Films")))
-            val (sendStatus, _) = httpPost("$base/profile.json", draft.toString(), "application/json")
+            val (sendStatus, _) = httpPost(
+                "$base/profile.json",
+                draft.toString(),
+                "application/json",
+                mapOf(LanTransferHttp.EDITOR_SEND_HEADER to "1"),
+            )
             assertEquals(200, sendStatus)
             assertTrue(listener.receivedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(true, listener.receivedFromEditor.get())
             val received = checkNotNull(listener.received.get())
             assertEquals("Films", received.items["example.tv/example.tv.First"]?.label)
             assertEquals(
@@ -882,6 +891,7 @@ class LanTransferRegressionTest {
             assertEquals(fleetDoc.meta, saved.meta)
             assertEquals(listOf("office", "den"), saved.devices.map { it.id })
             assertEquals(denOverlay, saved.devices[1])
+            assertNull("A colour-only phone edit must not pin the app order", saved.devices[0].set.order)
             assertEquals(HomeTheme.GLADE, store.active().appearance.theme)
 
             // A fleet file opened in the phone editor and then cancelled is kept whole.

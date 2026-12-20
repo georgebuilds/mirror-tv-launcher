@@ -59,6 +59,7 @@ async function startTv(overrides = {}) {
     syncDisconnectReply: { status: 200, body: { ok: true, state: 'disabled' } },
     keepalives: 0,
     sent: [],
+    sentFromEditor: [],
     unlocks: [],
     syncTests: [],
     syncSaves: [],
@@ -104,6 +105,7 @@ async function startTv(overrides = {}) {
       }
       if (route === `POST /t/${TOKEN}/profile.json`) {
         tv.sent.push(body);
+        tv.sentFromEditor.push(request.headers['x-mirror-editor'] === '1');
         if (tv.send.drop) return request.socket.destroy();
         return json(response, tv.send.status, tv.send.body);
       }
@@ -252,6 +254,7 @@ scenario('renames, moves, hides and adds, then sends the whole profile', {}, asy
   await page.sees('This page is finished. To edit again, choose Edit on your phone on the TV.');
 
   assert.equal(tv.sent.length, 1);
+  assert.deepEqual(tv.sentFromEditor, [true]);
   const sent = JSON.parse(tv.sent[0]);
   const base = tv.model.base;
   assert.equal(sent.version, 1);
@@ -468,6 +471,7 @@ scenario('still sends a profile file, then treats the editor as finished', {}, a
   await page.sees('Sent. Check your TV.');
   await page.sees('Profile received on the TV.');
   assert.deepEqual(tv.sent, ['{"version":1,"home":{"order":[]}}']);
+  assert.deepEqual(tv.sentFromEditor, [false]);
   assert.ok(!(await page.text()).includes('Save a copy'));
 });
 

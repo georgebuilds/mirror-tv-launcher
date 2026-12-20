@@ -162,6 +162,7 @@ object FleetProfile {
     const val MAX_OVERLAYS = 8
     const val MAX_META_LENGTH = 64
     const val MAX_SCHEMA_URL_LENGTH = 256
+    const val SAVED_UNSYNCED_LABEL = "Saved to: this TV only, as an unsynced change"
 
     private val DEVICE_ID_REGEX = Regex("[a-z][a-z0-9-]{0,31}")
     private val CREDENTIAL_KEYS = setOf(
@@ -402,6 +403,35 @@ object FleetProfile {
             screenRest = rest.takeUnless { it.isEmpty },
             schedule = after.schedule.takeIf { it != before.schedule },
         )
+    }
+
+    /**
+     * The patch for a send from the phone editor. The editor sends this TV's whole effective order
+     * back, so unless the phone actually moved something the stored order (often empty in a fleet
+     * file) is kept; otherwise a colour change alone would pin `ORDER` as an override.
+     */
+    fun phoneEditPatch(
+        current: HomeProfile,
+        sent: HomeProfile,
+        installedIds: List<String>,
+        keys: ResolvedKeys = ResolvedKeys.NONE,
+    ): ProfilePatch {
+        val target = if (current.changesOrder(sent, installedIds, keys)) {
+            sent
+        } else {
+            sent.copy(order = current.order, sections = current.sections)
+        }
+        return diff(current, target)
+    }
+
+    /**
+     * Review header for a phone edit, which leaves the stored document as it is. While Profile Sync is
+     * on the edit is kept on this TV as an unsynced change, so the save line says that instead of an overlay.
+     */
+    fun phoneEditReviewHeader(current: FleetDocument, identity: DeviceIdentity, syncActive: Boolean): List<String> {
+        val header = reviewHeader(current, current, identity)
+        if (!syncActive) return header
+        return header.dropLast(if (header.isEmpty()) 0 else 1) + SAVED_UNSYNCED_LABEL
     }
 
     private fun <T> diffField(before: T?, after: T?): FieldPatch<T> = when {

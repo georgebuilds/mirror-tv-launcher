@@ -2202,13 +2202,20 @@ class ProfileScreen : Activity() {
         when (target) {
             is ReviewTarget.Import -> {
                 proposedDocument = target.imported.proposeDocument(current, installedIds, keys)
-                proposed = FleetProfile.resolve(proposedDocument, currentId)
+                val sent = FleetProfile.resolve(proposedDocument, currentId)
                 if (isPhoneEdit(target)) {
                     // The editor shows this TV's resolved profile, so its send is an edit of this TV,
                     // not a new fleet file: keep `$schema`, `meta`, other TVs' overlays and the synced document.
-                    phonePatch = FleetProfile.diff(current, proposed)
-                    fleetHeader = FleetProfile.reviewHeader(currentDoc, currentDoc, currentId)
+                    val patch = FleetProfile.phoneEditPatch(current, sent, installedIds, keys)
+                    phonePatch = patch
+                    proposed = FleetProfile.apply(current, patch)
+                    fleetHeader = FleetProfile.phoneEditReviewHeader(
+                        currentDoc,
+                        currentId,
+                        syncActive = syncConfigStore.load().enabled,
+                    )
                 } else {
+                    proposed = sent
                     fleetHeader = FleetProfile.reviewHeader(currentDoc, proposedDocument, currentId)
                 }
                 if (proposedDocument.devices.isNotEmpty()) {

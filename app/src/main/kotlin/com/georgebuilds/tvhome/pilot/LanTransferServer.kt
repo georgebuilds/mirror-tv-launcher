@@ -109,7 +109,8 @@ internal class LanTransferServer(
         /** Another phone loaded the editor; [count] is how many have. */
         fun onEditorsChanged(count: Int)
         fun onValidationError(reason: String)
-        fun onProfileReceived(imported: ProfileImport)
+        /** [fromEditor] is true when the phone editor's **Review & send** posted it, not a file or `curl`. */
+        fun onProfileReceived(imported: ProfileImport, fromEditor: Boolean)
         fun onProfileSyncReceived(pending: PendingProfileSyncSave) {
             pending.wipe()
         }
@@ -303,7 +304,7 @@ internal class LanTransferServer(
                     }
                     when (val body = LanTransferHttp.readBody(input, action.framing, action.contentLength, LanTransferHttp.MAX_PROFILE_BODY_BYTES)) {
                         is BodyReadResult.Error -> writeResponse(socket, output, body.response)
-                        is BodyReadResult.Ok -> handleProfileUpload(socket, output, body.bytes)
+                        is BodyReadResult.Ok -> handleProfileUpload(socket, output, body.bytes, action.fromEditor)
                     }
                 }
                 is RouteAction.ReadProfileSyncBody -> {
@@ -510,7 +511,12 @@ internal class LanTransferServer(
         }
     }
 
-    private fun handleProfileUpload(socket: Socket, output: java.io.OutputStream, body: ByteArray) {
+    private fun handleProfileUpload(
+        socket: Socket,
+        output: java.io.OutputStream,
+        body: ByteArray,
+        fromEditor: Boolean,
+    ) {
         val imported = try {
             parseProfile(body)
         } catch (error: Exception) {
@@ -556,7 +562,7 @@ internal class LanTransferServer(
         } finally {
             closed = true
             workers.shutdown()
-            listener.onProfileReceived(imported)
+            listener.onProfileReceived(imported, fromEditor)
         }
     }
 

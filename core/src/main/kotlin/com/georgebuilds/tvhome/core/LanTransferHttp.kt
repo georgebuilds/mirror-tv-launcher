@@ -43,7 +43,13 @@ sealed interface RouteAction {
     data object SendEditorModel : RouteAction
     data object SendProfileSyncState : RouteAction
     data class ReadUnlockBody(val framing: BodyFraming, val contentLength: Int, val expectContinue: Boolean) : RouteAction
-    data class ReadProfileBody(val framing: BodyFraming, val contentLength: Int, val expectContinue: Boolean) : RouteAction
+    /** [fromEditor] is true only for a token-route send that carries [LanTransferHttp.EDITOR_SEND_HEADER]. */
+    data class ReadProfileBody(
+        val framing: BodyFraming,
+        val contentLength: Int,
+        val expectContinue: Boolean,
+        val fromEditor: Boolean = false,
+    ) : RouteAction
     data class ReadProfileSyncBody(
         val action: ProfileSyncPostAction,
         val framing: BodyFraming,
@@ -72,6 +78,12 @@ object LanTransferHttp {
     const val MAX_HEADER_COUNT = 32
     const val MAX_UNLOCK_BODY_BYTES = 64
     const val MAX_PROFILE_BODY_BYTES = LanTransferSession.MAX_BODY_BYTES
+
+    /**
+     * Set by the phone editor's **Review & send**, so the TV can tell an edit of this TV from a
+     * file or `curl` upload, which always replaces the profile.
+     */
+    const val EDITOR_SEND_HEADER = "X-Mirror-Editor"
     const val MAX_PROFILE_SYNC_BODY_BYTES = 8 * 1024
     const val MAX_THUMBNAIL_BODY_BYTES = ThumbnailRules.MAX_BYTES
 
@@ -392,8 +404,9 @@ object LanTransferHttp {
         val auth = session.verifyToken(token, nowMs)
         if (auth != AuthResult.OK) return authFailureResponse(auth, session)
         if (head.method == "GET") return RouteAction.ExportProfile
+        val fromEditor = head.headers[EDITOR_SEND_HEADER.lowercase(Locale.US)] == "1"
         return parseBodyFraming(head.headers, MAX_PROFILE_BODY_BYTES) { framing, length, expect ->
-            RouteAction.ReadProfileBody(framing, length, expect)
+            RouteAction.ReadProfileBody(framing, length, expect, fromEditor)
         }
     }
 
