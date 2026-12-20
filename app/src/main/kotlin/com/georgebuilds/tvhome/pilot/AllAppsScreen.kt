@@ -26,10 +26,7 @@ import com.georgebuilds.tvhome.core.AllAppsFocus
 import com.georgebuilds.tvhome.core.AllAppsNavigation
 import com.georgebuilds.tvhome.core.AppKind
 import com.georgebuilds.tvhome.core.FocusAnchor
-import com.georgebuilds.tvhome.core.HomeDirection
-import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.ResolvedKeys
-import com.georgebuilds.tvhome.core.SessionUndo
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
@@ -72,12 +69,8 @@ class AllAppsScreen : Activity() {
     private lateinit var listContainer: LinearLayout
     private lateinit var counterView: TextView
 
-    private var currentProfile = HomeProfile()
-    private var currentUndo: HomeProfile? = null
-    private var sessionStart: HomeProfile? = null
-    private var sessionStartSlot: LayoutStore.StoredSlot? = null
-    private var sessionUndo: HomeProfile? = null
-    private var sessionUndoEntry: LayoutStore.UndoEntry? = null
+    private val undoSession = SessionUndoTracker()
+    private val currentProfile get() = undoSession.current.active
     private var apps = emptyList<Target>()
     /** How the profile's keys, including `pkg:` targets, map onto [apps]. Only the catalog matters. */
     private var appKeys = ResolvedKeys.NONE
@@ -268,17 +261,6 @@ class AllAppsScreen : Activity() {
         super.onDestroy()
     }
 
-    private fun syncSession(state: LayoutStore.State) {
-        if (sessionStart == null || state.active != currentProfile || state.undo != currentUndo) {
-            sessionStart = state.active
-            sessionStartSlot = state.activeSlot
-            sessionUndo = state.undo
-            sessionUndoEntry = state.undoEntry
-        }
-        currentProfile = state.active
-        currentUndo = state.undo
-    }
-
     internal fun refresh() {
         pending?.cancel(true)
         val request = ++generation
@@ -290,7 +272,7 @@ class AllAppsScreen : Activity() {
             runOnUiThread {
                 if (request != generation || !resumed || busy || isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess { payload ->
-                    syncSession(payload.state)
+                    undoSession.observe(payload.state)
                     inputCount = payload.catalog.inputs.size
                     appCount = payload.catalog.apps.size
                     apps = payload.catalog.allAppsOrder
@@ -873,13 +855,7 @@ class AllAppsScreen : Activity() {
             }
             return true
         }
-        val direction = when (code) {
-            KeyEvent.KEYCODE_DPAD_LEFT -> HomeDirection.LEFT
-            KeyEvent.KEYCODE_DPAD_RIGHT -> HomeDirection.RIGHT
-            KeyEvent.KEYCODE_DPAD_UP -> HomeDirection.UP
-            KeyEvent.KEYCODE_DPAD_DOWN -> HomeDirection.DOWN
-            else -> null
-        }
+        val direction = homeDpadDirection(code)
         if (direction == null) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN && !busy) {
             val current = focus ?: return true
@@ -930,26 +906,18 @@ class AllAppsScreen : Activity() {
     private fun toggleVisibility(app: Target) {
         if (busy) return
         val expected = currentProfile
-        val start = sessionStart ?: expected
-        val startSlot = sessionStartSlot
         val nextProfile = expected.toggleVisibility(
             id = app.key,
             defaultHidden = expected.isDefaultHidden(app),
             keys = appKeys,
         )
-        val undoTarget = SessionUndo.undoTarget(start, sessionUndo, nextProfile)
-        val returningToStart = nextProfile == start && startSlot != null
-        val undoEntry = when {
-            nextProfile == start -> sessionUndoEntry
-            startSlot != null -> LayoutStore.UndoEntry(startSlot)
-            else -> undoTarget?.let { LayoutStore.UndoEntry(LayoutStore.StoredSlot(com.georgebuilds.tvhome.core.FleetDocument(base = it))) }
-        }
+        val (restoreSlot, undoEntry) = undoSession.planEdit(nextProfile)
         val nowHidden = !nextProfile.isOnHome(app, appKeys)
         busy = true
         io.execute {
             val result = runCatching {
-                val saveResult = if (returningToStart && startSlot != null) {
-                    store.saveSlot(expected, startSlot, sessionUndoEntry)
+                val saveResult = if (restoreSlot != null) {
+                    store.saveSlot(expected, restoreSlot, undoEntry)
                 } else {
                     store.saveVisibilityWithUndo(expected, nextProfile.hidden, nextProfile.shown, undoEntry)
                 }
@@ -961,9 +929,8 @@ class AllAppsScreen : Activity() {
                 result.onSuccess { (saveResult, latest) ->
                     when (saveResult) {
                         LayoutStore.Result.SAVED -> {
-                            currentProfile = latest.active
-                            currentUndo = latest.undo
-                            appKeys = currentProfile.resolvedKeys(apps, sessionStart?.allKeys.orEmpty())
+                            undoSession.recordSave(latest)
+                            appKeys = currentProfile.resolvedKeys(apps, undoSession.startingKeys)
                             updateSummary()
                             decorateRows()
                             hasAnnouncement = true
@@ -973,12 +940,7 @@ class AllAppsScreen : Activity() {
                             )
                         }
                         LayoutStore.Result.CHANGED -> {
-                            sessionStart = latest.active
-                            sessionStartSlot = latest.activeSlot
-                            sessionUndo = latest.undo
-                            sessionUndoEntry = latest.undoEntry
-                            currentProfile = latest.active
-                            currentUndo = latest.undo
+                            undoSession.reset(latest)
                             appKeys = currentProfile.resolvedKeys(apps)
                             renderAll()
                             hasAnnouncement = true
