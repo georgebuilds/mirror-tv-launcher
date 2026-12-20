@@ -722,12 +722,17 @@ internal class LayoutStore(
         expected: HomeProfile,
         expectedTvName: String?,
         newTvName: String?,
+        expectedSlot: StoredSlot? = null,
+        expectedIdentity: DeviceIdentity? = null,
     ): Result = transaction {
         require(newTvName == null || FleetProfile.isValidDeviceId(newTvName)) { "Invalid device tvName." }
         val current = read()
         val identity = identityPrefs.identity()
         val currentEffective = current.active.effective(identity)
-        if (expected != currentEffective || expectedTvName != identity.tvName) {
+        if (expected != currentEffective || expectedTvName != identity.tvName ||
+            (expectedSlot != null && current.active != expectedSlot) ||
+            (expectedIdentity != null && identity != expectedIdentity)
+        ) {
             return@transaction Result.CHANGED
         }
         if (newTvName == expectedTvName) {

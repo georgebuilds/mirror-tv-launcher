@@ -29,6 +29,7 @@ internal class ProfileReviewDialogs(
         description: (Int) -> String,
         fromPhone: Boolean,
         inlineHomePreview: Boolean,
+        onDismiss: () -> Unit = {},
         seeOnHome: () -> Unit,
     ) {
         builder.setView(reviewBody(pageCount, description, fromPhone, inlineHomePreview, seeOnHome))
@@ -37,10 +38,13 @@ internal class ProfileReviewDialogs(
         reviewDialog = dialog
         setPreviewOpen(true)
         dialog.setOnDismissListener {
-            reviewDialog = null
-            inlineSeeOnHomeButton = null
-            setPreviewOpen(false)
-            restoreMenuFocus()
+            if (reviewDialog === dialog) {
+                reviewDialog = null
+                inlineSeeOnHomeButton = null
+                setPreviewOpen(false)
+                restoreMenuFocus()
+            }
+            onDismiss()
         }
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
