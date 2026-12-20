@@ -149,8 +149,8 @@ def profile_case(name, predicate):
     return state
 
 
-def profiles_menu(columns=3):
-    tv.seek_home_tile("Layout profile", columns=columns)
+def profiles_menu(columns=3, home_label="Layout profile"):
+    tv.seek_home_tile(home_label, columns=columns)
     tv.press("KEYCODE_DPAD_CENTER")
     profile_case("profile-menu", lambda s: s["selected"] == ["Theme"])
 

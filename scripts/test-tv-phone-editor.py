@@ -164,7 +164,7 @@ def stale_draft_after_sync():
                 input=json.dumps(seed), text=True, check=True, timeout=30,
             )
             layout.restart()
-            layout.profiles_menu()
+            layout.profiles_menu(home_label="Layout profile, Update waiting")
             layout.choose("Review update")
             layout.profile_case("phone-sync-first-preview", lambda s: "Preview layout" in s["visible"])
             layout.applies()
@@ -193,9 +193,9 @@ def stale_draft_after_sync():
             layout.restart()
             undo_and_check(synced)
         finally:
-            tv.adb("reverse", "--remove", f"tcp:{port}")
             server.shutdown()
             worker.join(timeout=5)
+            tv.adb("reverse", "--remove", f"tcp:{port}")
 
 
 def run_journey(flavor):
