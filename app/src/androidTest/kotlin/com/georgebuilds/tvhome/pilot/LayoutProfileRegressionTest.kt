@@ -13,6 +13,7 @@ import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
 import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.AppKind
+import com.georgebuilds.tvhome.core.AppearanceSchedule
 import com.georgebuilds.tvhome.core.CANONICAL_PROFILE_VERSION
 import com.georgebuilds.tvhome.core.DeviceIdentity
 import com.georgebuilds.tvhome.core.DeviceMatch
@@ -40,9 +41,12 @@ import com.georgebuilds.tvhome.core.NewAppsPolicy
 import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.PanelTemplate
 import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.ProfileKey
 import com.georgebuilds.tvhome.core.ProfileMeta
 import com.georgebuilds.tvhome.core.ProfilePatch
 import com.georgebuilds.tvhome.core.RailPosition
+import com.georgebuilds.tvhome.core.SchedulePatch
+import com.georgebuilds.tvhome.core.ScheduleWindow
 import com.georgebuilds.tvhome.core.ScreenRestPatch
 import com.georgebuilds.tvhome.core.ShownAppsDiff
 import com.georgebuilds.tvhome.core.ThumbnailFit
@@ -64,6 +68,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.time.ZonedDateTime
 import java.util.UUID
 import kotlin.math.pow
 
@@ -1534,6 +1539,7 @@ class LayoutProfileRegressionTest {
 
     private fun withIsolatedFleetStore(
         codename: String = "lushan",
+        syncActive: (() -> Boolean)? = null,
         test: (LayoutStore, DeviceIdentityPrefs, android.content.SharedPreferences, android.content.SharedPreferences) -> Unit,
     ) {
         val layoutName = "test-layout-" + UUID.randomUUID()
@@ -1547,10 +1553,92 @@ class LayoutProfileRegressionTest {
         }
         try {
             val identityPrefs = DeviceIdentityPrefs(scoped) { codename }
-            test(LayoutStore(scoped, identityPrefs), identityPrefs, layoutPrefs, setupPrefs)
+            val store = if (syncActive == null) LayoutStore(scoped, identityPrefs) else LayoutStore(scoped, identityPrefs, syncActive)
+            test(store, identityPrefs, layoutPrefs, setupPrefs)
         } finally {
             context.deleteSharedPreferences(layoutName)
             context.deleteSharedPreferences(setupName)
+        }
+    }
+
+    @Test fun aPhoneEditPatchKeepsFleetFieldsAndTheSyncedDocument() {
+        val officeOverlay = DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch(theme = HomeTheme.GLADE))
+        val denOverlay = DeviceOverlay("den", DeviceMatch(tvName = "den"), ProfilePatch(layout = HomeLayout.LIST))
+        val explicitStyle = HomeAppearance(
+            font = HomeFont.SYSTEM,
+            tiles = TileAppearance(TileCornerRadius.ROUNDED, TileShadow.NONE),
+        )
+        val evening = ScheduleWindow(
+            id = "evening", fromMinutes = 20 * 60, toMinutes = 22 * 60, set = SchedulePatch(theme = HomeTheme.HEARTH),
+        )
+        val doc = FleetDocument(
+            schemaUrl = "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json",
+            meta = ProfileMeta(name = "household", revision = "2026-12-18.1"),
+            base = HomeProfile(
+                order = listOf("pkg:example.first", "pkg:example.second"),
+                appearance = explicitStyle,
+                schedule = listOf(evening),
+            ),
+            devices = listOf(officeOverlay, denOverlay),
+        )
+        for (syncOn in listOf(false, true)) {
+            withIsolatedFleetStore(syncActive = { syncOn }) { store, identityPrefs, layoutPrefs, _ ->
+                assertTrue(identityPrefs.setTvName("office"))
+                assertEquals(LayoutStore.Result.SAVED, store.applyDocument(store.active(), doc))
+                val shown = store.active()
+                assertEquals(explicitStyle.copy(theme = HomeTheme.GLADE), shown.appearance)
+                val editorJson = LayoutProfile.document(
+                    shown.copy(
+                        order = listOf("pkg:example.second", "pkg:example.first"),
+                        appearance = HomeAppearance(theme = HomeTheme.GLADE, colorMode = HomeColorMode.LIGHT),
+                    ),
+                )
+                val editorAppearance = editorJson.getJSONObject("appearance")
+                assertFalse(editorAppearance.has("font"))
+                assertFalse(editorAppearance.has("tiles"))
+                val sent = LayoutProfile.read(editorJson.toString().byteInputStream()).toFleetDocument().base
+                val patch = FleetProfile.phoneEditPatch(shown, sent, shown.order)
+                assertEquals(LayoutStore.Result.SAVED, store.applyPatch(shown, patch))
+                assertEquals("sync=$syncOn", sent, store.active())
+                val rendered = AppearanceSchedule.evaluate(sent, ZonedDateTime.parse("2026-12-19T21:00:00Z"))
+                    .appearance(store.active().appearance)
+                assertEquals(HomeTheme.HEARTH, rendered.theme)
+                assertEquals(HomeFont.LITERATA, rendered.effectiveFont)
+                assertEquals(TileCornerRadius.SOFT, rendered.effectiveCorners)
+                assertEquals(TileShadow.SUBTLE, rendered.effectiveShadow)
+                val slot = store.state().activeSlot
+                val persisted = JSONObject(requireNotNull(layoutPrefs.getString(LayoutStore.PROFILE_V4, null)))
+                    .getJSONObject("active")
+                val savedPatch = if (syncOn) {
+                    persisted.getJSONObject("override")
+                } else {
+                    persisted.getJSONObject("document").getJSONArray("devices").getJSONObject(0).getJSONObject("set")
+                }
+                val savedAppearance = savedPatch.getJSONObject("appearance")
+                val savedTiles = savedAppearance.getJSONObject("tiles")
+                assertTrue(savedAppearance.has("font") && savedAppearance.isNull("font"))
+                assertTrue(savedTiles.has("radius") && savedTiles.isNull("radius"))
+                assertTrue(savedTiles.has("shadow") && savedTiles.isNull("shadow"))
+                if (syncOn) {
+                    assertEquals("The synced document must stay as Git has it.", doc, slot.document)
+                    assertEquals(
+                        setOf(ProfileKey.ORDER, ProfileKey.COLOR_MODE, ProfileKey.FONT, ProfileKey.TILE_RADIUS, ProfileKey.TILE_SHADOW),
+                        slot.override.keys,
+                    )
+                } else {
+                    assertTrue(slot.override.isEmpty)
+                    assertEquals(doc.schemaUrl, slot.document.schemaUrl)
+                    assertEquals(doc.meta, slot.document.meta)
+                    assertEquals(doc.base, slot.document.base)
+                    assertEquals(denOverlay, slot.document.devices.single { it.id == "den" })
+                    assertEquals(HomeTheme.GLADE, slot.document.devices.single { it.id == "office" }.set.theme)
+                }
+                assertEquals(LayoutStore.Result.CHANGED, store.applyPatch(shown, patch))
+                assertEquals(LayoutStore.Result.SAVED, store.applyPatch(sent, ProfilePatch.EMPTY))
+                assertTrue(store.undo())
+                assertEquals(LayoutStore.StoredSlot(doc), store.state().activeSlot)
+                assertEquals(shown, store.active())
+            }
         }
     }
 

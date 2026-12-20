@@ -162,6 +162,7 @@ object FleetProfile {
     const val MAX_OVERLAYS = 8
     const val MAX_META_LENGTH = 64
     const val MAX_SCHEMA_URL_LENGTH = 256
+    const val SAVED_UNSYNCED_LABEL = "Saved to: this TV only, as an unsynced change"
 
     private val DEVICE_ID_REGEX = Regex("[a-z][a-z0-9-]{0,31}")
     private val CREDENTIAL_KEYS = setOf(
@@ -348,6 +349,95 @@ object FleetProfile {
             screenRest = mergedScreenRest,
             schedule = delta.schedule ?: base.schedule,
         )
+    }
+
+    /**
+     * The smallest patch that turns [before] into [after], so that `apply(before, diff(before, after))`
+     * equals [after]. The phone editor sends a whole resolved profile for this TV; diffing it against
+     * the profile the TV shows turns it back into an edit of this TV that leaves fleet fields alone.
+     */
+    fun diff(before: HomeProfile, after: HomeProfile): ProfilePatch {
+        val layoutChanged = before.order != after.order || before.sections != after.sections
+        val itemKeys = LinkedHashSet(before.items.keys).apply { addAll(after.items.keys) }
+        val items = buildMap {
+            for (key in itemKeys) {
+                val prior = before.items[key]
+                val next = after.items[key]
+                if (prior == next) continue
+                put(
+                    key,
+                    ItemPatch(
+                        label = diffField(prior?.label, next?.label),
+                        thumbnail = diffField(prior?.thumbnail, next?.thumbnail),
+                        showLabel = diffField(prior?.showLabel, next?.showLabel),
+                    ),
+                )
+            }
+        }
+        val a = before.appearance
+        val b = after.appearance
+        val rest = ScreenRestPatch(
+            idleMinutes = after.screenRest.idleMinutes.takeIf { it != before.screenRest.idleMinutes },
+            showClock = after.screenRest.showClock.takeIf { it != before.screenRest.showClock },
+            showPanels = after.screenRest.showPanels.takeIf { it != before.screenRest.showPanels },
+        )
+        return ProfilePatch(
+            order = after.order.takeIf { layoutChanged && after.sections.isEmpty() },
+            sections = after.sections.takeIf { layoutChanged && it.isNotEmpty() },
+            startFocus = diffField(before.startFocus, after.startFocus),
+            header = HomeHeaderPatch.diff(before.header, after.header),
+            hidden = after.hidden.takeIf { it != before.hidden },
+            shown = after.shown.takeIf { it != before.shown },
+            newApps = after.newApps.takeIf { it != before.newApps },
+            items = items.takeIf { it.isNotEmpty() },
+            theme = b.theme.takeIf { it != a.theme },
+            colorMode = b.colorMode.takeIf { it != a.colorMode },
+            layout = b.layout.takeIf { it != a.layout },
+            railPosition = b.railPosition.takeIf { it != a.railPosition },
+            panelPlacement = b.panelPlacement.takeIf { it != a.panelPlacement },
+            font = b.font.takeIf { it != a.font },
+            tileRadius = b.tiles.radius.takeIf { it != a.tiles.radius },
+            tileShadow = b.tiles.shadow.takeIf { it != a.tiles.shadow },
+            tileLabels = b.tiles.showLabels.takeIf { it != a.tiles.showLabels },
+            panels = after.panels.takeIf { it != before.panels },
+            screenRest = rest.takeUnless { it.isEmpty },
+            schedule = after.schedule.takeIf { it != before.schedule },
+        )
+    }
+
+    /**
+     * The patch for a send from the phone editor. The editor sends this TV's whole effective order
+     * back, so unless the phone actually moved something the stored order (often empty in a fleet
+     * file) is kept; otherwise a colour change alone would pin `ORDER` as an override.
+     */
+    fun phoneEditPatch(
+        current: HomeProfile,
+        sent: HomeProfile,
+        installedIds: List<String>,
+        keys: ResolvedKeys = ResolvedKeys.NONE,
+    ): ProfilePatch {
+        val target = if (current.changesOrder(sent, installedIds, keys)) {
+            sent
+        } else {
+            sent.copy(order = current.order, sections = current.sections)
+        }
+        return diff(current, target)
+    }
+
+    /**
+     * Review header for a phone edit, which leaves the stored document as it is. While Profile Sync is
+     * on the edit is kept on this TV as an unsynced change, so the save line says that instead of an overlay.
+     */
+    fun phoneEditReviewHeader(current: FleetDocument, identity: DeviceIdentity, syncActive: Boolean): List<String> {
+        val header = reviewHeader(current, current, identity)
+        if (!syncActive) return header
+        return header.dropLast(if (header.isEmpty()) 0 else 1) + SAVED_UNSYNCED_LABEL
+    }
+
+    private fun <T> diffField(before: T?, after: T?): FieldPatch<T> = when {
+        before == after -> FieldPatch.Inherit
+        after == null -> FieldPatch.Clear
+        else -> FieldPatch.Set(after)
     }
 
     /**

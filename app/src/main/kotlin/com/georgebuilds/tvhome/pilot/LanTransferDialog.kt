@@ -35,7 +35,7 @@ internal class LanTransferDialog(
     private val exportProfile: () -> ByteArray,
     private val parseProfile: (ByteArray) -> ProfileImport,
     private val editorModel: () -> EditorModel,
-    /** [fromEditor] is true when the phone editor was loaded in the session that received it. */
+    /** [fromEditor] is true when the phone editor's **Review & send** posted it, not a file or `curl` upload. */
     private val onProfileReceived: (imported: ProfileImport, fromEditor: Boolean) -> Unit,
     private val onClosed: (handoff: Boolean) -> Unit,
     private val initialTab: String? = null,
@@ -150,7 +150,7 @@ internal class LanTransferDialog(
         if (dialog.isShowing) dialog.dismiss()
     }
 
-    private fun dismissForHandoff(imported: ProfileImport) {
+    private fun dismissForHandoff(imported: ProfileImport, fromEditor: Boolean) {
         if (dismissed) return
         handoff = true
         dismissed = true
@@ -158,7 +158,7 @@ internal class LanTransferDialog(
         sessionGen++
         activeServer = null
         if (dialog.isShowing) dialog.dismiss()
-        onProfileReceived(imported, editors > 0)
+        onProfileReceived(imported, fromEditor)
     }
 
     private fun dismissForSyncHandoff(pending: PendingProfileSyncSave) {
@@ -414,10 +414,10 @@ internal class LanTransferDialog(
                         }
                     }
 
-                    override fun onProfileReceived(imported: ProfileImport) {
+                    override fun onProfileReceived(imported: ProfileImport, fromEditor: Boolean) {
                         activity.runOnUiThread {
                             if (dismissed || serverRef !== activeServer) return@runOnUiThread
-                            dismissForHandoff(imported)
+                            dismissForHandoff(imported, fromEditor)
                         }
                     }
 

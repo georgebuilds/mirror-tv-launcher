@@ -361,6 +361,31 @@ class LanTransferHttpTest {
         assertEquals(BodyFraming.CONTENT_LENGTH, postTokenOk.framing)
         assertEquals(25, postTokenOk.contentLength)
         assertFalse(postTokenOk.expectContinue)
+        // Only the editor's own send is an edit of this TV; files and curl replace the profile.
+        assertFalse(postTokenOk.fromEditor)
+        assertFalse(postCodeOk.fromEditor)
+        fun profilePost(target: String, extra: Map<String, String>) = assertIs<RouteAction.ReadProfileBody>(
+            LanTransferHttp.evaluateHead(
+                HttpRequestHead(
+                    "POST",
+                    target,
+                    "HTTP/1.1",
+                    mapOf("host" to host, "content-type" to "application/json", "content-length" to "25") + extra,
+                ),
+                host,
+                session,
+                tokens,
+                1_000L,
+            ),
+        )
+        assertTrue(profilePost("/t/${creds.token}/profile.json", mapOf("x-mirror-editor" to "1")).fromEditor)
+        assertFalse(profilePost("/t/${creds.token}/profile.json", mapOf("x-mirror-editor" to "yes")).fromEditor)
+        assertFalse(
+            profilePost(
+                "/profile.json",
+                mapOf("x-mirror-code" to creds.formattedCode, "x-mirror-editor" to "1"),
+            ).fromEditor,
+        )
 
         // Framing errors: invalid Content-Length, negative, oversized (413), bad Transfer-Encoding, missing both (411).
         val baseHeaders = mapOf(

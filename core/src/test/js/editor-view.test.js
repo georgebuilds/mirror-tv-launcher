@@ -59,6 +59,7 @@ async function startTv(overrides = {}) {
     syncDisconnectReply: { status: 200, body: { ok: true, state: 'disabled' } },
     keepalives: 0,
     sent: [],
+    sentFromEditor: [],
     unlocks: [],
     syncTests: [],
     syncSaves: [],
@@ -104,6 +105,7 @@ async function startTv(overrides = {}) {
       }
       if (route === `POST /t/${TOKEN}/profile.json`) {
         tv.sent.push(body);
+        tv.sentFromEditor.push(request.headers['x-mirror-editor'] === '1');
         if (tv.send.drop) return request.socket.destroy();
         return json(response, tv.send.status, tv.send.body);
       }
@@ -252,6 +254,7 @@ scenario('renames, moves, hides and adds, then sends the whole profile', {}, asy
   await page.sees('This page is finished. To edit again, choose Edit on your phone on the TV.');
 
   assert.equal(tv.sent.length, 1);
+  assert.deepEqual(tv.sentFromEditor, [true]);
   const sent = JSON.parse(tv.sent[0]);
   const base = tv.model.base;
   assert.equal(sent.version, 1);
@@ -468,6 +471,7 @@ scenario('still sends a profile file, then treats the editor as finished', {}, a
   await page.sees('Sent. Check your TV.');
   await page.sees('Profile received on the TV.');
   assert.deepEqual(tv.sent, ['{"version":1,"home":{"order":[]}}']);
+  assert.deepEqual(tv.sentFromEditor, [false]);
   assert.ok(!(await page.text()).includes('Save a copy'));
 });
 
@@ -634,6 +638,26 @@ scenario('restyles the page and the rough preview as the look is chosen, and sen
       },
     },
   );
+});
+
+scenario('sends theme resets as omitted styles and keeps the TV schedule', {}, async (page, tv) => {
+  const appearance = { theme: 'hearth', layout: 'grid', colorMode: 'dark', railPosition: 'left' };
+  const schedule = [{ id: 'evening', from: '20:00', to: '22:00', set: { theme: 'glade' } }];
+  tv.model.base = {
+    ...tv.model.base,
+    appearance: { ...appearance, font: 'system', tiles: { radius: 'rounded', shadow: 'none' } },
+    schedule,
+  };
+  await reload(page, tv);
+  await page.tap('tab:look');
+  await page.tap('font:theme-default');
+  await page.tap('tileRadius:theme-default');
+  await page.tap('tileShadow:theme-default');
+  await page.tap('review');
+  await page.tap('send');
+  await page.sees('Sent. Check your TV.');
+  assert.deepEqual(tv.sentFromEditor, [true]);
+  assert.deepEqual(JSON.parse(tv.sent[0]), { ...tv.model.base, appearance, schedule });
 });
 
 scenario('offers the panel position only when the profile has panels', {}, async (page, tv) => {
@@ -1269,7 +1293,7 @@ scenario('shows saved token metadata, Copy as overlay snippet, Sync now, and Dis
     intervalMinutes: 15,
     source: { kind: 'github', owner: 'georgebuilds', repo: 'home-config', ref: 'main', path: 'fleet.json' },
     credential: { state: 'stored', kind: 'github_fine_grained', savedAt: Date.UTC(2026, 11, 18, 12, 0, 0), protection: 'hardware' },
-    status: { state: 'up_to_date', at: Date.UTC(2026, 11, 18, 12, 5, 0), lastSuccessAt: Date.UTC(2026, 11, 18, 12, 5, 0), fingerprintShort: '3fa2c1d', error: null },
+    status: { state: 'up_to_date', at: Date.UTC(2026, 11, 18, 12, 5, 0), lastSuccessAt: Date.UTC(2026, 11, 18, 12, 5, 0), fingerprintShort: '1b031ca', error: null },
     thisTv: { tvName: 'office', deviceCodename: 'lushan', matchedOverlay: 'office' },
     unsyncedKeys: ['Theme'],
     overlaySnippet: '{"id":"office","match":{"tvName":"office"},"set":{"theme":"hearth"}}',
@@ -1288,9 +1312,11 @@ scenario('shows saved token metadata, Copy as overlay snippet, Sync now, and Dis
   await page.sees('Overlay snippet copied.');
 
   // Sync now triggers POST /profile-sync/now and keeps session open.
+  tv.syncState.status.fingerprintShort = '3fa2c1d';
   await page.tap('sync-now');
   await until(() => tv.syncNows === 1, 'sync now request');
-  await page.sees('Up to date · blob 3fa2c1d');
+  // Wait for the status refresh to render the new controls before interacting with them.
+  await page.waitFor("document.querySelectorAll('.sync-card .sync-meta')[1]?.textContent === 'Up to date · blob 3fa2c1d'");
 
   // Disconnect opens keep/discard confirmation when unsynced keys exist and stays non-terminal.
   await page.tap('sync-disconnect');

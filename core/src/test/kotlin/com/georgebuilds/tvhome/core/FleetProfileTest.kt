@@ -231,6 +231,143 @@ class FleetProfileTest {
         assertNull(flatAgain.startFocus)
     }
 
+    @Test fun diffRoundTripsEveryKeyAndIsEmptyForEqualProfiles() {
+        val before = HomeProfile(
+            order = listOf(appA, appB),
+            startFocus = appA,
+            header = HomeHeader(title = "Den"),
+            panels = listOf(panelA),
+            hidden = setOf(appB),
+            items = mapOf(
+                hdmi1 to ItemConfig(label = "Console", thumbnail = thumbA, showLabel = true),
+                hdmi2 to ItemConfig(label = "Switch"),
+                appB to ItemConfig(label = "Same"),
+            ),
+            screenRest = AmbientConfig(idleMinutes = 5),
+        )
+        assertTrue(FleetProfile.diff(before, before).isEmpty)
+
+        val after = HomeProfile(
+            sections = listOf(watchSection),
+            header = HomeHeader(subtitle = "Evenings", showTitle = false),
+            appearance = HomeAppearance(
+                theme = HomeTheme.HEARTH,
+                colorMode = HomeColorMode.LIGHT,
+                layout = HomeLayout.LIST,
+                railPosition = RailPosition.RIGHT,
+                panelPlacement = PanelPlacement.RAIL,
+                font = HomeFont.ATKINSON,
+                tiles = TileAppearance(TileCornerRadius.SOFT, TileShadow.MEDIUM, false),
+            ),
+            panels = listOf(panelB),
+            shown = setOf(appA),
+            items = mapOf(
+                hdmi1 to ItemConfig(label = "PS5", showLabel = true),
+                appA to ItemConfig(thumbnail = thumbB),
+                appB to ItemConfig(label = "Same"),
+            ),
+            screenRest = AmbientConfig(idleMinutes = 15, showClock = false, showPanels = false),
+            schedule = listOf(dayWindow),
+            newApps = NewAppsPolicy(position = NewAppPosition.START),
+        )
+        val patch = FleetProfile.diff(before, after)
+        assertEquals(ProfileKey.entries.toSet() - ProfileKey.ORDER, patch.keys)
+        assertEquals(FieldPatch.Clear, patch.startFocus)
+        assertEquals(setOf(hdmi1, hdmi2, appA), patch.items!!.keys)
+        assertEquals(ItemPatch(label = FieldPatch.Set("PS5"), thumbnail = FieldPatch.Clear), patch.items!![hdmi1])
+        assertEquals(ItemPatch(label = FieldPatch.Clear), patch.items!![hdmi2])
+        assertEquals(after, FleetProfile.apply(before, patch))
+
+        // Back to a flat order, including from sections to no order at all.
+        val flat = after.copy(sections = emptyList(), order = listOf(appB), startFocus = hdmi1)
+        val toFlat = FleetProfile.diff(after, flat)
+        assertEquals(setOf(ProfileKey.ORDER, ProfileKey.START_FOCUS), toFlat.keys)
+        assertEquals(flat, FleetProfile.apply(after, toFlat))
+        val bare = after.copy(sections = emptyList())
+        assertEquals(emptyList(), FleetProfile.diff(after, bare).order)
+        assertEquals(bare, FleetProfile.apply(after, FleetProfile.diff(after, bare)))
+        assertEquals(before, FleetProfile.apply(after, FleetProfile.diff(after, before)))
+    }
+
+    @Test fun anEditorShapedColourOnlySendDoesNotPinTheOrder() {
+        val office = DeviceIdentity("office", "lushan")
+        val doc = FleetDocument(
+            meta = ProfileMeta(name = "household"),
+            base = HomeProfile(),
+            devices = listOf(DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch(theme = HomeTheme.GLADE))),
+        )
+        val installed = listOf("pkg:com.example.a", "pkg:com.example.b", "pkg:com.example.c")
+        val current = FleetProfile.resolve(doc, office)
+        // The editor starts from the full effective order and sends all of it back.
+        val editorOrder = current.effectiveOrder(installed)
+        assertEquals(installed, editorOrder)
+        val lightOnly = ProfileImport(order = editorOrder, appearance = current.appearance.copy(colorMode = HomeColorMode.LIGHT))
+            .propose(current, installed)
+        assertTrue(FleetProfile.diff(current, lightOnly).keys.contains(ProfileKey.ORDER))
+        val patch = FleetProfile.phoneEditPatch(current, lightOnly, installed)
+        assertEquals(setOf(ProfileKey.COLOR_MODE), patch.keys)
+        // With Profile Sync on, the override holds only the colour, so later repo reorders still apply.
+        assertEquals(setOf(ProfileKey.COLOR_MODE), FleetProfile.prune(FleetProfile.merge(ProfilePatch.EMPTY, patch), current).keys)
+        assertEquals(emptyList(), FleetProfile.apply(current, patch).order)
+
+        // A real move from the phone still sends the order.
+        val moved = ProfileImport(order = editorOrder.reversed(), appearance = current.appearance).propose(current, installed)
+        assertEquals(setOf(ProfileKey.ORDER), FleetProfile.phoneEditPatch(current, moved, installed).keys)
+        assertEquals(editorOrder.reversed(), FleetProfile.apply(current, FleetProfile.phoneEditPatch(current, moved, installed)).order)
+    }
+
+    @Test fun aPhoneEditReviewHeaderSaysWhereTheEditIsStored() {
+        val office = DeviceIdentity("office", "lushan")
+        val doc = FleetDocument(
+            meta = ProfileMeta(name = "household"),
+            devices = listOf(DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch(theme = HomeTheme.GLADE))),
+        )
+        val synced = FleetProfile.reviewHeader(doc, doc, office)
+        assertEquals("Saved to: office overlay", synced.last())
+        assertEquals(synced, FleetProfile.phoneEditReviewHeader(doc, office, syncActive = false))
+        assertEquals(
+            synced.dropLast(1) + FleetProfile.SAVED_UNSYNCED_LABEL,
+            FleetProfile.phoneEditReviewHeader(doc, office, syncActive = true),
+        )
+        assertEquals(emptyList(), FleetProfile.phoneEditReviewHeader(FleetDocument(), office, syncActive = false))
+        assertEquals(
+            listOf(FleetProfile.SAVED_UNSYNCED_LABEL),
+            FleetProfile.phoneEditReviewHeader(FleetDocument(), office, syncActive = true),
+        )
+    }
+
+    @Test fun aDiffFromThePhoneKeepsFleetFieldsWhetherFoldedOrKeptAsAnOverride() {
+        val office = DeviceIdentity("office", "lushan")
+        val officeOverlay = DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch(theme = HomeTheme.GLADE))
+        val denOverlay = DeviceOverlay("den", DeviceMatch(tvName = "den"), ProfilePatch(layout = HomeLayout.LIST))
+        val doc = FleetDocument(
+            schemaUrl = "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json",
+            meta = ProfileMeta(name = "household", revision = "2026-12-18.1"),
+            base = HomeProfile(order = listOf(appA, appB)),
+            devices = listOf(officeOverlay, denOverlay),
+        )
+        val shown = FleetProfile.resolve(doc, office)
+        // What the phone editor sends back: this TV's resolved profile with one edit.
+        val sent = shown.copy(order = listOf(appB, appA), items = mapOf(appA to ItemConfig(label = "Alpha")))
+        val patch = FleetProfile.diff(shown, sent)
+        assertEquals(setOf(ProfileKey.ORDER, ProfileKey.ITEMS), patch.keys)
+
+        // Profile Sync off: the edit folds into this TV's overlay and nothing else changes.
+        val folded = FleetProfile.fold(doc, office, patch)
+        assertEquals(doc.schemaUrl, folded.schemaUrl)
+        assertEquals(doc.meta, folded.meta)
+        assertEquals(doc.base, folded.base)
+        assertEquals(listOf("office", "den"), folded.devices.map { it.id })
+        assertEquals(denOverlay, folded.devices[1])
+        assertEquals(HomeTheme.GLADE, folded.devices[0].set.theme)
+        assertEquals(sent, FleetProfile.resolve(folded, office))
+
+        // Profile Sync on: the document stays the synced file and the edit becomes the override.
+        val override = FleetProfile.prune(FleetProfile.merge(ProfilePatch(font = HomeFont.ATKINSON), patch), shown)
+        assertEquals(setOf(ProfileKey.FONT, ProfileKey.ORDER, ProfileKey.ITEMS), override.keys)
+        assertEquals(sent.copy(appearance = sent.appearance.copy(font = HomeFont.ATKINSON)), FleetProfile.apply(shown, override))
+    }
+
     @Test fun mergeFoldPruneAndChangedKeysCoverAllKeys() {
         val base = HomeProfile(
             order = listOf(appA),

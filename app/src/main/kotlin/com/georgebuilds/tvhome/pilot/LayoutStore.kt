@@ -132,7 +132,10 @@ internal class LayoutStore(
         val activeSlot: StoredSlot = StoredSlot(FleetDocument(base = active)),
         val undoEntry: UndoEntry? = undo?.let { UndoEntry(StoredSlot(FleetDocument(base = it))) },
         val identity: DeviceIdentity = DeviceIdentity(null, ""),
-    )
+    ) {
+        fun matchesLayout(slot: StoredSlot, device: DeviceIdentity): Boolean =
+            activeSlot == slot && identity == device
+    }
 
     enum class Result { SAVED, CHANGED, FAILED }
 
@@ -393,13 +396,35 @@ internal class LayoutStore(
         expected: HomeProfile,
         proposed: FleetDocument,
         override: ProfilePatch = ProfilePatch.EMPTY,
+        expectedLayout: State? = null,
     ): Result = transaction {
         val current = read()
         val identity = identityPrefs.identity()
         val currentEffective = current.active.effective(identity)
         val nextSlot = StoredSlot(proposed, override)
         when {
-            expected != currentEffective -> Result.CHANGED
+            expected != currentEffective || expectedLayout?.matchesLayout(current.active, identity) == false -> Result.CHANGED
+            nextSlot == current.active -> Result.SAVED
+            write(Snapshot(nextSlot, UndoEntry(current.active)), identity) -> Result.SAVED
+            else -> Result.FAILED
+        }
+    }
+
+    /**
+     * Applies [patch], an edit of this TV from the phone editor, the way couch edits are applied:
+     * into `active.override` while Profile Sync is on, so `active.document` stays the synced file,
+     * and otherwise folded into this TV's matched overlay or the base, keeping `$schema`, `meta`
+     * and other TVs' overlays. Arms Undo with the prior slot.
+     */
+    fun applyPatch(expected: HomeProfile, patch: ProfilePatch, expectedLayout: State? = null): Result = transaction {
+        val current = read()
+        val identity = identityPrefs.identity()
+        val currentEffective = current.active.effective(identity)
+        if (expected != currentEffective || expectedLayout?.matchesLayout(current.active, identity) == false) {
+            return@transaction Result.CHANGED
+        }
+        val nextSlot = if (patch.isEmpty) current.active else applyCouchEdit(current.active, identity, patch)
+        when {
             nextSlot == current.active -> Result.SAVED
             write(Snapshot(nextSlot, UndoEntry(current.active)), identity) -> Result.SAVED
             else -> Result.FAILED

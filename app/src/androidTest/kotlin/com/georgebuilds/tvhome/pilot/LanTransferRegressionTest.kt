@@ -1,5 +1,6 @@
 package com.georgebuilds.tvhome.pilot
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -7,6 +8,7 @@ import android.graphics.Color
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.DeviceIdentity
@@ -21,6 +23,7 @@ import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.ItemConfig
 import com.georgebuilds.tvhome.core.LanCredentials
 import com.georgebuilds.tvhome.core.LanTransferHttp
 import com.georgebuilds.tvhome.core.LanTransferSession
@@ -49,6 +52,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.net.ConnectException
 import java.net.HttpURLConnection
@@ -90,6 +94,7 @@ class LanTransferRegressionTest {
         val downloadsLatch = CountDownLatch(2)
         val validationError = AtomicReference<String?>(null)
         val received = AtomicReference<ProfileImport?>(null)
+        val receivedFromEditor = AtomicReference<Boolean?>(null)
         val receivedLatch = CountDownLatch(1)
         val syncReceived = AtomicReference<PendingProfileSyncSave?>(null)
         val syncReceivedLatch = CountDownLatch(1)
@@ -110,7 +115,8 @@ class LanTransferRegressionTest {
             validationError.set(reason)
         }
 
-        override fun onProfileReceived(imported: ProfileImport) {
+        override fun onProfileReceived(imported: ProfileImport, fromEditor: Boolean) {
+            receivedFromEditor.set(fromEditor)
             received.set(imported)
             receivedLatch.countDown()
         }
@@ -358,6 +364,7 @@ class LanTransferRegressionTest {
             assertTrue(JSONObject(okPair.second).getBoolean("ok"))
             assertTrue(listener.receivedLatch.await(5, TimeUnit.SECONDS))
             val imported = checkNotNull(listener.received.get())
+            assertEquals("A file upload is never a phone edit", false, listener.receivedFromEditor.get())
             assertEquals(HomeTheme.HEARTH, imported.appearance?.theme)
             assertEquals(HomeColorMode.LIGHT, imported.appearance?.colorMode)
             assertEquals(HomeLayout.LIST, imported.appearance?.layout)
@@ -698,9 +705,15 @@ class LanTransferRegressionTest {
             )
             draft.put("screenRest", JSONObject().put("idleMinutes", 10).put("showClock", true).put("showPanels", false))
             draft.put("items", JSONObject().put("example.tv/example.tv.First", JSONObject().put("label", "Films")))
-            val (sendStatus, _) = httpPost("$base/profile.json", draft.toString(), "application/json")
+            val (sendStatus, _) = httpPost(
+                "$base/profile.json",
+                draft.toString(),
+                "application/json",
+                mapOf(LanTransferHttp.EDITOR_SEND_HEADER to "1"),
+            )
             assertEquals(200, sendStatus)
             assertTrue(listener.receivedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(true, listener.receivedFromEditor.get())
             val received = checkNotNull(listener.received.get())
             assertEquals("Films", received.items["example.tv/example.tv.First"]?.label)
             assertEquals(
@@ -800,10 +813,12 @@ class LanTransferRegressionTest {
 
         try {
             waitUi("ProfileScreen did not finish initial load") { !screen.isBusy }
+            val opening = JourneyTestSupport.openPhoneEditorSession(screen).baseline
             instrumentation.runOnMainSync {
                 screen.handleLanProfileReceived(
                     ProfileImport(order = emptyList(), appearance = HomeAppearance(HomeTheme.HEARTH)),
                     fromEditor = true,
+                    openingEditor = opening,
                 )
             }
             // Back has to reach the dialog, so wait until it has taken focus from the screen behind it.
@@ -818,6 +833,407 @@ class LanTransferRegressionTest {
             }
         } finally {
             instrumentation.runOnMainSync { screen.finish() }
+        }
+    }
+
+    @Test
+    fun phoneEditsToAFleetTvKeepTheFleetFileAndACancelledFleetDraftKeepsItsFleetFields() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val officeOverlay = DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch(theme = HomeTheme.GLADE))
+        val denOverlay = DeviceOverlay("den", DeviceMatch(tvName = "den"), ProfilePatch(layout = HomeLayout.LIST))
+        val fleetDoc = FleetDocument(
+            schemaUrl = "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v4.json",
+            meta = ProfileMeta(name = "household", revision = "2026-12-18.1"),
+            base = HomeProfile(),
+            devices = listOf(officeOverlay, denOverlay),
+        )
+
+        fun waitUi(label: String, predicate: () -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 15_000L
+            while (SystemClock.elapsedRealtime() < deadline) {
+                var ok = false
+                instrumentation.runOnMainSync { ok = predicate() }
+                if (ok) return
+                SystemClock.sleep(50)
+            }
+            fail(label)
+        }
+
+        fun openScreen(): ProfileScreen = (
+            instrumentation.startActivitySync(
+                Intent(context, ProfileScreen::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            ) as ProfileScreen
+        ).also { screen -> waitUi("ProfileScreen did not finish initial load") { !screen.isBusy } }
+
+        JourneyTestSupport.resetAppState()
+        try {
+            assertTrue(DeviceIdentityPrefs(context).setTvName("office"))
+            val store = LayoutStore(context)
+            assertEquals(LayoutStore.Result.SAVED, store.applyDocument(store.active(), fleetDoc))
+            val shown = store.active()
+            assertEquals(HomeTheme.GLADE, shown.appearance.theme)
+
+            // Edit on your phone sends this TV's resolved profile back, here with Light mode.
+            val edited = openScreen()
+            try {
+                val opening = JourneyTestSupport.openPhoneEditorSession(edited).baseline
+                instrumentation.runOnMainSync {
+                    edited.handleLanProfileReceived(
+                        ProfileImport(appearance = shown.appearance.copy(colorMode = HomeColorMode.LIGHT)),
+                        fromEditor = true,
+                        openingEditor = opening,
+                    )
+                }
+                waitUi("The phone edits did not open Preview layout") { !edited.isBusy && edited.isReviewShowing }
+                instrumentation.runOnMainSync {
+                    edited.activeReviewDialog!!.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+                }
+                JourneyTestSupport.waitOffUi("Apply did not save the phone edits") {
+                    store.active().appearance.colorMode == HomeColorMode.LIGHT
+                }
+            } finally {
+                instrumentation.runOnMainSync { if (!edited.isFinishing) edited.finish() }
+            }
+            val saved = store.state().activeSlot.document
+            assertEquals(fleetDoc.schemaUrl, saved.schemaUrl)
+            assertEquals(fleetDoc.meta, saved.meta)
+            assertEquals(listOf("office", "den"), saved.devices.map { it.id })
+            assertEquals(denOverlay, saved.devices[1])
+            assertNull("A colour-only phone edit must not pin the app order", saved.devices[0].set.order)
+            assertEquals(HomeTheme.GLADE, store.active().appearance.theme)
+
+            val stale = openScreen()
+            try {
+                val nextOpening = JourneyTestSupport.openPhoneEditorSession(stale).baseline
+                instrumentation.runOnMainSync {
+                    stale.handleLanProfileReceived(
+                        ProfileImport(appearance = nextOpening.layout.active.appearance.copy(colorMode = HomeColorMode.DARK)),
+                        fromEditor = true,
+                        openingEditor = nextOpening,
+                    )
+                }
+                waitUi("The phone edits did not open Preview layout") { !stale.isBusy && stale.isReviewShowing }
+                val updated = saved.copy(meta = ProfileMeta(name = "same layout, new fleet revision"))
+                assertEquals(LayoutStore.Result.SAVED, store.applyDocument(store.active(), updated))
+                instrumentation.runOnMainSync {
+                    stale.activeReviewDialog!!.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+                }
+                waitUi("Apply should ask the phone to start from the updated profile") {
+                    !stale.isBusy && !stale.isReviewShowing &&
+                        stale.statusText == context.getString(R.string.profile_phone_layout_changed)
+                }
+                assertEquals(updated, store.state().activeSlot.document)
+                assertEquals(nextOpening.layout.active, store.active())
+            } finally {
+                instrumentation.runOnMainSync { stale.finish() }
+            }
+
+            // A fleet file opened in the phone editor and then cancelled is kept whole.
+            val cancelled = openScreen()
+            try {
+                val latestOpening = JourneyTestSupport.openPhoneEditorSession(cancelled).baseline
+                instrumentation.runOnMainSync {
+                    cancelled.handleLanProfileReceived(
+                        ProfileImport(meta = fleetDoc.meta, devices = fleetDoc.devices),
+                        fromEditor = true,
+                        openingEditor = latestOpening,
+                    )
+                }
+                waitUi("The fleet draft did not open Preview layout") {
+                    !cancelled.isBusy && cancelled.isReviewShowing
+                }
+                instrumentation.runOnMainSync { cancelled.activeReviewDialog!!.cancel() }
+                waitUi("Cancel did not keep the phone draft") { cancelled.keptPhoneDraftJson != null }
+                var draft = ""
+                instrumentation.runOnMainSync { draft = cancelled.keptPhoneDraftJson.orEmpty() }
+                val kept = LayoutProfile.read(draft.byteInputStream())
+                assertEquals(fleetDoc.meta, kept.meta)
+                assertEquals(fleetDoc.devices, kept.devices)
+            } finally {
+                instrumentation.runOnMainSync { cancelled.finish() }
+            }
+        } finally {
+            JourneyTestSupport.resetAppState()
+        }
+    }
+
+    @Test
+    fun cancelledPhoneDraftBelongsToItsOpeningIdentity() = withPhoneProfile { screen ->
+        val store = LayoutStore(context)
+        assertEquals(LayoutStore.Result.SAVED, store.applyTvName(store.active(), null, "office"))
+        val session = JourneyTestSupport.openPhoneEditorSession(screen)
+        val draft = LayoutProfile.read(session.model.baseJson.byteInputStream())
+        val editorSend = draft.copy(appearance = draft.appearance.copy(colorMode = HomeColorMode.LIGHT))
+        JourneyTestSupport.instrumentation.runOnMainSync {
+            screen.handleLanProfileReceived(editorSend, fromEditor = true, openingEditor = session.baseline)
+        }
+        JourneyTestSupport.waitOnUi("Phone edit did not reach Preview layout") { !screen.isBusy && screen.isReviewShowing }
+        JourneyTestSupport.instrumentation.runOnMainSync { screen.activeReviewDialog!!.cancel() }
+        JourneyTestSupport.waitOnUi("The TV did not keep the cancelled draft") { screen.keptPhoneDraftJson != null }
+
+        val sameTv = requireNotNull(JourneyTestSupport.openPhoneEditorSession(screen).model.carried)
+        assertFalse(sameTv.tvChanged)
+        val resumed = LayoutProfile.read(requireNotNull(sameTv.draftJson).byteInputStream())
+        assertEquals(HomeColorMode.LIGHT, resumed.appearance.colorMode)
+
+        val original = session.baseline.layout
+        assertEquals(LayoutStore.Result.SAVED, store.applyTvName(original.active, "office", "den"))
+        val renamed = store.state()
+        assertEquals(original.active, renamed.active)
+        assertEquals(original.activeSlot, renamed.activeSlot)
+        assertEquals("den", renamed.identity.tvName)
+
+        val otherTv = requireNotNull(JourneyTestSupport.openPhoneEditorSession(screen).model.carried)
+        assertTrue(otherTv.tvChanged)
+        assertNull(otherTv.draftJson)
+        JourneyTestSupport.waitOnUi("The previous TV's draft was not dropped") { screen.keptPhoneDraftJson == null }
+        assertNull(JourneyTestSupport.openPhoneEditorSession(screen).model.carried)
+    }
+
+    @Test
+    fun colorOnlyPhoneSendAfterAppInsertionRequiresReloadAndDoesNotPinOrder() = withPhoneProfile { screen ->
+        val store = LayoutStore(context)
+        val pkg = "com.georgebuilds.tvhome.sideloadfixture"
+        val inserted = "$pkg/$pkg.SideloadFixtureScreen"
+        val first = JourneyTestSupport.ID_A
+        val last = JourneyTestSupport.ID_B
+        val fixtureIds = setOf(first, inserted, last)
+        val labeled = HomeProfile(
+            items = mapOf(
+                first to ItemConfig(label = "Catalog test A"),
+                inserted to ItemConfig(label = "Catalog test B"),
+                last to ItemConfig(label = "Catalog test C"),
+            ),
+        )
+        assertEquals(LayoutStore.Result.SAVED, store.apply(store.active(), labeled))
+        val user = JourneyTestSupport.shell("am get-current-user").toInt()
+        try {
+            val disabled = JourneyTestSupport.shell("pm disable-user --user $user $pkg")
+            assertTrue(disabled, "disabled-user" in disabled)
+            JourneyTestSupport.waitOffUi("The inserted app should be absent when the editor opens") {
+                context.readApps().none { it.key == inserted }
+            }
+            val opening = JourneyTestSupport.openPhoneEditorSession(screen)
+            val original = LayoutProfile.read(opening.model.baseJson.byteInputStream())
+            assertEquals(listOf(first, last), original.order.filter { it in fixtureIds })
+            val submitted = original.copy(appearance = original.appearance.copy(colorMode = HomeColorMode.LIGHT))
+
+            JourneyTestSupport.shell("pm default-state --user $user $pkg")
+            JourneyTestSupport.waitOffUi("The inserted app should be visible before Send") {
+                context.readApps().any { it.key == inserted }
+            }
+            val before = store.state()
+            JourneyTestSupport.instrumentation.runOnMainSync {
+                screen.handleLanProfileReceived(submitted, fromEditor = true, openingEditor = opening.baseline)
+            }
+            JourneyTestSupport.waitOnUi("A changed catalog must reject the old phone draft") {
+                !screen.isBusy && !screen.isReviewShowing &&
+                    screen.statusText == context.getString(R.string.profile_phone_layout_changed)
+            }
+            assertEquals(before, store.state())
+
+            val fresh = JourneyTestSupport.openPhoneEditorSession(screen)
+            val freshDraft = LayoutProfile.read(fresh.model.baseJson.byteInputStream())
+            assertEquals(listOf(first, inserted, last), freshDraft.order.filter { it in fixtureIds })
+            JourneyTestSupport.instrumentation.runOnMainSync {
+                screen.handleLanProfileReceived(
+                    freshDraft.copy(appearance = freshDraft.appearance.copy(colorMode = HomeColorMode.LIGHT)),
+                    fromEditor = true,
+                    openingEditor = fresh.baseline,
+                )
+            }
+            JourneyTestSupport.waitOnUi("A fresh color edit should reach Preview layout") { screen.isReviewShowing }
+            JourneyTestSupport.instrumentation.runOnMainSync {
+                screen.activeReviewDialog!!.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+            }
+            JourneyTestSupport.waitOffUi("The fresh edit should apply") {
+                store.active().appearance.colorMode == HomeColorMode.LIGHT
+            }
+            assertTrue(store.active().order.isEmpty())
+        } finally {
+            JourneyTestSupport.shell("pm default-state --user $user $pkg")
+        }
+    }
+
+    @Test
+    fun phonePreviewCannotApplyAfterDisconnectAndDiscard() = phonePreviewAcrossDisconnect(cleanupFails = false)
+
+    @Test
+    fun phonePreviewCannotApplyAfterFailedDisconnectAndFreshEditsSurviveRetry() =
+        phonePreviewAcrossDisconnect(cleanupFails = true)
+
+    private fun phonePreviewAcrossDisconnect(cleanupFails: Boolean) = withPhoneProfile { screen ->
+        val store = LayoutStore(context)
+        val syncConfig = ProfileSyncConfigStore(context)
+        val source = GitHubSource("georgebuilds", "home-config", "main", "fleet.json")
+        val base = HomeProfile(appearance = HomeAppearance(theme = HomeTheme.LUMEN, colorMode = HomeColorMode.DARK))
+        val document = FleetDocument(base = base)
+        val bytes = LayoutProfile.encode(document)
+        val stagingFile = File(File(context.noBackupFilesDir, ProfileSyncConfigStore.SYNC_DIR), ProfileSyncConfigStore.STAGED_FILE)
+        assertTrue(syncConfig.save(ProfileSyncConfig(enabled = true, intervalMinutes = 0, source = source)))
+        assertEquals(
+            LayoutStore.Result.SAVED,
+            store.applyRemote(
+                store.state().activeSlot, document, ProfilePatch(theme = HomeTheme.GLADE),
+                AppliedRemote(GitBlob.sha1(bytes), System.currentTimeMillis(), source.identity()),
+                status = ProfileSyncStatus(state = SyncStatusState.UP_TO_DATE),
+            ),
+        )
+        if (cleanupFails) {
+            assertTrue(stagingFile.mkdirs())
+            File(stagingFile, "child").writeText("simulates a staged file cleanup failure")
+        } else {
+            assertTrue(syncConfig.writeStaged(bytes))
+        }
+        try {
+            // The color-only draft still contains Glade from the original sync override.
+            sendPhoneAppearance(screen, disconnectStatus = if (cleanupFails) 500 else 200) {
+                assertEquals("glade", getString("theme"))
+                put("colorMode", "light")
+            }
+            val disconnected = store.state()
+            assertEquals(base, disconnected.active)
+            assertEquals(LayoutStore.StoredSlot(document), disconnected.activeSlot)
+            assertEquals(cleanupFails, syncConfig.load().isConfigured)
+            assertEquals(if (cleanupFails) false else null, syncConfig.load().disconnectKeepChanges)
+
+            applyPhonePreview(screen)
+            JourneyTestSupport.waitOnUi("Stale Apply should send the phone back to a fresh editor") {
+                !screen.isBusy && !screen.isReviewShowing &&
+                    screen.statusText == context.getString(R.string.profile_phone_layout_changed)
+            }
+            assertEquals(disconnected, store.state())
+            if (!cleanupFails) {
+                assertFalse(stagingFile.exists())
+                assertTrue(JourneyTestSupport.layoutPrefsSnapshot().keys.none { it.startsWith("sync/") })
+                return@withPhoneProfile
+            }
+
+            // Fresh phone edits are accepted while Retry Disconnect is available.
+            sendPhoneAppearance(screen) { put("theme", "hearth") }
+            applyPhonePreview(screen)
+            JourneyTestSupport.waitOnUi("First fresh phone edit did not apply") { screen.isFinishing }
+            withProfileScreen { fresh ->
+                sendPhoneAppearance(fresh) { put("colorMode", "light") }
+                applyPhonePreview(fresh)
+                JourneyTestSupport.waitOnUi("Second fresh phone edit did not apply") { fresh.isFinishing }
+            }
+            val pending = store.state()
+            assertEquals(HomeTheme.HEARTH, pending.active.appearance.theme)
+            assertEquals(HomeColorMode.LIGHT, pending.active.appearance.colorMode)
+            assertEquals(HomeColorMode.DARK, pending.undo?.appearance?.colorMode)
+            assertTrue(stagingFile.deleteRecursively())
+
+            withProfileScreen { retry ->
+                JourneyTestSupport.chooseProfileRow(retry, context.getString(R.string.profile_sync_disconnect_retry))
+                JourneyTestSupport.waitOnUi("Retry Disconnect did not finish") {
+                    !retry.isBusy && retry.statusText == context.getString(R.string.profile_sync_disconnected)
+                }
+                val state = store.state()
+                assertEquals(pending.active, state.active)
+                assertEquals(pending.undo, state.undo)
+                assertTrue(state.activeSlot.override.isEmpty)
+                assertTrue(requireNotNull(state.undoEntry).slot.override.isEmpty)
+                assertEquals(ProfileSyncConfig(), syncConfig.load())
+                assertTrue(JourneyTestSupport.layoutPrefsSnapshot().keys.none { it.startsWith("sync/") })
+
+                JourneyTestSupport.chooseProfileRow(retry, "Undo last change")
+                JourneyTestSupport.waitOnUi("Undo did not finish") { retry.isFinishing }
+                assertEquals(pending.undo, store.active())
+                assertTrue(store.state().activeSlot.override.isEmpty)
+                assertTrue(JourneyTestSupport.layoutPrefsSnapshot().keys.none { it.startsWith("sync/") })
+            }
+        } finally {
+            stagingFile.deleteRecursively()
+        }
+    }
+
+    private fun sendPhoneAppearance(
+        screen: ProfileScreen,
+        disconnectStatus: Int? = null,
+        edit: JSONObject.() -> Unit,
+    ) {
+        JourneyTestSupport.chooseProfileRow(screen, "Edit on your phone")
+        var port = -1
+        var code = ""
+        JourneyTestSupport.waitOnUi("The TV did not open a phone editor session") {
+            val dialog = screen.activeLanTransferDialog?.windowDialog ?: return@waitOnUi false
+            val address = dialog.findViewById<TextView>(R.id.lan_transfer_address) ?: return@waitOnUi false
+            code = dialog.findViewById<TextView>(R.id.lan_transfer_code)?.text?.toString().orEmpty()
+            port = URL(address.text.toString()).port
+            code.isNotEmpty() && port > 0
+        }
+        val origin = "http://127.0.0.1:$port"
+        val (unlock, unlocked) = httpPost("$origin/unlock", "code=$code", "application/x-www-form-urlencoded")
+        assertEquals(303, unlock)
+        val path = requireNotNull(unlocked.first["location"]?.single())
+        val (model, editor) = httpGet("$origin$path/editor.json")
+        assertEquals(200, model)
+        val draft = JSONObject(editor.second).getJSONObject("base")
+        draft.getJSONObject("appearance").edit()
+
+        fun send() {
+            assertEquals(
+                200,
+                httpPost(
+                    "$origin$path/profile.json", draft.toString(), "application/json",
+                    mapOf(LanTransferHttp.EDITOR_SEND_HEADER to "1"),
+                ).first,
+            )
+            JourneyTestSupport.waitOnUi("The LAN send did not open Preview layout") {
+                !screen.isBusy && screen.isReviewShowing
+            }
+        }
+
+        if (disconnectStatus == null) {
+            send()
+        } else {
+            // Let Disconnect reach the LAN handler first, then finish the request after Preview opens.
+            val body = """{"keepChanges":false}"""
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 6_000
+                val input = socket.getInputStream().bufferedReader(Charsets.UTF_8)
+                val output = socket.getOutputStream()
+                output.write(
+                    ("POST $path/profile-sync/disconnect HTTP/1.1\r\n" +
+                        "Host: 127.0.0.1:$port\r\nContent-Type: application/json\r\n" +
+                        "Content-Length: ${body.length}\r\nExpect: 100-continue\r\n\r\n").toByteArray(),
+                )
+                assertEquals("HTTP/1.1 100 Continue", input.readLine())
+                assertEquals("", input.readLine())
+                send()
+                output.write(body.toByteArray())
+                val response = input.readLine()
+                assertTrue(response, response.startsWith("HTTP/1.1 $disconnectStatus "))
+            }
+        }
+    }
+
+    private fun applyPhonePreview(screen: ProfileScreen) {
+        JourneyTestSupport.instrumentation.runOnMainSync {
+            screen.activeReviewDialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        }
+    }
+
+    private fun withPhoneProfile(test: (ProfileScreen) -> Unit) {
+        JourneyTestSupport.resetAppState()
+        try {
+            withProfileScreen(test)
+        } finally {
+            JourneyTestSupport.resetAppState()
+        }
+    }
+
+    private fun withProfileScreen(test: (ProfileScreen) -> Unit) {
+        val instrumentation = JourneyTestSupport.instrumentation
+        val screen = instrumentation.startActivitySync(
+            Intent(context, ProfileScreen::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as ProfileScreen
+        try {
+            JourneyTestSupport.waitOnUi("ProfileScreen did not finish initial load") { !screen.isBusy }
+            test(screen)
+        } finally {
+            instrumentation.runOnMainSync { if (!screen.isFinishing) screen.finish() }
         }
     }
 

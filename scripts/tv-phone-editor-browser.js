@@ -98,6 +98,25 @@ const modes = {
     return { from };
   },
 
+  async color(page, [theme, color, sync]) {
+    await page.sees('TV connected');
+    await page.tap('tab:look');
+    await page.waitFor(`${page.element('theme:' + theme)}.getAttribute('aria-pressed') === 'true'`);
+    await page.tap('colorMode:' + color);
+    if (sync === 'sync') {
+      await page.tap('tab:sync');
+      await page.tap('sync-now');
+      await page.waitFor(`(() => {
+        const result = document.querySelector('.sync-card .toast.ok')?.textContent;
+        const status = document.querySelectorAll('.sync-card .sync-meta')[1]?.textContent;
+        return result?.startsWith('Up to date · blob') && status === result;
+      })()`);
+      await page.tap('tab:look');
+    }
+    await send(page);
+    return {};
+  },
+
   // Open the copy saved in an earlier session, choose a look and screen rest settings, and send.
   async restyle(page, [theme, mode, layout, rail, minutes, display, copy]) {
     await page.sees('TV connected');

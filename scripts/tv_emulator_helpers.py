@@ -41,6 +41,10 @@ PROFILE_ORDER = [
     "Preview with file picker",
     "Undo last change",
     "Reset to default layout",
+    "This TV name",
+    "Sync source",
+    "Sync now",
+    "Review update",
 ]
 
 

@@ -2422,7 +2422,8 @@
       renderReview('send');
       request(base + 'profile.json', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // Marks an edit of this TV; file uploads from this page leave it out and replace the profile.
+        headers: { 'Content-Type': 'application/json', 'X-Mirror-Editor': '1' },
         body: JSON.stringify(state.draft)
       }).then(function (response) {
         state.sending = false;
