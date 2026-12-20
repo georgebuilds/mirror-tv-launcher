@@ -640,6 +640,26 @@ scenario('restyles the page and the rough preview as the look is chosen, and sen
   );
 });
 
+scenario('sends theme resets as omitted styles and keeps the TV schedule', {}, async (page, tv) => {
+  const appearance = { theme: 'hearth', layout: 'grid', colorMode: 'dark', railPosition: 'left' };
+  const schedule = [{ id: 'evening', from: '20:00', to: '22:00', set: { theme: 'glade' } }];
+  tv.model.base = {
+    ...tv.model.base,
+    appearance: { ...appearance, font: 'system', tiles: { radius: 'rounded', shadow: 'none' } },
+    schedule,
+  };
+  await reload(page, tv);
+  await page.tap('tab:look');
+  await page.tap('font:theme-default');
+  await page.tap('tileRadius:theme-default');
+  await page.tap('tileShadow:theme-default');
+  await page.tap('review');
+  await page.tap('send');
+  await page.sees('Sent. Check your TV.');
+  assert.deepEqual(tv.sentFromEditor, [true]);
+  assert.deepEqual(JSON.parse(tv.sent[0]), { ...tv.model.base, appearance, schedule });
+});
+
 scenario('offers the panel position only when the profile has panels', {}, async (page, tv) => {
   await loaded(page);
   tv.model.base = { ...tv.model.base, panels: PANELS };
