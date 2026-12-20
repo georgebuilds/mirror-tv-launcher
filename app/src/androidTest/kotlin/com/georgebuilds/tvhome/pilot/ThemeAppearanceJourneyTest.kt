@@ -226,7 +226,8 @@ class ThemeAppearanceJourneyTest {
 
     private fun preview(menu: ProfileScreen, fixture: HomeProfile): HomeView {
         val source = LayoutProfile.read(LayoutProfile.encode(fixture).inputStream())
-        instrumentation.runOnMainSync { menu.handleLanProfileReceived(source, fromEditor = true) }
+        val opening = store.state()
+        instrumentation.runOnMainSync { menu.handleLanProfileReceived(source, fromEditor = true, openingLayout = opening) }
         waitOnUi("Phone draft review") { menu.activeReviewDialog?.window?.decorView?.hasWindowFocus() == true }
         val review = checkNotNull(menu.activeReviewDialog)
         focusDialogButton(review, "See on Home")

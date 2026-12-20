@@ -112,12 +112,10 @@ class ProfileScreen : Activity() {
     private var homeDialog: Dialog? = null
     private var lanTransferDialog: LanTransferDialog? = null
     private var pendingStatusMessage: String? = null
-    private var pendingLanImport: ProfileImport? = null
+    private var pendingLanImport: ReviewTarget.Import? = null
     private var pendingLanSyncSave: PendingProfileSyncSave? = null
     private var activePendingSyncSave: PendingProfileSyncSave? = null
     private var pendingLanTransferTab: String? = null
-    /** The last profile the phone editor sent, so that its preview can say where it came from. */
-    private var phoneImport: ProfileImport? = null
     /** Phone edits that were previewed and not applied. Kept in memory until this screen closes. */
     private var phoneDraft: PhoneDraft? = null
     private var unregisterAlternateObserver: (() -> Unit)? = null
@@ -152,7 +150,11 @@ class ProfileScreen : Activity() {
     }
 
     private sealed interface ReviewTarget {
-        data class Import(val imported: ProfileImport) : ReviewTarget
+        data class Import(
+            val imported: ProfileImport,
+            val fromEditor: Boolean = false,
+            val openingLayout: LayoutStore.State? = null,
+        ) : ReviewTarget
         data object Reset : ReviewTarget
         data class TvNameChange(val newTvName: String?) : ReviewTarget
         data class SyncStaged(
@@ -215,6 +217,7 @@ class ProfileScreen : Activity() {
          * [LayoutStore.applyPatch] instead of replacing the stored document with [proposedDocument].
          */
         val phonePatch: ProfilePatch? = null,
+        val phoneLayoutChanged: Boolean = false,
         val currentTvName: String? = null,
         val unchangedSummary: String = "This file matches the current TV layout.",
     ) {
@@ -1276,7 +1279,7 @@ class ProfileScreen : Activity() {
     private fun openTvNamePicker() {
         if (busy || isFinishing || isDestroyed) return
         tvNameDialog?.dismiss()
-        val stagedDoc = pendingLanImport?.toFleetDocument() ?: currentStagedDocument
+        val stagedDoc = pendingLanImport?.imported?.toFleetDocument() ?: currentStagedDocument
         val names = buildList {
             addAll(FleetProfile.tvNameChoices(currentDocument, stagedDoc))
             val activeName = currentIdentity.tvName
@@ -1813,6 +1816,8 @@ class ProfileScreen : Activity() {
         // A draft made from another layout is reported to the phone once and then dropped.
         if (carried != null && carried.base != currentProfile) phoneDraft = null
         val syncHandler = createProfileSyncLanHandler()
+        // All editors in this transfer session see the same starting snapshot, including on reload.
+        val openingLayout = lazy { store.state() }
         val dialog = LanTransferDialog(
             activity = this,
             appearance = currentProfile.appearance,
@@ -1820,11 +1825,13 @@ class ProfileScreen : Activity() {
             io = io,
             exportProfile = ::exportCurrentProfileBytes,
             parseProfile = { bytes -> LayoutProfile.read(ByteArrayInputStream(bytes)) },
-            editorModel = { editorModel(carried) },
+            editorModel = { editorModel(openingLayout.value.active, carried) },
             onProfileReceived = { imported, fromEditor ->
                 lanTransferDialog = null
                 syncCoordinator.setPhoneEditorListening(false)
-                if (!isFinishing && !isDestroyed) handleLanProfileReceived(imported, fromEditor)
+                if (!isFinishing && !isDestroyed) {
+                    handleLanProfileReceived(imported, fromEditor, openingLayout.takeIf { it.isInitialized() }?.value)
+                }
             },
             onClosed = { handoff ->
                 lanTransferDialog = null
@@ -1959,12 +1966,16 @@ class ProfileScreen : Activity() {
         syncCoordinator.setPhoneEditorListening(false)
     }
 
-    internal fun handleLanProfileReceived(imported: ProfileImport, fromEditor: Boolean = false) {
-        phoneImport = if (fromEditor) imported else null
+    internal fun handleLanProfileReceived(
+        imported: ProfileImport,
+        fromEditor: Boolean = false,
+        openingLayout: LayoutStore.State? = null,
+    ) {
+        val target = ReviewTarget.Import(imported, fromEditor, openingLayout.takeIf { fromEditor })
         if (busy) {
-            pendingLanImport = imported
+            pendingLanImport = target
         } else {
-            review(ReviewTarget.Import(imported))
+            review(target)
         }
     }
 
@@ -2061,7 +2072,7 @@ class ProfileScreen : Activity() {
         }
         val queued = pendingLanImport ?: return
         pendingLanImport = null
-        review(ReviewTarget.Import(queued))
+        review(queued)
     }
 
     private fun exportCurrentProfileBytes(): ByteArray {
@@ -2085,8 +2096,7 @@ class ProfileScreen : Activity() {
     }
 
     /** What the phone editor renders: the installed items, the current profile and the palettes. */
-    private fun editorModel(carried: PhoneDraft?): EditorModel {
-        val profile = store.active()
+    private fun editorModel(profile: HomeProfile, carried: PhoneDraft?): EditorModel {
         val installed = installedTargets(profile)
         return EditorModel(
             entries = installed.map { target ->
@@ -2390,6 +2400,8 @@ class ProfileScreen : Activity() {
             fleetHeader = fleetHeader,
             proposedDocument = proposedDocument,
             phonePatch = phonePatch,
+            phoneLayoutChanged = target is ReviewTarget.Import && target.fromEditor &&
+                target.openingLayout?.matchesLayout(state.activeSlot, state.identity) != true,
             currentTvName = currentId.tvName,
             unchangedSummary = if (target is ReviewTarget.TvNameChange) {
                 "This TV name change does not alter the current TV layout."
@@ -2405,6 +2417,13 @@ class ProfileScreen : Activity() {
         changed: Boolean = false,
         saveFailed: Boolean = false,
     ) {
+        if (candidate.phoneLayoutChanged) {
+            phoneDraft = null
+            focusedRowId = ROW_LAN_TRANSFER
+            status.setText(R.string.profile_phone_layout_changed)
+            refreshStateQuietly()
+            return
+        }
         status.setText(R.string.profile_idle_hint)
         val fromPhone = isFromPhone(target)
         val stagedTarget = target as? ReviewTarget.SyncStaged
@@ -2470,7 +2489,7 @@ class ProfileScreen : Activity() {
     }
 
     private fun isFromPhone(target: ReviewTarget): Boolean =
-        target is ReviewTarget.Import && target.imported === phoneImport
+        target is ReviewTarget.Import && target.fromEditor
 
     /**
      * A send from the phone editor without fleet fields edits this TV. A file with `$schema`, `meta`
@@ -2556,12 +2575,13 @@ class ProfileScreen : Activity() {
 
     private fun apply(target: ReviewTarget, candidate: Proposal) = runIo("Saving profile…", {
         val latest = proposal(target)
-        val result = if (!candidate.matches(latest)) {
+        val result = if (latest.phoneLayoutChanged || !candidate.matches(latest)) {
             LayoutStore.Result.CHANGED
         } else {
             when (target) {
-                is ReviewTarget.Import -> latest.phonePatch?.let { store.applyPatch(latest.current, it) }
-                    ?: store.applyDocument(latest.current, latest.proposedDocument)
+                is ReviewTarget.Import -> latest.phonePatch?.let {
+                    store.applyPatch(latest.current, it, expectedLayout = target.openingLayout)
+                } ?: store.applyDocument(latest.current, latest.proposedDocument, expectedLayout = target.openingLayout)
                 ReviewTarget.Reset -> store.applyDocument(latest.current, FleetDocument())
                 is ReviewTarget.TvNameChange -> store.applyTvName(latest.current, latest.currentTvName, target.newTvName)
                 is ReviewTarget.SyncStaged -> syncCoordinator.applyStagedChoice(

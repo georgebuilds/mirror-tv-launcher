@@ -151,6 +151,7 @@
     <string name="profile_sync_pause">Pause sync</string>
     <string name="profile_sync_pause_on">Paused</string>
     <string name="profile_sync_pause_off">Off</string>
+    <string name="profile_phone_layout_changed">The TV layout changed. Open Edit on your phone again and redo your edits.</string>
     <string name="profile_sync_disconnect">Disconnect</string>
     <string name="profile_sync_status_off">Off · Open Sync source to connect from your phone.</string>
     <string name="profile_sync_status_paused">Paused</string>

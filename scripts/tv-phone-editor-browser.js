@@ -98,6 +98,20 @@ const modes = {
     return { from };
   },
 
+  async color(page, [theme, color, sync]) {
+    await page.sees('TV connected');
+    await page.tap('tab:look');
+    await page.waitFor(`${page.element('theme:' + theme)}.getAttribute('aria-pressed') === 'true'`);
+    await page.tap('colorMode:' + color);
+    if (sync === 'sync') {
+      await page.tap('tab:sync');
+      await page.tap('sync-now');
+      await page.sees('Up to date · blob');
+    }
+    await send(page);
+    return {};
+  },
+
   // Open the copy saved in an earlier session, choose a look and screen rest settings, and send.
   async restyle(page, [theme, mode, layout, rail, minutes, display, copy]) {
     await page.sees('TV connected');

@@ -6,12 +6,14 @@ the TV serves, reached through `adb forward` on the same port number so that the
 Host header passes the debug loopback bridge.
 """
 import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import threading
 
 spec = importlib.util.spec_from_file_location("lan", Path(__file__).with_name("test-tv-lan-transfer.py"))
 lan = importlib.util.module_from_spec(spec)
@@ -24,6 +26,7 @@ EDIT_ROW = "Edit on your phone"
 FROM_PHONE = "Sent from a phone. Check these are your changes."
 KEPT = ("Not applied. Your phone edits are kept until you leave Layout profile. "
         "Choose Edit on your phone to continue.")
+STALE = "The TV layout changed. Open Edit on your phone again and redo your edits."
 NAME_A = layout.A
 NAME_B = layout.B
 
@@ -134,6 +137,67 @@ def change_look(flavor, original, copy):
     undo_and_check(original)
 
 
+def stale_draft_after_sync():
+    profile = {"version": 1, "meta": {"name": "household"}, "appearance": {"theme": "glade"}}
+
+    class Feed(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps(profile).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Feed) as server:
+        port = server.server_port
+        tv.adb("reverse", f"tcp:{port}", f"tcp:{port}")
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            seed = {
+                "source": {"kind": "http", "url": f"http://127.0.0.1:{port}/profile.json"},
+                "intervalMinutes": 0, "clearLedger": True, "pullNow": True,
+            }
+            subprocess.run(
+                ["adb", "shell", "-T", f"run-as {tv.PILOT} sh -c "
+                 "'cat > files/seed.tmp && mv files/seed.tmp files/debug-sync-seed.json'"],
+                input=json.dumps(seed), text=True, check=True, timeout=30,
+            )
+            layout.restart()
+            layout.profiles_menu()
+            layout.choose("Review update")
+            layout.profile_case("phone-sync-first-preview", lambda s: "Preview layout" in s["visible"])
+            layout.applies()
+            tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "Glade applied")
+            layout.profiles_menu()
+            assert layout.export()["appearance"]["theme"] == "glade"
+
+            profile["appearance"] = {"theme": "hearth"}
+            layout.choose(EDIT_ROW)
+            with PhoneSession() as phone:
+                browser("color", phone.url, "glade", "light", "sync")
+            layout.profile_case("phone-stale-after-sync", lambda s: STALE in s["visible"] and "Apply" not in s["visible"])
+            synced = layout.export()
+            assert synced["appearance"]["theme"] == "hearth", synced
+            assert synced["appearance"]["colorMode"] == "dark", synced
+
+            layout.choose(EDIT_ROW)
+            with PhoneSession() as phone:
+                browser("color", phone.url, "hearth", "light")
+            preview("phone-fresh-after-sync", ["Mode: Dark -> Light"], ["Theme:"])
+            layout.applies()
+            tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "fresh phone edit applied")
+            layout.profiles_menu()
+            applied = layout.export()
+            assert applied["appearance"] == {**synced["appearance"], "colorMode": "light"}, applied
+            layout.restart()
+            undo_and_check(synced)
+        finally:
+            tv.adb("reverse", "--remove", f"tcp:{port}")
+            server.shutdown()
+            worker.join(timeout=5)
+
+
 def run_journey(flavor):
     layout.EVIDENCE.mkdir(parents=True, exist_ok=True)
     layout.restart()
@@ -190,6 +254,9 @@ def run_journey(flavor):
 
     # 3. Open the copy from the first session, then change the look and screen rest.
     change_look(flavor, original, edits_sent)
+
+    if flavor == "foss":
+        stale_draft_after_sync()
 
     tv.press("KEYCODE_BACK")
     tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "Returned to Home")

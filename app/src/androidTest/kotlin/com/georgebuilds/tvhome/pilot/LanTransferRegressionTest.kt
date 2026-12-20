@@ -809,10 +809,12 @@ class LanTransferRegressionTest {
 
         try {
             waitUi("ProfileScreen did not finish initial load") { !screen.isBusy }
+            val opening = LayoutStore(context).state()
             instrumentation.runOnMainSync {
                 screen.handleLanProfileReceived(
                     ProfileImport(order = emptyList(), appearance = HomeAppearance(HomeTheme.HEARTH)),
                     fromEditor = true,
+                    openingLayout = opening,
                 )
             }
             // Back has to reach the dialog, so wait until it has taken focus from the screen behind it.
@@ -865,6 +867,7 @@ class LanTransferRegressionTest {
             val store = LayoutStore(context)
             assertEquals(LayoutStore.Result.SAVED, store.applyDocument(store.active(), fleetDoc))
             val shown = store.active()
+            val opening = store.state()
             assertEquals(HomeTheme.GLADE, shown.appearance.theme)
 
             // Edit on your phone sends this TV's resolved profile back, here with Light mode.
@@ -874,6 +877,7 @@ class LanTransferRegressionTest {
                     edited.handleLanProfileReceived(
                         ProfileImport(appearance = shown.appearance.copy(colorMode = HomeColorMode.LIGHT)),
                         fromEditor = true,
+                        openingLayout = opening,
                     )
                 }
                 waitUi("The phone edits did not open Preview layout") { !edited.isBusy && edited.isReviewShowing }
@@ -894,13 +898,41 @@ class LanTransferRegressionTest {
             assertNull("A colour-only phone edit must not pin the app order", saved.devices[0].set.order)
             assertEquals(HomeTheme.GLADE, store.active().appearance.theme)
 
+            val nextOpening = store.state()
+            val stale = openScreen()
+            try {
+                instrumentation.runOnMainSync {
+                    stale.handleLanProfileReceived(
+                        ProfileImport(appearance = nextOpening.active.appearance.copy(colorMode = HomeColorMode.DARK)),
+                        fromEditor = true,
+                        openingLayout = nextOpening,
+                    )
+                }
+                waitUi("The phone edits did not open Preview layout") { !stale.isBusy && stale.isReviewShowing }
+                val updated = saved.copy(meta = ProfileMeta(name = "same layout, new fleet revision"))
+                assertEquals(LayoutStore.Result.SAVED, store.applyDocument(store.active(), updated))
+                instrumentation.runOnMainSync {
+                    stale.activeReviewDialog!!.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+                }
+                waitUi("Apply should ask the phone to start from the updated profile") {
+                    !stale.isBusy && !stale.isReviewShowing &&
+                        stale.statusText == context.getString(R.string.profile_phone_layout_changed)
+                }
+                assertEquals(updated, store.state().activeSlot.document)
+                assertEquals(nextOpening.active, store.active())
+            } finally {
+                instrumentation.runOnMainSync { stale.finish() }
+            }
+
             // A fleet file opened in the phone editor and then cancelled is kept whole.
             val cancelled = openScreen()
             try {
+                val latestOpening = store.state()
                 instrumentation.runOnMainSync {
                     cancelled.handleLanProfileReceived(
                         ProfileImport(meta = fleetDoc.meta, devices = fleetDoc.devices),
                         fromEditor = true,
+                        openingLayout = latestOpening,
                     )
                 }
                 waitUi("The fleet draft did not open Preview layout") {
