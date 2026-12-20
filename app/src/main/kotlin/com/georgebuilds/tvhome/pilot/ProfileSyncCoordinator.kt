@@ -46,8 +46,6 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantLock
 
 internal data class SyncUiSnapshot(
     val config: ProfileSyncConfig,
@@ -115,6 +113,7 @@ internal class ProfileSyncCoordinator internal constructor(
         val bytes: ByteArray,
         val fingerprint: String,
         val fetchedAt: Long,
+        val validators: Validators?,
     )
 
     private val appContext = context.applicationContext
@@ -142,20 +141,27 @@ internal class ProfileSyncCoordinator internal constructor(
     private var wakeAttemptIndex = 0
     private var activeCancellation: OkHttpSyncTransport.CancellationHandle? = null
 
-    /**
-     * Bumped by [disconnect], [onConfigChanged], [onScreenOff] and [shutdown]. A pull records the
-     * epoch it started in and writes nothing, and applies nothing, once the epoch has moved on.
-     */
-    private var syncEpoch = 0L
+    // Only the storage commits and connection changes take this lock. Fetch and reconciliation
+    // run outside it, so disconnect can complete while an old request is still returning.
+    private val commitLock = Any()
+    @Volatile private var connectionEpoch = 0L
+    @Volatile private var screenEpoch = 0L
+    private var checkingBefore: ProfileSyncStatus? = null
 
-    /**
-     * Held for a whole pull or deferred replay, and by [disconnect] while it clears sync state, so
-     * that cleanup runs after an in-flight pull has returned rather than beside it.
-     */
-    private val pullLock = ReentrantLock()
+    private data class PullAttempt(
+        val connection: Long,
+        val screen: Long,
+        val handle: OkHttpSyncTransport.CancellationHandle = OkHttpSyncTransport.CancellationHandle(),
+    )
 
-    /** True while [disconnect] (or another caller) is waiting for the pull that holds [pullLock]. */
-    internal val hasThreadsWaitingForPull: Boolean get() = pullLock.hasQueuedThreads()
+    internal data class StagedReview(
+        val staged: StagedRemote,
+        val imported: ProfileImport,
+        val connection: Long,
+        val activeSlot: LayoutStore.StoredSlot,
+        val identity: DeviceIdentity,
+    )
+
     private var deferredFetch: DeferredFetch? = null
     @Volatile private var lastInvalidReason: String? = null
     private var screenReceiverRegistered = false
@@ -232,12 +238,16 @@ internal class ProfileSyncCoordinator internal constructor(
     }
 
     fun onHomeResumed() {
+        val version = connectionVersion()
         syncHandler.post {
+            if (version != connectionVersion()) return@post
             val seededPull = consumeDebugSeedIfPresent()
             if (seededPull) return@post
             val config = configStore.load()
-            if (!config.enabled || config.source == null) {
-                cancelTimersLocked()
+            if (!config.enabled || config.source == null || config.disconnectKeepChanges != null) {
+                synchronized(commitLock) {
+                    if (version == connectionVersion()) cancelTimersLocked()
+                }
                 return@post
             }
             if (replayDeferredBlocking()) {
@@ -248,25 +258,29 @@ internal class ProfileSyncCoordinator internal constructor(
                 SyncSchedule.shouldPullOnResume(lastAttemptStartMs, nowMs(), inFlight)
             }
             if (shouldPull) {
-                executePull(manual = false, fromWake = false)
+                executePull(manual = false, fromWake = false, expectedVersion = version)
             } else {
-                ensurePeriodicScheduled(config)
+                synchronized(commitLock) {
+                    if (version == connectionVersion()) ensurePeriodicScheduled(configStore.load())
+                }
             }
         }
     }
 
     fun syncNow(bypassFloor: Boolean = false): Boolean {
+        val version = connectionVersion()
         val allowed = synchronized(stateLock) {
             bypassFloor || SyncSchedule.shouldPullManually(lastManualMs, nowMs(), inFlight)
         }
         if (!allowed) return false
         syncHandler.post {
-            executePull(manual = true, fromWake = false, bypassManualFloor = bypassFloor)
+            executePull(manual = true, fromWake = false, bypassManualFloor = bypassFloor, expectedVersion = version)
         }
         return true
     }
 
     internal fun syncNowForPhone(): SyncUiSnapshot {
+        val version = connectionVersion()
         val latch = java.util.concurrent.CountDownLatch(1)
         var snapshot: SyncUiSnapshot? = null
         syncHandler.post {
@@ -276,6 +290,7 @@ internal class ProfileSyncCoordinator internal constructor(
                     fromWake = false,
                     bypassManualFloor = false,
                     ignorePhoneEditorHold = true,
+                    expectedVersion = version,
                 )
                 snapshot = readSnapshot()
             } finally {
@@ -303,71 +318,69 @@ internal class ProfileSyncCoordinator internal constructor(
         )
     }
 
-    fun onConfigChanged() {
-        bumpEpoch()
-        syncHandler.post {
+    fun connectionVersion(): Long = connectionEpoch
+
+    /** The caller performs only storage operations in [change]. */
+    fun <T : Any> changeConfiguration(expectedVersion: Long = connectionVersion(), change: () -> T): T? =
+        synchronized(commitLock) {
+            if (expectedVersion != connectionEpoch || configStore.load().disconnectKeepChanges != null) {
+                return@synchronized null
+            }
+            invalidateConnection(restoreStatus = true)
+            val result = change()
             val config = configStore.load()
-            if (!config.enabled || config.source == null) {
-                cancelInFlightAndTimers()
-                synchronized(stateLock) {
-                    deferredFetch = null
-                    consecutiveFailures = 0
-                }
-                if (config.source == null) {
-                    lastInvalidReason = null
-                    layoutStore.saveSyncStatus(ProfileSyncStatus(state = SyncStatusState.DISABLED, at = nowMs()))
-                }
-                notifyStateChanged()
-                return@post
-            }
-            if (isInteractive()) {
-                ensurePeriodicScheduled(config)
-            }
+            if (config.enabled) ensurePeriodicScheduled(config)
             notifyStateChanged()
+            result
         }
+
+    private fun invalidateConnection(restoreStatus: Boolean) {
+        connectionEpoch++
+        val handle = synchronized(stateLock) {
+            val previous = activeCancellation
+            activeCancellation = null
+            inFlight = false
+            deferredFetch = null
+            consecutiveFailures = 0
+            wakeAttemptIndex = 0
+            lastAttemptStartMs = null
+            lastManualMs = null
+            previous
+        }
+        cancelTimersLocked()
+        handle?.cancel()
+        transport.cancelAll()
+        if (restoreStatus && layoutStore.syncStatus().state == SyncStatusState.CHECKING) {
+            checkingBefore?.let(layoutStore::saveSyncStatus)
+        }
+        checkingBefore = null
+        lastInvalidReason = null
     }
 
-    /**
-     * Cancels in-flight pulls and timers, clears Keystore credentials, clears `"sync"` config and
-     * `staged.json`, resolves any local overrides per [keepOverrides], and wipes `sync/` ledger keys.
-     */
-    fun disconnect(keepOverrides: Boolean): Boolean {
-        bumpEpoch()
-        cancelInFlightAndTimers()
-        // Wait for a pull that is still returning from the network, so nothing it does lands after the wipe.
-        // A pull may also take the lock between the cancel above and this wait, with the new epoch and a
-        // fresh call, so each slice of the wait moves the epoch on and cancels again.
-        val locked = lockRecancelling(pullLock, DISCONNECT_WAIT_MS, DISCONNECT_WAIT_SLICE_MS) {
-            bumpEpoch()
-            cancelInFlightAndTimers()
+    fun disconnect(keepOverrides: Boolean, expectedVersion: Long = connectionVersion()): Boolean = synchronized(commitLock) {
+        if (expectedVersion != connectionEpoch) return@synchronized false
+        invalidateConnection(restoreStatus = true)
+        val config = configStore.load()
+        val keepChanges = config.disconnectKeepChanges ?: keepOverrides
+        // Persist the choice before touching layout or credentials so a failed cleanup can be retried.
+        val recorded = config.disconnectKeepChanges != null ||
+            configStore.save(config.copy(disconnectKeepChanges = keepChanges))
+        val cleared = recorded && layoutStore.finishSyncDisconnect(keepChanges) {
+            secretBox.clearForDisconnect() && configStore.clear()
         }
-        try {
-            cancelTimersLocked()
-            synchronized(stateLock) {
-                deferredFetch = null
-                consecutiveFailures = 0
-                wakeAttemptIndex = 0
-                lastAttemptStartMs = null
-                lastManualMs = null
-            }
-            lastInvalidReason = null
-            secretBox.clear()
-            val configCleared = configStore.clear()
-            val layoutCleared = layoutStore.resolveSyncDisable(keepChanges = keepOverrides, clearLedger = true)
-            notifyStateChanged()
-            return configCleared && layoutCleared
-        } finally {
-            if (locked) pullLock.unlock()
-        }
+        notifyStateChanged()
+        cleared
     }
 
-    fun readSnapshot(): SyncUiSnapshot {
+    fun readSnapshot(): SyncUiSnapshot = synchronized(commitLock) {
         val config = configStore.load()
         val status = layoutStore.syncStatus()
-        val staged = layoutStore.stagedRemote()?.takeIf { config.source?.identity() == it.sourceIdentity }
+        val staged = layoutStore.stagedRemote()?.takeIf {
+            config.disconnectKeepChanges == null && config.source?.identity() == it.sourceIdentity
+        }
         val hasFile = staged != null && configStore.hasStaged()
         val applied = layoutStore.appliedRemote()?.takeIf { config.source?.identity() == it.sourceIdentity }
-        return SyncUiSnapshot(
+        SyncUiSnapshot(
             config = config,
             status = status,
             staged = if (hasFile) staged else null,
@@ -377,24 +390,37 @@ internal class ProfileSyncCoordinator internal constructor(
         )
     }
 
-    fun readStagedImport(): ProfileImport? {
-        val bytes = configStore.readStaged() ?: return null
-        return runCatching { LayoutProfile.read(ByteArrayInputStream(bytes)) }.getOrNull()
-    }
+    fun readStagedImport(): ProfileImport? = readStagedReview()?.imported
 
-    fun clearStagedFileOnly() {
-        configStore.clearStaged()
+    fun readStagedReview(expected: StagedRemote? = null): StagedReview? {
+        val (metadata, bytes, state) = synchronized(commitLock) {
+            val config = configStore.load()
+            if (config.disconnectKeepChanges != null) return null
+            val staged = layoutStore.stagedRemote() ?: return null
+            if (staged.sourceIdentity != config.source?.identity() || (expected != null && expected != staged)) return null
+            val bytes = configStore.readStaged() ?: return null
+            Triple(staged to connectionEpoch, bytes, layoutStore.state())
+        }
+        val imported = runCatching { LayoutProfile.read(ByteArrayInputStream(bytes)) }.getOrNull() ?: return null
+        return StagedReview(metadata.first, imported, metadata.second, state.activeSlot, state.identity)
     }
 
     fun applyStagedChoice(
         expectedActiveSlot: LayoutStore.StoredSlot,
-        staged: StagedRemote,
+        review: StagedReview,
         remoteDoc: FleetDocument,
         choice: ConflictChoice,
-    ): LayoutStore.Result {
-        val now = nowMs()
-        val identity = identityPrefs.identity()
+    ): LayoutStore.Result = synchronized(commitLock) {
+        val staged = review.staged
         val config = configStore.load()
+        val state = layoutStore.state()
+        if (review.connection != connectionEpoch || config.disconnectKeepChanges != null ||
+            staged.sourceIdentity != config.source?.identity() || staged != layoutStore.stagedRemote() ||
+            !configStore.hasStaged() || state.activeSlot != expectedActiveSlot ||
+            state.activeSlot != review.activeSlot || state.identity != review.identity
+        ) return@synchronized LayoutStore.Result.CHANGED
+        val now = nowMs()
+        val identity = state.identity
         val nextTick = SyncBackoff.afterSuccess(config.intervalMinutes, now)
         val resolution = ProfileSyncReconciler.resolveConflictChoice(
             choice = choice,
@@ -405,11 +431,13 @@ internal class ProfileSyncCoordinator internal constructor(
             conflictingItemKeys = staged.conflictingItemKeys,
             remoteFingerprint = staged.fingerprint,
         )
-        return when (resolution) {
+        when (resolution) {
             is ConflictResolution.Dismiss -> {
                 val prev = layoutStore.syncStatus()
-                val ok = layoutStore.recordDismissed(
+                val result = layoutStore.dismissStaged(
                     fingerprint = resolution.dismissedFingerprint,
+                    expectedActiveSlot = expectedActiveSlot,
+                    expectedIdentity = identity,
                     status = ProfileSyncStatus(
                         state = SyncStatusState.DIVERGED,
                         at = now,
@@ -418,14 +446,12 @@ internal class ProfileSyncCoordinator internal constructor(
                         fingerprintShort = GitBlob.short(resolution.dismissedFingerprint),
                     ),
                 )
-                if (ok) {
+                if (result == LayoutStore.Result.SAVED) {
                     configStore.clearStaged()
                     scheduleNextAttempt(config, nextTick, now)
                     notifyStateChanged()
-                    LayoutStore.Result.SAVED
-                } else {
-                    LayoutStore.Result.FAILED
                 }
+                result
             }
             is ConflictResolution.Apply -> {
                 val appliedStatus = ProfileSyncStatus(
@@ -446,6 +472,7 @@ internal class ProfileSyncCoordinator internal constructor(
                     ),
                     status = appliedStatus,
                     clearStaged = true,
+                    expectedIdentity = identity,
                 )
                 if (result == LayoutStore.Result.SAVED) {
                     configStore.clearStaged()
@@ -464,34 +491,49 @@ internal class ProfileSyncCoordinator internal constructor(
     }
 
     internal fun onScreenOn() {
+        val version = connectionVersion()
         syncHandler.post {
-            val config = configStore.load()
-            if (!config.enabled || config.source == null) return@post
-            synchronized(stateLock) {
-                wakeAttemptIndex = 0
+            synchronized(commitLock) {
+                val config = configStore.load()
+                if (version != connectionVersion() || !config.enabled ||
+                    config.source == null || config.disconnectKeepChanges != null
+                ) return@post
+                synchronized(stateLock) {
+                    wakeAttemptIndex = 0
+                }
+                syncHandler.removeCallbacks(wakeRunnable)
+                val delay = SyncSchedule.wakeDelayMs(0) ?: return@post
+                syncHandler.postDelayed(wakeRunnable, delay)
             }
-            syncHandler.removeCallbacks(wakeRunnable)
-            val delay = SyncSchedule.wakeDelayMs(0) ?: return@post
-            syncHandler.postDelayed(wakeRunnable, delay)
         }
     }
 
     internal fun onScreenOff() {
-        bumpEpoch()
-        cancelInFlightAndTimers()
-    }
-
-    private fun bumpEpoch() {
-        synchronized(stateLock) { syncEpoch++ }
-    }
-
-    private fun isCurrent(epoch: Long): Boolean = synchronized(stateLock) { syncEpoch == epoch }
-
-    private fun cancelInFlightAndTimers() {
-        val handle = synchronized(stateLock) { activeCancellation }
+        val handle = synchronized(stateLock) {
+            screenEpoch++
+            activeCancellation
+        }
         cancelTimersLocked()
         handle?.cancel()
         transport.cancelAll()
+    }
+
+    private fun owns(attempt: PullAttempt): Boolean = attempt.connection == connectionEpoch
+
+    private fun isCurrent(attempt: PullAttempt): Boolean = owns(attempt) && attempt.screen == screenEpoch
+
+    private fun beginWork(): PullAttempt = synchronized(stateLock) {
+        PullAttempt(connectionEpoch, screenEpoch).also {
+            inFlight = true
+            activeCancellation = it.handle
+        }
+    }
+
+    private fun finishWork(attempt: PullAttempt) = synchronized(stateLock) {
+        if (activeCancellation === attempt.handle) {
+            activeCancellation = null
+            inFlight = false
+        }
     }
 
     private fun cancelTimersLocked() {
@@ -506,48 +548,42 @@ internal class ProfileSyncCoordinator internal constructor(
     ): PullOutcome = executePull(manual = manual, fromWake = fromWake, bypassManualFloor = bypassManualFloor)
 
     internal fun replayDeferredBlocking(): Boolean {
-        if (!pullLock.tryLock()) return false
+        val (config, pending, attempt) = synchronized(commitLock) {
+            val pending = synchronized(stateLock) {
+                if (holds.any || inFlight) return false
+                deferredFetch
+            } ?: return false
+            val config = configStore.load()
+            if (!config.enabled || config.disconnectKeepChanges != null || config.source?.identity() != pending.sourceIdentity) {
+                synchronized(stateLock) { deferredFetch = null }
+                return false
+            }
+            Triple(config, pending, beginWork())
+        }
         try {
-            return replayDeferredLocked()
+            val imported = runCatching { LayoutProfile.read(ByteArrayInputStream(pending.bytes)) }.getOrNull()
+            if (imported == null) {
+                synchronized(commitLock) {
+                    if (owns(attempt)) synchronized(stateLock) { deferredFetch = null }
+                }
+                return false
+            }
+            val outcome = reconcileFetched(
+                config = config,
+                source = requireNotNull(config.source),
+                bytes = pending.bytes,
+                imported = imported,
+                fingerprint = pending.fingerprint,
+                now = nowMs(),
+                prevStatus = layoutStore.syncStatus(),
+                ignoreProfileScreenHold = false,
+                attempt = attempt,
+                validators = pending.validators,
+            )
+            return outcome != PullOutcome.DEFERRED && outcome != PullOutcome.CANCELLED
         } finally {
-            pullLock.unlock()
+            finishWork(attempt)
         }
-    }
-
-    private fun replayDeferredLocked(): Boolean {
-        var epoch = 0L
-        val pending = synchronized(stateLock) {
-            if (holds.any) return false
-            epoch = syncEpoch
-            deferredFetch
-        } ?: return false
-        val config = configStore.load()
-        val source = config.source ?: run {
-            synchronized(stateLock) { deferredFetch = null }
-            return false
-        }
-        if (!config.enabled || source.identity() != pending.sourceIdentity) {
-            synchronized(stateLock) { deferredFetch = null }
-            return false
-        }
-        val imported = runCatching {
-            LayoutProfile.read(ByteArrayInputStream(pending.bytes))
-        }.getOrNull() ?: run {
-            synchronized(stateLock) { deferredFetch = null }
-            return false
-        }
-        val outcome = reconcileFetched(
-            config = config,
-            source = source,
-            bytes = pending.bytes,
-            imported = imported,
-            fingerprint = pending.fingerprint,
-            now = nowMs(),
-            prevStatus = layoutStore.syncStatus(),
-            ignoreProfileScreenHold = false,
-            epoch = epoch,
-        )
-        return outcome != PullOutcome.DEFERRED && outcome != PullOutcome.CANCELLED
     }
 
     private fun executePull(
@@ -555,87 +591,57 @@ internal class ProfileSyncCoordinator internal constructor(
         fromWake: Boolean,
         bypassManualFloor: Boolean = false,
         ignorePhoneEditorHold: Boolean = false,
+        expectedVersion: Long = connectionVersion(),
     ): PullOutcome {
-        // Taken before the config is read, so a pull cannot start from config that a disconnect is clearing.
-        if (!pullLock.tryLock()) return PullOutcome.SKIPPED
-        try {
-            return executePullLocked(manual, fromWake, bypassManualFloor, ignorePhoneEditorHold)
-        } finally {
-            pullLock.unlock()
-        }
-    }
-
-    private fun executePullLocked(
-        manual: Boolean,
-        fromWake: Boolean,
-        bypassManualFloor: Boolean,
-        ignorePhoneEditorHold: Boolean,
-    ): PullOutcome {
-        val config = configStore.load()
-        val source = config.source ?: return PullOutcome.SKIPPED
-        if (!manual && !config.enabled) return PullOutcome.SKIPPED
-
         val now = nowMs()
-        val handle: OkHttpSyncTransport.CancellationHandle
-        val epoch: Long
-        synchronized(stateLock) {
-            if (inFlight) return PullOutcome.SKIPPED
-            if (manual && !bypassManualFloor && !SyncSchedule.shouldPullManually(lastManualMs, now, false)) {
-                return PullOutcome.SKIPPED
+        val (config, attempt) = synchronized(commitLock) {
+            val config = configStore.load()
+            if (expectedVersion != connectionEpoch || config.source == null ||
+                config.disconnectKeepChanges != null || (!manual && !config.enabled)
+            ) return PullOutcome.SKIPPED
+            synchronized(stateLock) {
+                if (inFlight || (manual && !bypassManualFloor &&
+                        !SyncSchedule.shouldPullManually(lastManualMs, now, false))
+                ) return PullOutcome.SKIPPED
+                lastAttemptStartMs = now
+                if (manual) lastManualMs = now
             }
-            inFlight = true
-            lastAttemptStartMs = now
-            if (manual) lastManualMs = now
-            epoch = syncEpoch
-            handle = OkHttpSyncTransport.CancellationHandle()
-            activeCancellation = handle
+            config to beginWork()
         }
-
+        val source = requireNotNull(config.source)
         try {
-            if (requiresLocalNetworkPermission(source) && !hasLocalNetworkPermission()) {
-                if (!isCurrent(epoch)) return PullOutcome.CANCELLED
+            val preparation = synchronized(commitLock) {
+                if (!isCurrent(attempt)) return PullOutcome.CANCELLED
+                if (requiresLocalNetworkPermission(source) && !hasLocalNetworkPermission()) {
+                    val prev = layoutStore.syncStatus()
+                    layoutStore.saveSyncStatus(
+                        ProfileSyncStatus(
+                            state = SyncStatusState.NEEDS_ACTION,
+                            at = now,
+                            lastSuccessAt = prev.lastSuccessAt,
+                            errorCode = SyncErrorCode.PERMISSION_DENIED,
+                            fingerprintShort = prev.fingerprintShort,
+                        ),
+                    )
+                    notifyStateChanged()
+                    return PullOutcome.NEEDS_ACTION
+                }
+                val secret = (resolveSecret(config, source, now) as? SecretLookup.Ready)
+                    ?: return PullOutcome.NEEDS_ACTION
                 val prev = layoutStore.syncStatus()
-                layoutStore.saveSyncStatus(
-                    ProfileSyncStatus(
-                        state = SyncStatusState.NEEDS_ACTION,
-                        at = now,
-                        lastSuccessAt = prev.lastSuccessAt,
-                        errorCode = SyncErrorCode.PERMISSION_DENIED,
-                        fingerprintShort = prev.fingerprintShort,
-                    ),
-                )
+                checkingBefore = prev
+                layoutStore.saveSyncStatus(prev.copy(state = SyncStatusState.CHECKING, at = now))
                 notifyStateChanged()
-                return PullOutcome.NEEDS_ACTION
+                Triple(secret.secret, prev, if (manual) Validators() else layoutStore.validators(source.identity()))
             }
-
-            val secret = resolveSecret(config, source, now, epoch)
-            if (secret is SecretLookup.Cancelled) return PullOutcome.CANCELLED
-            if (secret is SecretLookup.NeedsReentry) {
-                return PullOutcome.NEEDS_ACTION
-            }
-            val activeSecret = (secret as SecretLookup.Ready).secret
-
-            val prevStatus = layoutStore.syncStatus()
-            if (!isCurrent(epoch)) {
-                activeSecret?.wipe()
-                return PullOutcome.CANCELLED
-            }
-            layoutStore.saveSyncStatus(
-                prevStatus.copy(
-                    state = SyncStatusState.CHECKING,
-                    at = now,
-                ),
-            )
-            notifyStateChanged()
-
-            val validators = if (manual) Validators() else layoutStore.validators(source.identity())
+            val (activeSecret, prevStatus, validators) = preparation
             val step = try {
                 SyncEngine.run(
                     source = source,
                     validators = validators,
                     secret = activeSecret,
-                    transport = transport.asTransport(handle),
-                    nowMs = now,
+                    transport = transport.asTransport(attempt.handle),
+                    nowMs = nowMs(),
                     userAgent = userAgent,
                     allowDebugLoopback = allowDebugLoopback,
                 )
@@ -643,52 +649,40 @@ internal class ProfileSyncCoordinator internal constructor(
                 activeSecret?.wipe()
             }
 
-            if (!isCurrent(epoch)) return restoreAfterCancel(source, prevStatus)
-
             val outcome = when (step) {
                 is ProviderStep.NotModified ->
-                    handleNotModified(config, source, step.validators, prevStatus, nowMs(), epoch)
-                is ProviderStep.Failed -> handleFailed(config, step.error, prevStatus, nowMs(), fromWake, epoch)
+                    handleNotModified(config, source, step.validators, prevStatus, nowMs(), attempt)
+                is ProviderStep.Failed -> handleFailed(config, step.error, prevStatus, nowMs(), fromWake, attempt)
                 is ProviderStep.Fetched -> handleFetched(
-                    config, source, step, prevStatus, nowMs(), manual, ignorePhoneEditorHold, epoch,
+                    config, source, step, prevStatus, nowMs(), manual, ignorePhoneEditorHold, attempt,
                 )
                 is ProviderStep.Request -> handleFailed(
-                    config,
-                    SyncError.Invalid("Too many requests."),
-                    prevStatus,
-                    nowMs(),
-                    fromWake,
-                    epoch,
+                    config, SyncError.Invalid("Too many requests."), prevStatus, nowMs(), fromWake, attempt,
                 )
             }
-            return if (outcome == PullOutcome.CANCELLED) restoreAfterCancel(source, prevStatus) else outcome
+            return outcome
         } finally {
-            synchronized(stateLock) {
-                inFlight = false
-                if (activeCancellation === handle) activeCancellation = null
+            synchronized(commitLock) {
+                if (owns(attempt)) {
+                    if (layoutStore.syncStatus().state == SyncStatusState.CHECKING) {
+                        checkingBefore?.let(layoutStore::saveSyncStatus)
+                        notifyStateChanged()
+                    }
+                    checkingBefore = null
+                }
+                finishWork(attempt)
             }
         }
-    }
-
-    /**
-     * Puts back the status from before Checking. A disconnect waiting on [pullLock] wipes it again
-     * once this pull returns; if that wait timed out and the config is already gone, nothing is written.
-     */
-    private fun restoreAfterCancel(source: SyncSource, prevStatus: ProfileSyncStatus): PullOutcome {
-        if (configStore.load().source == source) layoutStore.saveSyncStatus(prevStatus)
-        return PullOutcome.CANCELLED
     }
 
     private sealed interface SecretLookup {
         data class Ready(val secret: com.georgebuilds.tvhome.core.profilesync.SyncSecret?) : SecretLookup
         data object NeedsReentry : SecretLookup
-        data object Cancelled : SecretLookup
     }
 
-    private fun resolveSecret(config: ProfileSyncConfig, source: SyncSource, now: Long, epoch: Long): SecretLookup {
+    private fun resolveSecret(config: ProfileSyncConfig, source: SyncSource, now: Long): SecretLookup {
         val requiresAuth = source is HttpSource && source.auth != HttpAuth.None
         if (config.credential.state == StoredCredentialState.NEEDS_REENTRY) {
-            if (!isCurrent(epoch)) return SecretLookup.Cancelled
             recordNeedsCredential(now)
             return SecretLookup.NeedsReentry
         }
@@ -696,15 +690,12 @@ internal class ProfileSyncCoordinator internal constructor(
             return when (val read = secretBox.read(source.credentialScope())) {
                 is SecretBox.ReadResult.Found -> SecretLookup.Ready(read.secret)
                 SecretBox.ReadResult.NeedsReentry -> {
-                    // Saving here after a disconnect would bring the cleared config back.
-                    if (!isCurrent(epoch)) return SecretLookup.Cancelled
                     configStore.save(config.copy(credential = StoredCredentialMeta.needsReentry(config.credential)))
                     recordNeedsCredential(now)
                     SecretLookup.NeedsReentry
                 }
                 SecretBox.ReadResult.Absent -> {
                     if (requiresAuth) {
-                        if (!isCurrent(epoch)) return SecretLookup.Cancelled
                         recordNeedsCredential(now)
                         SecretLookup.NeedsReentry
                     } else {
@@ -736,9 +727,9 @@ internal class ProfileSyncCoordinator internal constructor(
         nextValidators: Validators,
         prevStatus: ProfileSyncStatus,
         now: Long,
-        epoch: Long,
-    ): PullOutcome {
-        if (!isCurrent(epoch)) return PullOutcome.CANCELLED
+        attempt: PullAttempt,
+    ): PullOutcome = synchronized(commitLock) {
+        if (!isCurrent(attempt)) return@synchronized PullOutcome.CANCELLED
         val staged = layoutStore.stagedRemote()?.takeIf { it.sourceIdentity == source.identity() && configStore.hasStaged() }
         val ledger = layoutStore.syncLedger()
         val sameAppliedBlob = ledger.sourceIdentity == source.identity() &&
@@ -754,7 +745,7 @@ internal class ProfileSyncCoordinator internal constructor(
         }
         val nextTick = SyncBackoff.afterSuccess(config.intervalMinutes, now)
         val shortFp = (nextValidators.blobId ?: ledger.appliedFingerprint)?.let(GitBlob::short) ?: prevStatus.fingerprintShort
-        if (!isCurrent(epoch)) return PullOutcome.CANCELLED
+        if (!isCurrent(attempt)) return@synchronized PullOutcome.CANCELLED
         val state = when {
             invalidUnapplied -> SyncStatusState.INVALID
             staged != null -> SyncStatusState.STAGED
@@ -777,7 +768,7 @@ internal class ProfileSyncCoordinator internal constructor(
         )
         scheduleNextAttempt(config, nextTick, now)
         notifyStateChanged()
-        return when (state) {
+        when (state) {
             SyncStatusState.INVALID -> PullOutcome.INVALID
             SyncStatusState.STAGED -> PullOutcome.STAGED
             SyncStatusState.DIVERGED -> PullOutcome.DIVERGED
@@ -791,9 +782,9 @@ internal class ProfileSyncCoordinator internal constructor(
         prevStatus: ProfileSyncStatus,
         now: Long,
         fromWake: Boolean,
-        epoch: Long,
-    ): PullOutcome {
-        if (!isCurrent(epoch)) return PullOutcome.CANCELLED
+        attempt: PullAttempt,
+    ): PullOutcome = synchronized(commitLock) {
+        if (!isCurrent(attempt)) return@synchronized PullOutcome.CANCELLED
         val failures = synchronized(stateLock) { ++consecutiveFailures }
         val (statusState, errorCode) = mapError(error)
         if (error is SyncError.Invalid) {
@@ -811,7 +802,7 @@ internal class ProfileSyncCoordinator internal constructor(
         } else {
             SyncBackoff.afterFailure(error, failures, config.intervalMinutes, now, randomDouble())
         }
-        if (!isCurrent(epoch)) return PullOutcome.CANCELLED
+        if (!isCurrent(attempt)) return@synchronized PullOutcome.CANCELLED
         layoutStore.saveSyncStatus(
             ProfileSyncStatus(
                 state = statusState,
@@ -829,7 +820,7 @@ internal class ProfileSyncCoordinator internal constructor(
             scheduleNextAttempt(config, nextAt, now)
         }
         notifyStateChanged()
-        return when (statusState) {
+        when (statusState) {
             SyncStatusState.INVALID -> PullOutcome.INVALID
             SyncStatusState.NEEDS_ACTION -> PullOutcome.NEEDS_ACTION
             else -> PullOutcome.OFFLINE
@@ -844,7 +835,7 @@ internal class ProfileSyncCoordinator internal constructor(
         now: Long,
         manual: Boolean,
         ignorePhoneEditorHold: Boolean,
-        epoch: Long,
+        attempt: PullAttempt,
     ): PullOutcome {
         val fingerprint = fetched.validators.blobId ?: GitBlob.sha1(fetched.bytes)
         val validatorsWithBlob = fetched.validators.copy(blobId = fingerprint)
@@ -852,39 +843,34 @@ internal class ProfileSyncCoordinator internal constructor(
         val imported = try {
             LayoutProfile.read(ByteArrayInputStream(fetched.bytes))
         } catch (error: Exception) {
-            if (!isCurrent(epoch)) return PullOutcome.CANCELLED
-            val sanitized = LanTransferHtml.sanitizeError(error.message)
-            lastInvalidReason = sanitized
-            val failures = synchronized(stateLock) { ++consecutiveFailures }
-            val nextAt = SyncBackoff.afterFailure(
-                SyncError.Invalid(sanitized),
-                failures,
-                config.intervalMinutes,
-                now,
-                randomDouble(),
-            )
-            layoutStore.saveSyncStatus(
-                ProfileSyncStatus(
-                    state = SyncStatusState.INVALID,
-                    at = now,
-                    lastSuccessAt = prevStatus.lastSuccessAt,
-                    errorCode = SyncErrorCode.INVALID,
-                    nextAttemptAt = nextAt,
-                    fingerprintShort = GitBlob.short(fingerprint),
-                ),
-            )
-            scheduleNextAttempt(config, nextAt, now)
-            notifyStateChanged()
-            return PullOutcome.INVALID
+            return synchronized(commitLock) {
+                if (!isCurrent(attempt)) return@synchronized PullOutcome.CANCELLED
+                val sanitized = LanTransferHtml.sanitizeError(error.message)
+                lastInvalidReason = sanitized
+                val failures = synchronized(stateLock) { ++consecutiveFailures }
+                val nextAt = SyncBackoff.afterFailure(
+                    SyncError.Invalid(sanitized),
+                    failures,
+                    config.intervalMinutes,
+                    now,
+                    randomDouble(),
+                )
+                layoutStore.saveSyncStatus(
+                    ProfileSyncStatus(
+                        state = SyncStatusState.INVALID,
+                        at = now,
+                        lastSuccessAt = prevStatus.lastSuccessAt,
+                        errorCode = SyncErrorCode.INVALID,
+                        nextAttemptAt = nextAt,
+                        fingerprintShort = GitBlob.short(fingerprint),
+                    ),
+                )
+                scheduleNextAttempt(config, nextAt, now)
+                notifyStateChanged()
+                PullOutcome.INVALID
+            }
         }
 
-        if (!isCurrent(epoch)) return PullOutcome.CANCELLED
-        layoutStore.saveValidators(source.identity(), validatorsWithBlob)
-        lastInvalidReason = null
-        synchronized(stateLock) {
-            consecutiveFailures = 0
-            wakeAttemptIndex = 0
-        }
         return reconcileFetched(
             config = config,
             source = source,
@@ -896,7 +882,8 @@ internal class ProfileSyncCoordinator internal constructor(
             ignoreProfileScreenHold = manual,
             ignorePhoneEditorHold = ignorePhoneEditorHold,
             manual = manual,
-            epoch = epoch,
+            attempt = attempt,
+            validators = validatorsWithBlob,
         )
     }
 
@@ -911,20 +898,16 @@ internal class ProfileSyncCoordinator internal constructor(
         ignoreProfileScreenHold: Boolean,
         ignorePhoneEditorHold: Boolean = false,
         manual: Boolean = false,
-        epoch: Long,
+        attempt: PullAttempt,
+        validators: Validators?,
     ): PullOutcome {
         val nextTick = SyncBackoff.afterSuccess(config.intervalMinutes, now)
         val shortFp = GitBlob.short(fingerprint)
-        // The validators for this blob may already be saved, so a cancelled reconcile keeps the bytes
-        // to replay (the next pull would only see 304). A disconnect clears them with the rest.
-        fun keepForReplay(): PullOutcome {
-            synchronized(stateLock) {
-                deferredFetch = DeferredFetch(source.identity(), bytes, fingerprint, now)
-            }
-            return PullOutcome.CANCELLED
+        fun defer() = synchronized(stateLock) {
+            deferredFetch = DeferredFetch(source.identity(), bytes, fingerprint, now, validators)
         }
-        for (attempt in 0 until 2) {
-            if (!isCurrent(epoch)) return keepForReplay()
+        for (retry in 0 until 2) {
+            if (!owns(attempt)) return PullOutcome.CANCELLED
             val state = layoutStore.state()
             val ledger = layoutStore.syncLedger()
             val currentResolved = FleetProfile.resolve(state.activeSlot.document, state.identity)
@@ -946,130 +929,148 @@ internal class ProfileSyncCoordinator internal constructor(
                     phoneEditorListening = if (ignorePhoneEditorHold) false else holds.phoneEditorListening,
                 )
             }
-            // Reading the catalog and deciding take time; check again right before the writes below.
-            if (!isCurrent(epoch)) return keepForReplay()
-
-            when (
-                val decision = ProfileSyncReconciler.decide(
-                    mode = config.mode,
-                    ledger = ledger,
-                    currentDoc = state.activeSlot.document,
-                    currentOverride = state.activeSlot.override,
-                    remoteDoc = remoteDoc,
-                    remoteFingerprint = fingerprint,
-                    identity = state.identity,
-                    emptyHome = emptyHome,
-                    panelSourcesChanged = panelSourcesChanged,
-                    holds = activeHolds,
-                    sourceIdentity = source.identity(),
-                    thumbnailSourcesChanged = thumbnailSourcesChanged,
-                )
-            ) {
-                ReconcileDecision.Noop -> {
-                    synchronized(stateLock) { deferredFetch = null }
-                    val isDismissed = ledger.sourceIdentity == source.identity() &&
-                        ledger.dismissedFingerprint == fingerprint &&
-                        ledger.appliedFingerprint != fingerprint
-                    val nextState = if (isDismissed) SyncStatusState.DIVERGED else SyncStatusState.UP_TO_DATE
-                    val nextStatus = ProfileSyncStatus(
-                        state = nextState,
-                        at = now,
-                        lastSuccessAt = now,
-                        nextAttemptAt = nextTick,
-                        fingerprintShort = shortFp,
-                    )
-                    if (!isDismissed) {
-                        configStore.clearStaged()
-                        layoutStore.clearStagedRemote(nextStatus)
-                    } else {
-                        layoutStore.saveSyncStatus(nextStatus)
-                    }
-                    scheduleNextAttempt(config, nextTick, now)
-                    if (manual) {
-                        prefetchThumbnailsForActive(config, manual = true)
-                    }
-                    notifyStateChanged()
-                    return if (isDismissed) PullOutcome.DIVERGED else PullOutcome.UP_TO_DATE
+            val decision = ProfileSyncReconciler.decide(
+                mode = config.mode,
+                ledger = ledger,
+                currentDoc = state.activeSlot.document,
+                currentOverride = state.activeSlot.override,
+                remoteDoc = remoteDoc,
+                remoteFingerprint = fingerprint,
+                identity = state.identity,
+                emptyHome = emptyHome,
+                panelSourcesChanged = panelSourcesChanged,
+                holds = activeHolds,
+                sourceIdentity = source.identity(),
+                thumbnailSourcesChanged = thumbnailSourcesChanged,
+            )
+            synchronized(commitLock) {
+                if (!owns(attempt)) return PullOutcome.CANCELLED
+                if (!isCurrent(attempt)) {
+                    defer()
+                    return PullOutcome.CANCELLED
                 }
-                ReconcileDecision.Defer -> {
-                    synchronized(stateLock) {
-                        deferredFetch = DeferredFetch(source.identity(), bytes, fingerprint, now)
-                    }
-                    layoutStore.saveSyncStatus(prevStatus)
-                    notifyStateChanged()
-                    return PullOutcome.DEFERRED
+                val latest = layoutStore.state()
+                if (latest.activeSlot != state.activeSlot || latest.identity != state.identity ||
+                    layoutStore.syncLedger() != ledger
+                ) return@synchronized
+                lastInvalidReason = null
+                synchronized(stateLock) {
+                    consecutiveFailures = 0
+                    wakeAttemptIndex = 0
                 }
-                is ReconcileDecision.AutoApply -> {
-                    val appliedStatus = ProfileSyncStatus(
-                        state = SyncStatusState.UP_TO_DATE,
-                        at = now,
-                        lastSuccessAt = now,
-                        nextAttemptAt = nextTick,
-                        fingerprintShort = shortFp,
-                    )
-                    val applied = layoutStore.applyRemote(
-                        expectedActiveSlot = state.activeSlot,
-                        remoteDoc = remoteDoc,
-                        nextOverride = decision.prunedOverride,
-                        ledger = AppliedRemote(
-                            fingerprint = fingerprint,
+                when (decision) {
+                    ReconcileDecision.Noop -> {
+                        synchronized(stateLock) { deferredFetch = null }
+                        val isDismissed = ledger.sourceIdentity == source.identity() &&
+                            ledger.dismissedFingerprint == fingerprint &&
+                            ledger.appliedFingerprint != fingerprint
+                        val nextState = if (isDismissed) SyncStatusState.DIVERGED else SyncStatusState.UP_TO_DATE
+                        val nextStatus = ProfileSyncStatus(
+                            state = nextState,
                             at = now,
-                            sourceIdentity = source.identity(),
-                        ),
-                        status = appliedStatus,
-                        clearStaged = true,
-                    )
-                    when (applied) {
-                        LayoutStore.Result.SAVED -> {
-                            synchronized(stateLock) { deferredFetch = null }
+                            lastSuccessAt = now,
+                            nextAttemptAt = nextTick,
+                            fingerprintShort = shortFp,
+                        )
+                        validators?.let { layoutStore.saveValidators(source.identity(), it) }
+                        if (!isDismissed) {
                             configStore.clearStaged()
-                            scheduleNextAttempt(config, nextTick, now)
-                            prefetchThumbnailsForActive(config, manual = manual)
-                            notifyStateChanged()
-                            notifyRemoteAutoApplied(providerShortName(source))
-                            return PullOutcome.AUTO_APPLIED
+                            layoutStore.clearStagedRemote(nextStatus)
+                        } else {
+                            layoutStore.saveSyncStatus(nextStatus)
                         }
-                        LayoutStore.Result.CHANGED -> continue
-                        LayoutStore.Result.FAILED -> {
-                            scheduleNextAttempt(config, nextTick, now)
+                        scheduleNextAttempt(config, nextTick, now)
+                        if (manual) {
+                            prefetchThumbnailsForActive(config, manual = true)
+                        }
+                        notifyStateChanged()
+                        return if (isDismissed) PullOutcome.DIVERGED else PullOutcome.UP_TO_DATE
+                    }
+                    ReconcileDecision.Defer -> {
+                        defer()
+                        layoutStore.saveSyncStatus(prevStatus)
+                        notifyStateChanged()
+                        return PullOutcome.DEFERRED
+                    }
+                    is ReconcileDecision.AutoApply -> {
+                        val appliedStatus = ProfileSyncStatus(
+                            state = SyncStatusState.UP_TO_DATE,
+                            at = now,
+                            lastSuccessAt = now,
+                            nextAttemptAt = nextTick,
+                            fingerprintShort = shortFp,
+                        )
+                        val applied = layoutStore.applyRemote(
+                            expectedActiveSlot = state.activeSlot,
+                            remoteDoc = remoteDoc,
+                            nextOverride = decision.prunedOverride,
+                            ledger = AppliedRemote(
+                                fingerprint = fingerprint,
+                                at = now,
+                                sourceIdentity = source.identity(),
+                            ),
+                            status = appliedStatus,
+                            clearStaged = true,
+                            expectedIdentity = state.identity,
+                        )
+                        when (applied) {
+                            LayoutStore.Result.SAVED -> {
+                                synchronized(stateLock) { deferredFetch = null }
+                                configStore.clearStaged()
+                                validators?.let { layoutStore.saveValidators(source.identity(), it) }
+                                scheduleNextAttempt(config, nextTick, now)
+                                prefetchThumbnailsForActive(config, manual = manual)
+                                notifyStateChanged()
+                                notifyRemoteAutoApplied(providerShortName(source), attempt.connection)
+                                return PullOutcome.AUTO_APPLIED
+                            }
+                            LayoutStore.Result.CHANGED -> Unit
+                            LayoutStore.Result.FAILED -> {
+                                scheduleNextAttempt(config, nextTick, now)
+                                notifyStateChanged()
+                                return PullOutcome.OFFLINE
+                            }
+                        }
+                    }
+                    is ReconcileDecision.Stage -> {
+                        synchronized(stateLock) { deferredFetch = null }
+                        if (!configStore.writeStaged(bytes)) {
                             notifyStateChanged()
                             return PullOutcome.OFFLINE
                         }
-                    }
-                }
-                is ReconcileDecision.Stage -> {
-                    synchronized(stateLock) { deferredFetch = null }
-                    if (!configStore.writeStaged(bytes)) {
+                        val staged = StagedRemote(
+                            fingerprint = fingerprint,
+                            fetchedAt = now,
+                            reason = decision.reason,
+                            conflicts = decision.conflictingKeys,
+                            conflictingItemKeys = decision.conflictingItemKeys,
+                            sourceIdentity = source.identity(),
+                        )
+                        val stagedStatus = ProfileSyncStatus(
+                            state = SyncStatusState.STAGED,
+                            at = now,
+                            lastSuccessAt = now,
+                            nextAttemptAt = nextTick,
+                            fingerprintShort = shortFp,
+                        )
+                        if (!layoutStore.saveStagedRemote(staged, stagedStatus)) {
+                            configStore.clearStaged()
+                            layoutStore.clearStagedRemote()
+                            return PullOutcome.OFFLINE
+                        }
+                        validators?.let { layoutStore.saveValidators(source.identity(), it) }
+                        scheduleNextAttempt(config, nextTick, now)
                         notifyStateChanged()
-                        return PullOutcome.OFFLINE
+                        return PullOutcome.STAGED
                     }
-                    val staged = StagedRemote(
-                        fingerprint = fingerprint,
-                        fetchedAt = now,
-                        reason = decision.reason,
-                        conflicts = decision.conflictingKeys,
-                        conflictingItemKeys = decision.conflictingItemKeys,
-                        sourceIdentity = source.identity(),
-                    )
-                    val stagedStatus = ProfileSyncStatus(
-                        state = SyncStatusState.STAGED,
-                        at = now,
-                        lastSuccessAt = now,
-                        nextAttemptAt = nextTick,
-                        fingerprintShort = shortFp,
-                    )
-                    layoutStore.saveStagedRemote(staged, stagedStatus)
-                    scheduleNextAttempt(config, nextTick, now)
-                    notifyStateChanged()
-                    return PullOutcome.STAGED
                 }
             }
         }
-        // Lost compare-and-set twice concurrently; defer until next tick or hold clear.
-        synchronized(stateLock) {
-            deferredFetch = DeferredFetch(source.identity(), bytes, fingerprint, now)
+        return synchronized(commitLock) {
+            if (!owns(attempt)) return@synchronized PullOutcome.CANCELLED
+            defer()
+            if (isCurrent(attempt)) PullOutcome.DEFERRED else PullOutcome.CANCELLED
         }
-        return PullOutcome.DEFERRED
     }
 
     fun prefetchThumbnailsForCurrentState() {
@@ -1079,6 +1080,7 @@ internal class ProfileSyncCoordinator internal constructor(
     }
 
     private fun prefetchThumbnailsForActive(config: ProfileSyncConfig, manual: Boolean = false) {
+        if (config.disconnectKeepChanges != null) return
         val state = runCatching { layoutStore.state() }.getOrNull() ?: return
         if (state.active.thumbnails.isEmpty()) return
         val (source, secretCopy) = resolveThumbnailPrefetchAuth(config, manual, secretBox::read)
@@ -1099,7 +1101,7 @@ internal class ProfileSyncCoordinator internal constructor(
 
     private fun scheduleNextAttempt(config: ProfileSyncConfig, nextAtMs: Long?, now: Long) {
         syncHandler.removeCallbacks(periodicRunnable)
-        if (nextAtMs == null || !config.enabled || config.source == null || !isInteractive()) return
+        if (nextAtMs == null || !config.enabled || config.source == null || config.disconnectKeepChanges != null || !isInteractive()) return
         val delay = (nextAtMs - now).coerceAtLeast(1_000L)
         syncHandler.postDelayed(periodicRunnable, delay)
     }
@@ -1112,8 +1114,9 @@ internal class ProfileSyncCoordinator internal constructor(
         }
     }
 
-    private fun notifyRemoteAutoApplied(providerLabel: String) {
+    private fun notifyRemoteAutoApplied(providerLabel: String, version: Long) {
         mainHandler.post {
+            if (version != connectionVersion()) return@post
             for (listener in listeners) {
                 listener.onRemoteAutoApplied(providerLabel)
             }
@@ -1137,33 +1140,34 @@ internal class ProfileSyncCoordinator internal constructor(
                 disconnect(keepOverrides = obj.optBoolean("keepOverrides", true))
                 return true
             }
-            if (obj.has("tvName")) {
-                val nextTvName = if (obj.isNull("tvName")) null else obj.optString("tvName", "").takeIf { it.isNotEmpty() }
-                if (nextTvName == null || FleetProfile.isValidDeviceId(nextTvName)) {
-                    identityPrefs.setTvName(nextTvName)
+            changeConfiguration {
+                if (obj.has("tvName")) {
+                    val nextTvName = if (obj.isNull("tvName")) null else obj.optString("tvName", "").takeIf { it.isNotEmpty() }
+                    if (nextTvName == null || FleetProfile.isValidDeviceId(nextTvName)) {
+                        identityPrefs.setTvName(nextTvName)
+                    }
                 }
-            }
-            val sourceObj = obj.optJSONObject("source")
-            val source = sourceObj?.let(::parseSeedSource)
-            if (source != null) {
-                val mode = ProfileSyncMode.of(obj.optString("mode", "auto")) ?: ProfileSyncMode.AUTO
-                val interval = SyncSchedule.interval(obj.optInt("intervalMinutes", SyncSchedule.DEFAULT_INTERVAL_MINUTES))
-                val enabled = obj.optBoolean("enabled", true)
-                configStore.save(
-                    ProfileSyncConfig(
-                        enabled = enabled,
-                        mode = mode,
-                        intervalMinutes = interval,
-                        source = source,
-                    ),
-                )
-                if (obj.optBoolean("clearLedger", false)) {
-                    configStore.clearStaged()
-                    layoutStore.clearSyncLedger()
+                val sourceObj = obj.optJSONObject("source")
+                val source = sourceObj?.let(::parseSeedSource)
+                if (source != null) {
+                    val mode = ProfileSyncMode.of(obj.optString("mode", "auto")) ?: ProfileSyncMode.AUTO
+                    val interval = SyncSchedule.interval(obj.optInt("intervalMinutes", SyncSchedule.DEFAULT_INTERVAL_MINUTES))
+                    val enabled = obj.optBoolean("enabled", true)
+                    configStore.save(
+                        ProfileSyncConfig(
+                            enabled = enabled,
+                            mode = mode,
+                            intervalMinutes = interval,
+                            source = source,
+                        ),
+                    )
+                    if (obj.optBoolean("clearLedger", false)) {
+                        configStore.clearStaged()
+                        layoutStore.clearSyncLedger()
+                    }
                 }
-                notifyStateChanged()
-            }
-            obj.optBoolean("pullNow", false)
+                obj.optBoolean("pullNow", false)
+            } ?: false
         }
         if (pullNow) {
             executePull(manual = true, fromWake = false, bypassManualFloor = true)
@@ -1195,8 +1199,7 @@ internal class ProfileSyncCoordinator internal constructor(
     }
 
     internal fun shutdown() {
-        bumpEpoch()
-        cancelInFlightAndTimers()
+        synchronized(commitLock) { invalidateConnection(restoreStatus = false) }
         if (screenReceiverRegistered) {
             screenReceiverRegistered = false
             runCatching { appContext.unregisterReceiver(screenReceiver) }
@@ -1206,30 +1209,6 @@ internal class ProfileSyncCoordinator internal constructor(
 
     internal companion object {
         const val DEBUG_SEED_FILE = "debug-sync-seed.json"
-
-        /** How long [disconnect] waits for a cancelled pull to return before clearing anyway. */
-        private const val DISCONNECT_WAIT_MS = 20_000L
-        private const val DISCONNECT_WAIT_SLICE_MS = 100L
-
-        /**
-         * Tries to take [lock] for up to [timeoutMs], calling [recancel] after each [sliceMs] it stays
-         * held, so whoever took it in the meantime is cancelled too. True when the lock was taken.
-         */
-        internal fun lockRecancelling(
-            lock: ReentrantLock,
-            timeoutMs: Long,
-            sliceMs: Long,
-            nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
-            recancel: () -> Unit,
-        ): Boolean {
-            val deadline = nowMs() + timeoutMs
-            while (true) {
-                val remaining = deadline - nowMs()
-                if (remaining <= 0L) return false
-                if (lock.tryLock(minOf(sliceMs, remaining), TimeUnit.MILLISECONDS)) return true
-                recancel()
-            }
-        }
 
         @Volatile private var instance: ProfileSyncCoordinator? = null
 

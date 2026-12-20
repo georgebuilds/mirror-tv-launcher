@@ -11,58 +11,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.locks.ReentrantLock
 
 class ProfileSyncCoordinatorHelperTest {
-    @Test fun disconnectWaitCancelsAgainWhileAPullHoldsTheLockAndTakesItOnceFree() {
-        val lock = ReentrantLock()
-        val held = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        // A pull that took the lock after disconnect's first cancel: it lets go only once cancelled again.
-        val pull = Thread {
-            lock.lock()
-            try {
-                held.countDown()
-                release.await(10, TimeUnit.SECONDS)
-            } finally {
-                lock.unlock()
-            }
-        }.apply { start() }
-        assertTrue(held.await(5, TimeUnit.SECONDS))
-        val recancels = AtomicInteger(0)
-        val taken = ProfileSyncCoordinator.lockRecancelling(lock, timeoutMs = 5_000L, sliceMs = 20L) {
-            if (recancels.incrementAndGet() == 3) release.countDown()
-        }
-        assertTrue(taken)
-        assertTrue(lock.isHeldByCurrentThread)
-        assertEquals(3, recancels.get())
-        lock.unlock()
-        pull.join(5_000L)
-
-        // A free lock is taken at once without cancelling anything.
-        assertTrue(ProfileSyncCoordinator.lockRecancelling(lock, 1_000L, 20L) { fail("Nothing to cancel") })
-        lock.unlock()
-
-        // A pull that never lets go: the wait gives up at the deadline, after cancelling on every slice.
-        val stuck = Thread { lock.lock() }.apply { start(); join(5_000L) }
-        val clock = AtomicLong(0L)
-        val slices = AtomicInteger(0)
-        assertFalse(
-            ProfileSyncCoordinator.lockRecancelling(lock, timeoutMs = 50L, sliceMs = 10L, nowMs = { clock.get() }) {
-                slices.incrementAndGet()
-                clock.addAndGet(10L)
-            },
-        )
-        assertEquals(5, slices.get())
-        assertFalse(stuck.isAlive)
-    }
-
     @Test fun requiresLocalNetworkPermissionOnlyForPrivateHttpSources() {
         assertFalse(ProfileSyncCoordinator.requiresLocalNetworkPermission(GitHubSource("o", "r", "main", "p.json")))
         assertFalse(ProfileSyncCoordinator.requiresLocalNetworkPermission(GitLabSource(project = "g/p", ref = "main", path = "p.json")))

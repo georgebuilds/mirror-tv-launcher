@@ -260,12 +260,11 @@ class ProfileSyncRegressionTest {
         val snapshot = harness.coordinator.readSnapshot()
         assertEquals(SyncStatusState.STAGED, snapshot.status.state)
         assertEquals(StageReason.FIRST_SYNC, snapshot.staged?.reason)
-        val staged = requireNotNull(snapshot.staged)
-        val imported = requireNotNull(harness.coordinator.readStagedImport())
+        val review = requireNotNull(harness.coordinator.readStagedReview(snapshot.staged))
         val applied = harness.coordinator.applyStagedChoice(
             expectedActiveSlot = harness.layoutStore.state().activeSlot,
-            staged = staged,
-            remoteDoc = imported.toFleetDocument(),
+            review = review,
+            remoteDoc = review.imported.toFleetDocument(),
             choice = ConflictChoice.USE_REPO_VERSION,
         )
         assertEquals(LayoutStore.Result.SAVED, applied)
@@ -360,10 +359,10 @@ class ProfileSyncRegressionTest {
         assertEquals(setOf(ProfileKey.THEME), staged2.conflicts)
 
         // Choice 1: Not now -> dismissed, Home unchanged, re-pulling rev2 does not re-stage.
-        val imported2 = requireNotNull(h.coordinator.readStagedImport())
+        val review2 = requireNotNull(h.coordinator.readStagedReview(staged2))
         assertEquals(
             LayoutStore.Result.SAVED,
-            h.coordinator.applyStagedChoice(h.layoutStore.state().activeSlot, staged2, imported2.toFleetDocument(), ConflictChoice.NOT_NOW),
+            h.coordinator.applyStagedChoice(h.layoutStore.state().activeSlot, review2, review2.imported.toFleetDocument(), ConflictChoice.NOT_NOW),
         )
         assertEquals(SyncStatusState.DIVERGED, h.layoutStore.syncStatus().state)
         assertEquals(HomeTheme.GLADE, h.layoutStore.active().appearance.theme)
@@ -374,11 +373,10 @@ class ProfileSyncRegressionTest {
         server.body.set(rev3)
         server.etag.set("\"v3\"")
         assertEquals(ProfileSyncCoordinator.PullOutcome.STAGED, h.coordinator.pullOnceBlocking(manual = true))
-        val staged3 = requireNotNull(h.layoutStore.stagedRemote())
-        val imported3 = requireNotNull(h.coordinator.readStagedImport())
+        val review3 = requireNotNull(h.coordinator.readStagedReview())
         assertEquals(
             LayoutStore.Result.SAVED,
-            h.coordinator.applyStagedChoice(h.layoutStore.state().activeSlot, staged3, imported3.toFleetDocument(), ConflictChoice.KEEP_MY_CHANGES),
+            h.coordinator.applyStagedChoice(h.layoutStore.state().activeSlot, review3, review3.imported.toFleetDocument(), ConflictChoice.KEEP_MY_CHANGES),
         )
         assertEquals(HomeTheme.GLADE, h.layoutStore.active().appearance.theme)
         assertEquals(HomeColorMode.LIGHT, h.layoutStore.active().appearance.colorMode)
@@ -390,11 +388,10 @@ class ProfileSyncRegressionTest {
         server.body.set(rev4)
         server.etag.set("\"v4\"")
         assertEquals(ProfileSyncCoordinator.PullOutcome.STAGED, h.coordinator.pullOnceBlocking(manual = true))
-        val staged4 = requireNotNull(h.layoutStore.stagedRemote())
-        val imported4 = requireNotNull(h.coordinator.readStagedImport())
+        val review4 = requireNotNull(h.coordinator.readStagedReview())
         assertEquals(
             LayoutStore.Result.SAVED,
-            h.coordinator.applyStagedChoice(h.layoutStore.state().activeSlot, staged4, imported4.toFleetDocument(), ConflictChoice.USE_REPO_VERSION),
+            h.coordinator.applyStagedChoice(h.layoutStore.state().activeSlot, review4, review4.imported.toFleetDocument(), ConflictChoice.USE_REPO_VERSION),
         )
         assertEquals(HomeTheme.LUMEN, h.layoutStore.active().appearance.theme)
         assertEquals(HomeColorMode.LIGHT, h.layoutStore.active().appearance.colorMode)
@@ -517,31 +514,143 @@ class ProfileSyncRegressionTest {
             val pull = Thread { outcome.set(h.coordinator.pullOnceBlocking(manual = false)) }.apply { start() }
             assertTrue("The pull did not reach reconcile", reached.await(15, TimeUnit.SECONDS))
 
-            val disconnected = AtomicReference<Boolean?>(null)
-            val disconnect = Thread { disconnected.set(h.coordinator.disconnect(keepOverrides = true)) }.apply { start() }
-            // Either disconnect finished beside the pull, or it is waiting for the pull to return.
-            val deadline = SystemClock.elapsedRealtime() + 15_000L
-            while (disconnect.state != Thread.State.TERMINATED && !h.coordinator.hasThreadsWaitingForPull) {
-                assertTrue("Disconnect neither finished nor waited", SystemClock.elapsedRealtime() < deadline)
-                SystemClock.sleep(10)
-            }
-            release.countDown()
-            pull.join(15_000L)
-            disconnect.join(15_000L)
-            assertFalse(pull.isAlive)
-            assertFalse(disconnect.isAlive)
+            try {
+                val config = h.configStore.load()
+                assertTrue("Disconnect must finish while the old pull is still blocked", h.coordinator.disconnect(keepOverrides = false))
+                assertTrue(pull.isAlive)
+                assertFalse(h.configStore.load().isConfigured)
+                assertFalse(h.configStore.hasStaged())
+                assertNull(h.layoutStore.appliedRemote())
+                assertNull(h.layoutStore.stagedRemote())
+                assertEquals(SyncStatusState.DISABLED, h.layoutStore.syncStatus().state)
+                assertEquals(Validators(), h.layoutStore.validators(HttpSource(server.url, HttpAuth.None).identity()))
 
-            assertEquals(ProfileSyncCoordinator.PullOutcome.CANCELLED, outcome.get())
-            assertEquals(true, disconnected.get())
-            assertFalse(h.configStore.load().isConfigured)
-            assertFalse(h.configStore.hasStaged())
-            assertNull("The pull wrote sync/applied after disconnect", h.layoutStore.appliedRemote())
-            assertNull(h.layoutStore.stagedRemote())
-            assertEquals(SyncStatusState.DISABLED, h.layoutStore.syncStatus().state)
-            assertEquals(Validators(), h.layoutStore.validators(HttpSource(server.url, HttpAuth.None).identity()))
-            assertEquals("The pull applied the remote profile after disconnect", HomeTheme.LUMEN, h.layoutStore.active().appearance.theme)
-            assertFalse(h.coordinator.replayDeferredBlocking())
+                // Leave the old response blocked past the former deadline and reconnect to the same URL.
+                h.clock.set(h.clock.get() + 21_000L)
+                assertEquals(true, h.coordinator.changeConfiguration { h.configStore.save(config) })
+                server.body.set(fleetJson(revision = "2026-12-18.3", baseTheme = "filament"))
+                server.etag.set("\"v3\"")
+                assertEquals(ProfileSyncCoordinator.PullOutcome.STAGED, h.coordinator.pullOnceBlocking(manual = true))
+                val fresh = h.coordinator.readSnapshot()
+                val validators = h.layoutStore.validators(requireNotNull(config.source).identity())
+                val stagedBytes = requireNotNull(h.configStore.readStaged())
+
+                release.countDown()
+                pull.join(15_000L)
+                assertFalse(pull.isAlive)
+                assertEquals(ProfileSyncCoordinator.PullOutcome.CANCELLED, outcome.get())
+                assertEquals(fresh, h.coordinator.readSnapshot())
+                assertEquals(validators, h.layoutStore.validators(requireNotNull(config.source).identity()))
+                assertTrue(stagedBytes.contentEquals(requireNotNull(h.configStore.readStaged())))
+                assertFalse(h.coordinator.replayDeferredBlocking())
+                assertEquals(HomeTheme.LUMEN, h.layoutStore.active().appearance.theme)
+            } finally {
+                release.countDown()
+                pull.join(15_000L)
+            }
+
         }
+    }
+
+    @Test fun stagedChoicesFromBeforeSameSourceReconnectCannotDismissOrApply() = withHarness { h, server ->
+        server.body.set(fleetJson(revision = "2026-12-18.1", baseTheme = "hearth"))
+        val config = ProfileSyncConfig(enabled = true, source = HttpSource(server.url, HttpAuth.None))
+        assertEquals(true, h.coordinator.changeConfiguration { h.configStore.save(config) })
+        assertEquals(ProfileSyncCoordinator.PullOutcome.STAGED, h.coordinator.pullOnceBlocking())
+        val old = requireNotNull(h.coordinator.readStagedReview())
+        assertTrue(h.coordinator.disconnect(keepOverrides = false))
+
+        assertEquals(true, h.coordinator.changeConfiguration { h.configStore.save(config) })
+        assertEquals(ProfileSyncCoordinator.PullOutcome.STAGED, h.coordinator.pullOnceBlocking())
+        val fresh = requireNotNull(h.coordinator.readStagedReview())
+        assertEquals("The source, blob, timestamp, and active slot can all match after reconnect", old.staged, fresh.staged)
+        assertEquals(old.activeSlot, fresh.activeSlot)
+        for (choice in listOf(ConflictChoice.USE_REPO_VERSION, ConflictChoice.NOT_NOW)) {
+            assertEquals(
+                LayoutStore.Result.CHANGED,
+                h.coordinator.applyStagedChoice(fresh.activeSlot, old, old.imported.toFleetDocument(), choice),
+            )
+            assertEquals(fresh, h.coordinator.readStagedReview())
+        }
+        assertEquals(
+            LayoutStore.Result.SAVED,
+            h.coordinator.applyStagedChoice(
+                fresh.activeSlot, fresh, fresh.imported.toFleetDocument(), ConflictChoice.USE_REPO_VERSION,
+            ),
+        )
+        assertEquals(HomeTheme.HEARTH, h.layoutStore.active().appearance.theme)
+    }
+
+    @Test fun cleanupFailureKeepsDisconnectRetryAndDiscardIntentAcrossEdits() = withHarness { h, server ->
+        connectAndApplyFirstSync(h, server, fleetJson(revision = "2026-12-18.1", baseTheme = "lumen"))
+        val sourceDocument = h.layoutStore.state().activeSlot.document
+        val badStage = File(File(h.context.noBackupFilesDir, ProfileSyncConfigStore.SYNC_DIR), ProfileSyncConfigStore.STAGED_FILE)
+        assertTrue(badStage.mkdir())
+        File(badStage, "child").writeText("simulates a staged file cleanup failure")
+        try {
+            assertFalse(h.coordinator.disconnect(keepOverrides = false))
+            assertEquals(false, h.configStore.load().disconnectKeepChanges)
+            assertEquals(ProfileSyncCoordinator.PullOutcome.SKIPPED, h.coordinator.pullOnceBlocking())
+
+            val expected = h.layoutStore.active()
+            assertEquals(
+                LayoutStore.Result.SAVED,
+                h.layoutStore.saveAppearance(expected, expected.appearance.copy(theme = HomeTheme.GLADE), expected),
+            )
+            assertEquals(sourceDocument, h.layoutStore.state().activeSlot.document)
+            assertFalse(h.layoutStore.state().activeSlot.override.isEmpty)
+        } finally {
+            assertTrue(badStage.deleteRecursively())
+        }
+        // A retry uses the saved discard choice even if the client sends "keep".
+        assertTrue(h.coordinator.disconnect(keepOverrides = true))
+        assertFalse(h.configStore.load().isConfigured)
+        assertNull(h.configStore.load().disconnectKeepChanges)
+        assertEquals(LayoutStore.StoredSlot(sourceDocument), h.layoutStore.state().activeSlot)
+    }
+
+    @Test fun localEditCannotLeaveAnOverrideBetweenLayoutAndConfigCleanup() = withHarness { h, server ->
+        connectAndApplyFirstSync(h, server, fleetJson(revision = "2026-12-18.1", baseTheme = "lumen"))
+        val base = h.layoutStore.active()
+        assertEquals(
+            LayoutStore.Result.SAVED,
+            h.layoutStore.saveAppearance(base, base.appearance.copy(theme = HomeTheme.GLADE), base),
+        )
+        val beforeClear = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val disconnected = AtomicReference<Boolean>()
+        val cleanup = Thread {
+            disconnected.set(h.layoutStore.finishSyncDisconnect(keepChanges = false) {
+                beforeClear.countDown()
+                release.await(15, TimeUnit.SECONDS) && h.configStore.clear()
+            })
+        }.apply { start() }
+        val started = CountDownLatch(1)
+        val saved = AtomicReference<LayoutStore.Result>()
+        val edit = Thread {
+            started.countDown()
+            saved.set(h.layoutStore.saveAppearance(base, base.appearance.copy(colorMode = HomeColorMode.LIGHT), base))
+        }
+        try {
+            assertTrue(beforeClear.await(5, TimeUnit.SECONDS))
+            edit.start()
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            val deadline = SystemClock.elapsedRealtime() + 5_000L
+            while (edit.state != Thread.State.BLOCKED && saved.get() == null &&
+                SystemClock.elapsedRealtime() < deadline
+            ) SystemClock.sleep(10)
+            assertEquals(Thread.State.BLOCKED, edit.state)
+        } finally {
+            release.countDown()
+            cleanup.join(5_000L)
+            edit.join(5_000L)
+        }
+        assertEquals(true, disconnected.get())
+        assertEquals(LayoutStore.Result.SAVED, saved.get())
+        val state = h.layoutStore.state()
+        assertTrue(state.activeSlot.override.isEmpty)
+        assertEquals(HomeTheme.LUMEN, state.active.appearance.theme)
+        assertEquals(HomeColorMode.LIGHT, state.active.appearance.colorMode)
     }
 
     @Test fun screenOffDuringReconcileCancelsThePullButKeepsTheUpdateToReplay() {

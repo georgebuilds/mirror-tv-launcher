@@ -406,10 +406,13 @@ internal class LayoutStore(
         clearStaged: Boolean = true,
         restoreTvName: Boolean = false,
         previousTvName: String? = null,
+        expectedIdentity: DeviceIdentity? = null,
     ): Result = transaction {
         val current = read()
         val identity = identityPrefs.identity()
-        if (current.active != expectedActiveSlot) return@transaction Result.CHANGED
+        if (current.active != expectedActiveSlot || (expectedIdentity != null && identity != expectedIdentity)) {
+            return@transaction Result.CHANGED
+        }
         val nextSlot = StoredSlot(remoteDoc, nextOverride)
         val nextUndo = UndoEntry(
             slot = current.active,
@@ -468,6 +471,11 @@ internal class LayoutStore(
     }
 
     fun clearSyncLedger(): Boolean = transaction { clearSyncLedgerLocked() }
+
+    // Keep edits serialized with cleanup until the configuration stops treating them as sync overrides.
+    fun finishSyncDisconnect(keepChanges: Boolean, clearConfig: () -> Boolean): Boolean = transaction {
+        resolveSyncDisable(keepChanges, clearLedger = true) && clearConfig()
+    }
 
     private fun clearSyncLedgerLocked(): Boolean {
         val editor = prefs.edit()
@@ -535,14 +543,23 @@ internal class LayoutStore(
         runCatching { editor.commit() }.getOrDefault(false)
     }
 
-    fun recordDismissed(fingerprint: String, status: ProfileSyncStatus): Boolean = transaction {
-        runCatching {
+    fun dismissStaged(
+        fingerprint: String,
+        expectedActiveSlot: StoredSlot,
+        expectedIdentity: DeviceIdentity,
+        status: ProfileSyncStatus,
+    ): Result = transaction {
+        if (read().active != expectedActiveSlot || identityPrefs.identity() != expectedIdentity) {
+            return@transaction Result.CHANGED
+        }
+        val saved = runCatching {
             prefs.edit()
                 .putString(KEY_SYNC_DISMISSED, fingerprint)
                 .remove(KEY_SYNC_STAGED)
                 .putString(KEY_SYNC_STATUS, encodeStatus(status))
                 .commit()
         }.getOrDefault(false)
+        if (saved) Result.SAVED else Result.FAILED
     }
 
     private fun readAppliedLocked(): AppliedRemote? {
