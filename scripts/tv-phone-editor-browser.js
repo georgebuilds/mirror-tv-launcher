@@ -107,6 +107,7 @@ const modes = {
       await page.tap('tab:sync');
       await page.tap('sync-now');
       await page.waitFor("document.querySelector('.sync-card .toast.ok')?.textContent.startsWith('Up to date · blob')");
+      await page.tap('tab:look');
     }
     await send(page);
     return {};
