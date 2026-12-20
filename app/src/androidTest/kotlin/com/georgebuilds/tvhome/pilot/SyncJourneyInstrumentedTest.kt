@@ -469,6 +469,117 @@ class SyncJourneyInstrumentedTest {
         }
     }
 
+    private fun replaceWithEqualEffectiveSlot(store: LayoutStore): LayoutStore.State {
+        val before = store.state()
+        val otherSlot = before.activeSlot.copy(override = ProfilePatch(theme = before.active.appearance.theme))
+        assertEquals(LayoutStore.Result.SAVED, store.saveSlot(before.active, otherSlot, before.undoEntry))
+        return store.state().also {
+            assertEquals(before.active, it.active)
+            assertNotEquals(before.activeSlot, it.activeSlot)
+        }
+    }
+
+    @Test fun connectReopensAReviewWhenItsAlreadyShownSlotChangedBeforeApply() {
+        val feed = checkNotNull(server)
+        feed.body.set(fleetDoc("before-apply", listOf(ID_B, ID_A), officeTheme = "lumen"))
+        val openingHome = openFreshHome().also { home = it }
+        val screen = openProfileFromHome(openingHome).also { profile = it }
+        val store = LayoutStore(context)
+        val configStore = ProfileSyncConfigStore(context)
+        val beforeConfig = configStore.load()
+        assertEquals(HomeTheme.LUMEN, store.state().active.appearance.theme)
+
+        sendConnect(screen, feed.url)
+        val oldReview = waitForConnectReview(screen, "before-apply")
+        val intervening = replaceWithEqualEffectiveSlot(store)
+        focusDialogButton(oldReview, "Apply")
+        injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
+
+        val currentReview = waitForConnectReview(screen, "before-apply")
+        assertNotSame(oldReview, currentReview)
+        assertEquals(beforeConfig, configStore.load())
+        assertEquals(intervening, store.state())
+
+        applyFromReviewDialog(screen, openingHome)
+        profile = null
+        assertEquals(intervening.activeSlot, store.state().undoEntry?.slot)
+    }
+
+    @Test fun leavingDuringAConnectRetryRebuildSettlesItsProgress() {
+        val feed = checkNotNull(server)
+        feed.body.set(fleetDoc("retry-rebuild", listOf(ID_B, ID_A)))
+        val screen = openProfileFromHome(openFreshHome().also { home = it }).also { profile = it }
+        val store = LayoutStore(context)
+        val configStore = ProfileSyncConfigStore(context)
+        val beforeConfig = configStore.load()
+        sendConnect(screen, feed.url)
+        val review = waitForConnectReview(screen, "retry-rebuild")
+        val intervening = replaceWithEqualEffectiveSlot(store)
+
+        val gate = ApplyGate()
+        instrumentation.runOnMainSync { screen.beforeSyncConnectReviewBuild = gate::hold }
+        try {
+            pressConnectApply(review, gate)
+            waitOnUi("Connect did not show the retry progress") {
+                screen.statusText == context.getString(R.string.profile_sync_connect_refreshing)
+            }
+            pauseAndResumeProfile(screen)
+        } finally {
+            instrumentation.runOnMainSync { screen.beforeSyncConnectReviewBuild = null }
+            gate.release.countDown()
+        }
+        waitOnUi("The withdrawn retry left progress or reopened an old review") {
+            !screen.isBusy && screen.hasWindowFocus() && screen.activeReviewDialog == null &&
+                screen.statusText == context.getString(R.string.profile_idle_hint)
+        }
+        assertEquals(beforeConfig, configStore.load())
+        assertEquals(intervening, store.state())
+    }
+
+    @Test fun aNewConnectKeepsItsProgressAndReviewWhenAnInitialBuildIsWithdrawn() {
+        val first = checkNotNull(server)
+        first.body.set(fleetDoc("withdrawn-initial", listOf(ID_B, ID_A)))
+        val screen = openProfileFromHome(openFreshHome().also { home = it }).also { profile = it }
+        seekProfileRowById(screen, R.id.profile_sync_source)
+        val store = LayoutStore(context)
+        val configStore = ProfileSyncConfigStore(context)
+        val before = store.state()
+        val beforeConfig = configStore.load()
+        val gate = ApplyGate()
+        instrumentation.runOnMainSync { screen.beforeSyncConnectReviewBuild = gate::hold }
+
+        LoopbackSyncFeedServer().use { next ->
+            next.body.set(fleetDoc("new-initial", listOf(ID_A, ID_B)))
+            val releaseFeed = CountDownLatch(1)
+            next.holdResponse.set(releaseFeed)
+            try {
+                sendConnect(screen, first.url)
+                assertTrue("The first Connect did not begin building its review", gate.arrived.await(25, TimeUnit.SECONDS))
+                waitOnUi("Connect did not show the initial preparation progress") {
+                    screen.statusText == context.getString(R.string.profile_sync_connect_preparing)
+                }
+                pauseAndResumeProfile(screen)
+                sendConnect(screen, next.url)
+            } finally {
+                instrumentation.runOnMainSync { screen.beforeSyncConnectReviewBuild = null }
+                gate.release.countDown()
+            }
+            waitOnUi("The withdrawn Connect took over the newer status or review") {
+                !screen.isBusy && screen.hasWindowFocus() && screen.activeReviewDialog == null &&
+                    screen.statusText == context.getString(R.string.profile_sync_connect_checking)
+            }
+            releaseFeed.countDown()
+            waitForConnectReview(screen, "new-initial")
+            injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            waitOnUi("Cancel did not return to Sync source") {
+                screen.activeReviewDialog == null && screen.hasWindowFocus() &&
+                    screen.window.currentFocus?.id == R.id.profile_sync_source
+            }
+        }
+        assertEquals(beforeConfig, configStore.load())
+        assertEquals(before, store.state())
+    }
+
     @Test fun connectResumesBeforeClaimAndClearsProgressWithoutSaving() {
         val feed = checkNotNull(server)
         feed.body.set(fleetDoc("pause-before-claim", listOf(ID_B, ID_A)))
@@ -560,12 +671,19 @@ class SyncJourneyInstrumentedTest {
         assertTrue("Create an empty credential record", credentialRecord.createNewFile())
         assertEquals(true, coordinator.changeConfiguration { configStore.save(config) })
 
+        seekProfileRowById(screen, R.id.profile_sync_source)
         sendConnect(screen, feed.url)
         waitForConnectReview(screen, "credential-reentry")
+        val reentryStatus = context.getString(R.string.profile_sync_status_needs_credential)
+        instrumentation.runOnMainSync {
+            assertFalse("The token reentry message should appear only after the pull", reentryStatus in screen.syncStatusText)
+        }
         assertEquals(ProfileSyncCoordinator.PullOutcome.NEEDS_ACTION, coordinator.pullOnceBlocking())
-        waitOnUi("Credential reentry did not retire the old Connect review") {
+        waitOnUi("Credential reentry did not refresh the Sync status row after dismissing the review") {
             screen.activeReviewDialog == null && screen.hasWindowFocus() &&
-                screen.statusText == context.getString(R.string.profile_sync_settings_retry)
+                screen.statusText == context.getString(R.string.profile_sync_settings_retry) &&
+                reentryStatus in screen.syncStatusText &&
+                screen.window.currentFocus?.id == R.id.profile_sync_source
         }
         assertEquals(config.copy(credential = StoredCredentialMeta.needsReentry(config.credential)), configStore.load())
         assertEquals(before, store.state())

@@ -209,6 +209,8 @@
     <string name="profile_sync_dismissed">Update skipped. Mirror will ask again when a newer commit arrives.</string>
     <string name="profile_sync_connect_title">Connect Profile Sync</string>
     <string name="profile_sync_connect_checking">Checking sync source…</string>
+    <string name="profile_sync_connect_preparing">Preparing preview…</string>
+    <string name="profile_sync_connect_refreshing">Refreshing preview…</string>
     <string name="profile_sync_connect_saving">Connecting Profile Sync…</string>
     <string name="profile_sync_connect_prompt">Connect this TV to %1$s?</string>
     <string name="profile_sync_connect_cancelled">Profile Sync connection cancelled. Nothing changed.</string>

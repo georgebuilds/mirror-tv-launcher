@@ -112,7 +112,10 @@ internal class ProfileSyncMenuController(
         configStore.load() == expected && beforeSave() && configStore.save(next)
     } == true
 
-    fun start(pending: PendingProfileSyncSave, complete: (ConnectRequest, Result<ConnectPreview>) -> Unit) {
+    fun start(
+        pending: PendingProfileSyncSave,
+        complete: (ConnectRequest, Result<ConnectPreview>) -> Unit,
+    ): ConnectRequest {
         cancel()
         val request = ConnectRequest(pending, coordinator.connectPreviewVersion())
         current = request
@@ -127,6 +130,7 @@ internal class ProfileSyncMenuController(
                 if (current === request) complete(request, preview)
             }
         }
+        return request
     }
 
     fun isCurrent(request: ConnectRequest): Boolean =

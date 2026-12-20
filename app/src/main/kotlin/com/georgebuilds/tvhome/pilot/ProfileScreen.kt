@@ -103,6 +103,8 @@ class ProfileScreen : Activity() {
     private var pendingLanImport: ReviewTarget.Import? = null
     private var readyConnectPreview: ProfileSyncMenuController.ConnectPreview? = null
     private var visibleConnectReview: ProfileSyncMenuController.ConnectRequest? = null
+    private var invalidatedConnectReview: ProfileSyncMenuController.ConnectRequest? = null
+    private var connectProgress: ConnectProgress? = null
     private var applyingConnect: ProfileSyncMenuController.ConnectRequest? = null
     private var resumed = false
     private var pendingLanTransferTab: String? = null
@@ -111,6 +113,7 @@ class ProfileScreen : Activity() {
     private var unregisterAlternateObserver: (() -> Unit)? = null
     private var unregisterSyncListener: (() -> Unit)? = null
     private var syncStatusView: TextView? = null
+    internal var beforeSyncConnectReviewBuild: (() -> Unit)? = null
     internal var beforeSyncConnectClaim: (() -> Unit)? = null
     internal var afterSyncConnectClaim: (() -> Unit)? = null
     internal var tvInputDataSource: TvInputDataSource = defaultTvInputDataSource(this)
@@ -134,16 +137,21 @@ class ProfileScreen : Activity() {
         override fun onSyncStateChanged() {
             val request = syncMenu.current
             if (request != null && applyingConnect !== request && !syncMenu.isCurrent(request)) {
-                clearConnectPreview(request, R.string.profile_sync_settings_retry)
+                invalidateConnectPreview(request)
             }
-            if (!isFinishing && !isDestroyed && !busy &&
-                lanTransferDialog == null && reviewDialogs.reviewDialog == null &&
-                syncActionDialog == null && tvNameDialog == null
-            ) {
-                refreshStateQuietly()
-            }
+            refreshSyncMenuIfIdle()
         }
     }
+
+    private data class ConnectProgress(
+        val request: ProfileSyncMenuController.ConnectRequest,
+        val message: Int,
+    )
+
+    private data class ConnectLayout(
+        val slot: LayoutStore.StoredSlot,
+        val identity: DeviceIdentity,
+    )
 
     private sealed interface ReviewTarget {
         data class Import(
@@ -197,6 +205,7 @@ class ProfileScreen : Activity() {
         val fleetHeader: List<String>,
         val phoneLayoutChanged: Boolean,
         val currentTvName: String?,
+        val connectLayout: ConnectLayout?,
         val unchangedSummary: String,
     ) {
         val current get() = comparison.current
@@ -297,10 +306,8 @@ class ProfileScreen : Activity() {
             renderMenu()
             val pending = pendingStatusMessage
             pendingStatusMessage = null
-            if (pending != null) {
-                status.text = pending
-            } else {
-                status.setText(R.string.profile_idle_hint)
+            if (connectProgress == null) {
+                status.text = pending ?: getString(R.string.profile_idle_hint)
             }
         }
     }
@@ -321,14 +328,25 @@ class ProfileScreen : Activity() {
         super.onStop()
     }
 
-    private fun refreshStateQuietly() {
+    private fun canRefreshSyncMenu(): Boolean =
+        resumed && !busy && !isFinishing && !isDestroyed && lanTransferDialog == null &&
+            reviewDialogs.reviewDialog == null && reviewDialogs.homeDialog == null &&
+            syncActionDialog == null && tvNameDialog == null
+
+    private fun refreshSyncMenuIfIdle() {
+        if (!canRefreshSyncMenu()) return
+        val request = syncMenu.current
+        refreshStateQuietly { canRefreshSyncMenu() && syncMenu.current === request }
+    }
+
+    private fun refreshStateQuietly(canRender: () -> Boolean = { true }) {
         if (busy || isFinishing || isDestroyed) return
         io.execute {
             val result = runCatching {
                 Triple(store.state(), probeHomeSnapshot(), syncMenu.loadBundle())
             }
             runOnUiThread {
-                if (isFinishing || isDestroyed || busy) return@runOnUiThread
+                if (isFinishing || isDestroyed || busy || !canRender()) return@runOnUiThread
                 result.onSuccess { (state, snapshot, syncBundle) ->
                     undoSession.observe(state)
                     currentHomeSnapshot = snapshot
@@ -1390,8 +1408,7 @@ class ProfileScreen : Activity() {
             return
         }
         syncMenu.current?.let { clearConnectPreview(it) }
-        status.setText(R.string.profile_sync_connect_checking)
-        syncMenu.start(pending) { request, result ->
+        val request = syncMenu.start(pending) { request, result ->
             if (!canPresentConnect(request)) return@start
             result.onSuccess { preview ->
                 readyConnectPreview = preview
@@ -1400,13 +1417,31 @@ class ProfileScreen : Activity() {
                 clearConnectPreview(request, R.string.profile_sync_settings_retry)
             }
         }
+        status.text = beginConnectProgress(request, R.string.profile_sync_connect_checking)
     }
 
     private fun canPresentConnect(request: ProfileSyncMenuController.ConnectRequest): Boolean {
         if (syncMenu.current !== request || !resumed || isFinishing || isDestroyed) return false
         if (syncMenu.isCurrent(request)) return true
-        clearConnectPreview(request, R.string.profile_sync_settings_retry)
+        invalidateConnectPreview(request)
         return false
+    }
+
+    private fun invalidateConnectPreview(request: ProfileSyncMenuController.ConnectRequest) {
+        if (visibleConnectReview === request) invalidatedConnectReview = request
+        clearConnectPreview(request, R.string.profile_sync_settings_retry)
+    }
+
+    private fun beginConnectProgress(request: ProfileSyncMenuController.ConnectRequest, message: Int): String {
+        connectProgress = ConnectProgress(request, message)
+        return getString(message)
+    }
+
+    private fun releaseConnectProgress(request: ProfileSyncMenuController.ConnectRequest): Boolean {
+        val progress = connectProgress ?: return false
+        if (progress.request !== request) return false
+        connectProgress = null
+        return status.text == getString(progress.message)
     }
 
     private fun clearConnectPreview(
@@ -1422,8 +1457,9 @@ class ProfileScreen : Activity() {
             visibleConnectReview = null
         }
         if (message != null) {
+            releaseConnectProgress(request)
             status.setText(message)
-        } else if (status.text == getString(R.string.profile_sync_connect_checking)) {
+        } else if (connectProgress?.message != R.string.profile_sync_connect_saving && releaseConnectProgress(request)) {
             status.setText(R.string.profile_idle_hint)
         }
     }
@@ -1446,10 +1482,17 @@ class ProfileScreen : Activity() {
         val target = ReviewTarget.SyncConnect(
             preview.request, preview.imported, preview.fingerprint, preview.validators, preview.error,
         )
-        runIo(
-            "Preparing preview…", { proposal(target) },
-            failed = { clearConnectPreview(preview.request, R.string.profile_sync_settings_retry) },
-        ) { candidate -> showReview(target, candidate) }
+        prepareConnectReview(target)
+    }
+
+    private fun prepareConnectReview(target: ReviewTarget.SyncConnect, changed: Boolean = false) {
+        val progress = if (changed) R.string.profile_sync_connect_refreshing else R.string.profile_sync_connect_preparing
+        runIo(beginConnectProgress(target.request, progress), {
+            beforeSyncConnectReviewBuild?.invoke()
+            proposal(target)
+        }, failed = {
+            clearConnectPreview(target.request, R.string.profile_sync_settings_retry)
+        }) { showReview(target, it, changed = changed) }
     }
 
     private fun exportCurrentProfileBytes(): ByteArray {
@@ -1722,6 +1765,7 @@ class ProfileScreen : Activity() {
             phoneLayoutChanged = target is ReviewTarget.Import && target.fromEditor &&
                 target.openingEditor?.matches(state, editorEntries(orderedBefore)) != true,
             currentTvName = currentId.tvName,
+            connectLayout = if (target is ReviewTarget.SyncConnect) ConnectLayout(state.activeSlot, currentId) else null,
             unchangedSummary = if (target is ReviewTarget.TvNameChange) {
                 "This TV name change does not alter the current TV layout."
             } else {
@@ -1737,7 +1781,10 @@ class ProfileScreen : Activity() {
         saveFailed: Boolean = false,
     ) {
         val connectTarget = target as? ReviewTarget.SyncConnect
-        if (connectTarget != null && !canPresentConnect(connectTarget.request)) return
+        if (connectTarget != null) {
+            if (!canPresentConnect(connectTarget.request)) return
+            releaseConnectProgress(connectTarget.request)
+        }
         if (candidate.phoneLayoutChanged) {
             phoneDraft = null
             focusedRowId = ROW_LAN_TRANSFER
@@ -1802,6 +1849,10 @@ class ProfileScreen : Activity() {
                         clearConnectPreview(request, R.string.profile_sync_connect_cancelled)
                     } else if (visibleConnectReview === request && reviewDialogs.reviewDialog == null) {
                         visibleConnectReview = null
+                    }
+                    if (invalidatedConnectReview === request) {
+                        invalidatedConnectReview = null
+                        refreshSyncMenuIfIdle()
                     }
                 }
             },
@@ -1916,10 +1967,10 @@ class ProfileScreen : Activity() {
     private fun applySyncConnect(
         target: ReviewTarget.SyncConnect,
         candidate: Proposal,
-    ) = runIo(getString(R.string.profile_sync_connect_saving), {
+    ) = runIo(beginConnectProgress(target.request, R.string.profile_sync_connect_saving), {
         val stateBefore = store.state()
         val latest = proposal(target, stateBefore)
-        if (!candidate.matches(latest)) {
+        if (candidate.connectLayout != latest.connectLayout || !candidate.matches(latest)) {
             return@runIo Triple(SyncConnectOutcome.CHANGED, latest, store.state() to syncMenu.loadBundle())
         }
         beforeSyncConnectClaim?.invoke()
@@ -2005,7 +2056,7 @@ class ProfileScreen : Activity() {
         if (syncMenu.current === target.request) {
             clearConnectPreview(target.request, R.string.profile_sync_settings_retry)
         } else {
-            showWithdrawnConnectResult(getString(R.string.profile_sync_settings_retry))
+            showWithdrawnConnectResult(target.request, getString(R.string.profile_sync_settings_retry))
         }
         if (resumed) refreshStateQuietly()
     }) { (outcome, latest, stateAndSync) ->
@@ -2022,10 +2073,11 @@ class ProfileScreen : Activity() {
                 outcome == null -> getString(R.string.profile_sync_connect_cancelled)
                 else -> getString(R.string.profile_sync_settings_retry)
             }
-            showWithdrawnConnectResult(message)
+            showWithdrawnConnectResult(target.request, message)
             if (resumed) renderMenu()
             return@runIo
         }
+        releaseConnectProgress(target.request)
         when (outcome) {
             null -> {
                 clearConnectPreview(target.request)
@@ -2061,10 +2113,7 @@ class ProfileScreen : Activity() {
             }
             SyncConnectOutcome.CHANGED -> {
                 renderMenu()
-                runIo(
-                    "Refreshing preview…", { proposal(target) },
-                    failed = { clearConnectPreview(target.request, R.string.profile_sync_settings_retry) },
-                ) { showReview(target, it, changed = true) }
+                prepareConnectReview(target, changed = true)
             }
             SyncConnectOutcome.FAILED -> {
                 renderMenu()
@@ -2073,8 +2122,8 @@ class ProfileScreen : Activity() {
         }
     }
 
-    private fun showWithdrawnConnectResult(message: String) {
-        if (syncMenu.current != null || status.text != getString(R.string.profile_sync_connect_saving)) return
+    private fun showWithdrawnConnectResult(request: ProfileSyncMenuController.ConnectRequest, message: String) {
+        if (!releaseConnectProgress(request) || syncMenu.current != null) return
         if (resumed) {
             status.text = message
         } else if (pendingStatusMessage == null) {
