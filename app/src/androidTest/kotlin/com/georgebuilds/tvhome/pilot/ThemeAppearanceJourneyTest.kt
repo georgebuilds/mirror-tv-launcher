@@ -1,8 +1,10 @@
 package com.georgebuilds.tvhome.pilot
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import com.georgebuilds.tvhome.core.DeviceMatch
@@ -17,6 +19,8 @@ import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeSection
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.ItemConfig
+import com.georgebuilds.tvhome.core.NewAppsPolicy
+import com.georgebuilds.tvhome.core.NewAppVisibility
 import com.georgebuilds.tvhome.core.ProfilePatch
 import com.georgebuilds.tvhome.core.RailPosition
 import com.georgebuilds.tvhome.core.TileAppearance
@@ -40,6 +44,7 @@ import com.georgebuilds.tvhome.pilot.JourneyTestSupport.seekProfileRowById
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.shell
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.store
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.surface
+import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitOffUi
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitOnUi
 import java.io.File
 import org.json.JSONObject
@@ -55,11 +60,19 @@ class ThemeAppearanceJourneyTest {
     private var home: HomeScreen? = null
     private var profile: ProfileScreen? = null
 
-    @Before fun reset() = resetAppState()
+    private var setupWasHidden = false
+
+    @Before fun reset() {
+        resetAppState()
+        val setup = HomeSetupPrefs(context)
+        setupWasHidden = setup.isHidden()
+        setup.setHidden(true)
+    }
 
     @After fun finish() {
         finishSafely(profile)
         finishSafely(home)
+        HomeSetupPrefs(context).setHidden(setupWasHidden)
         resetAppState()
     }
 
@@ -74,7 +87,7 @@ class ThemeAppearanceJourneyTest {
                 val id = "${theme.value}-${mode.value}"
                 waitOnUi("Theme fixture has focus on Home") { live.surface.findFocus()?.contentDescription == LONG_LABEL }
                 assertTile(live.surface, appearance, LONG_LABEL)
-                capture("$id-home")
+                capture("$id-home", appearance) { live.surface.findFocus() }
                 val backdrop = live.surface.background
                 injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
                 waitOnUi("D-pad moves to second tile") { live.surface.findFocus()?.contentDescription == LABEL_B }
@@ -84,10 +97,10 @@ class ThemeAppearanceJourneyTest {
 
                 val menu = openProfileFromHome(live).also { profile = it }
                 assertTrue(collectVisibleTexts(menu.window.decorView).any { it == "Theme default (${appearance.effectiveFont.label})" })
-                capture("$id-profile")
+                capture("$id-profile", appearance) { menu.window.currentFocus }
                 val review = preview(menu, fixture)
                 assertTile(review, appearance, LONG_LABEL)
-                capture("$id-see-on-home")
+                capture("$id-see-on-home", appearance) { review.findFocus() }
                 finishSafely(menu)
                 profile = null
             }
@@ -108,7 +121,7 @@ class ThemeAppearanceJourneyTest {
         val live = openFreshHome().also { home = it }
         seekHomeComponent(live, ID_A)
         assertTile(live.surface, base.appearance, LONG_LABEL)
-        capture("hearth-dark-list-right")
+        capture("hearth-dark-list-right", base.appearance) { live.surface.findFocus() }
         val menu = openProfileFromHome(live).also { profile = it }
         for ((row, announcement) in listOf(
             R.id.profile_font to "Font",
@@ -162,7 +175,7 @@ class ThemeAppearanceJourneyTest {
                     collectVisibleTexts(grid.surface).any { it.contains(LONG_LABEL) } &&
                     LABEL_B !in collectVisibleTexts(grid.surface)
             }
-            capture("hearth-light-grid-hidden-large-text")
+            capture("hearth-light-grid-hidden-large-text", appearance) { grid.surface.findFocus() }
 
             val listAppearance = appearance.copy(layout = HomeLayout.LIST)
             assertEquals(LayoutStore.Result.SAVED, store.applyDocument(
@@ -174,7 +187,7 @@ class ThemeAppearanceJourneyTest {
             waitOnUi("List shows the unfocused app name even with Grid labels hidden") {
                 LABEL_B in collectVisibleTexts(list.surface)
             }
-            capture("hearth-light-list-right-large-text")
+            capture("hearth-light-list-right-large-text", listAppearance) { list.surface.findFocus() }
         } finally {
             finishSafely(home)
             home = null
@@ -204,6 +217,7 @@ class ThemeAppearanceJourneyTest {
     private fun fixture(appearance: HomeAppearance): HomeProfile = HomeProfile(
         sections = listOf(HomeSection("watch", "Watch", listOf(ID_A, ID_B))),
         startFocus = ID_A,
+        newApps = NewAppsPolicy(tv = NewAppVisibility.HIDE),
         header = HomeHeader(title = "Living room", showSubtitle = false),
         items = mapOf(ID_A to ItemConfig(label = LONG_LABEL)),
         appearance = appearance,
@@ -242,11 +256,38 @@ class ThemeAppearanceJourneyTest {
         }
     }
 
-    private fun capture(name: String) {
-        instrumentation.waitForIdleSync()
-        val dir = File(context.filesDir, "theme-evidence").apply { mkdirs() }
-        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+    private fun capture(name: String, appearance: HomeAppearance, focusedView: () -> View?) {
+        val ring = HomePalette.of(appearance).ring
+        val target = Rect()
+        var captured: Bitmap? = null
+        waitOffUi("Expected focus ring was not presented in $name", timeoutMs = 10_000L) {
+            instrumentation.runOnMainSync {
+                val view = checkNotNull(focusedView())
+                val location = IntArray(2)
+                view.getLocationOnScreen(location)
+                target.set(location[0], location[1], location[0] + view.width, location[1] + view.height)
+            }
+            val screenshot = instrumentation.uiAutomation.takeScreenshot() ?: return@waitOffUi false
+            val readable = if (screenshot.config == Bitmap.Config.HARDWARE) {
+                screenshot.copy(Bitmap.Config.ARGB_8888, false).also { screenshot.recycle() }
+            } else {
+                screenshot
+            }
+            // The View can have input focus before SurfaceFlinger presents that window.
+            val center = target.centerX()
+            val span = target.width() / 5
+            val top = target.top.coerceAtLeast(0)
+            val left = (center - span).coerceAtLeast(0)
+            val right = (center + span).coerceAtMost(readable.width)
+            val hasRing = (top until (top + 6).coerceAtMost(readable.height)).any { y ->
+                (left until right step 2).count { x -> readable.getPixel(x, y) == ring } >= span / 2
+            }
+            if (hasRing && span > 0) captured = readable else readable.recycle()
+            captured != null
+        }
+        val bitmap = checkNotNull(captured)
         try {
+            val dir = File(context.filesDir, "theme-evidence").apply { mkdirs() }
             File(dir, "$name.png").outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally {
             bitmap.recycle()
