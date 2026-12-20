@@ -174,6 +174,15 @@ class LayoutJourneyInstrumentedTest {
         )
         val savedPrefs = layoutPrefsSnapshot()
         writeImportFile(LayoutProfile.encode(proposal).toString(Charsets.UTF_8))
+        val previewRow = "Preview transfer file"
+        seekProfileRow(screen, previewRow)
+        lateinit var openingCard: View
+        instrumentation.runOnMainSync {
+            openingCard = screen.menuRowCards.single { (label, _) -> label == previewRow }.second
+        }
+        waitOnUi("$previewRow did not have input focus before opening review") {
+            screen.hasWindowFocus() && screen.window.currentFocus === openingCard
+        }
         val review = openPreviewTransfer(screen, "first review page") { texts ->
             texts.any { it.startsWith("Page 1 of ") && LABEL_A in it }
         }
@@ -219,8 +228,8 @@ class LayoutJourneyInstrumentedTest {
             assertTrue(review.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus())
         }
         injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        waitOnUi("Cancel did not return focus to Preview transfer file") {
-            !screen.isReviewShowing && screen.focusedRowLabel == "Preview transfer file"
+        waitOnUi("Cancel did not restore Profile window focus and input focus to the $previewRow card") {
+            screen.activeReviewDialog == null && screen.hasWindowFocus() && screen.window.currentFocus === openingCard
         }
         assertEquals("Preview navigation and Cancel leave the saved profile and Undo intact", savedPrefs, layoutPrefsSnapshot())
     }
