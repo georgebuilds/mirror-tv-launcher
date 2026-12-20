@@ -77,6 +77,7 @@ internal fun HomePalette.toWebThemeTokens(appearance: HomeAppearance): WebThemeT
     text = colorHex(text),
     secondary = colorHex(secondaryText),
     ring = colorHex(ring),
+    focusFill = colorHex(focusFill),
     accentDeep = colorHex(accentDeep),
     accentText = colorHex(accentText),
     success = colorHex(success),

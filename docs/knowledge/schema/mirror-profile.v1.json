@@ -659,7 +659,7 @@
     },
     "font": {
       "type": "string",
-      "description": "Typography family (default system; bundled SIL OFL 1.1 families include atkinson, inter, literata, plex-mono).",
+      "description": "Explicit typography family (omit to use the resolved theme font).",
       "enum": [
         "system",
         "atkinson",
@@ -670,7 +670,7 @@
     },
     "tileRadius": {
       "type": "string",
-      "description": "Concentric outer/inner corner radius token for Home tiles (default rounded).",
+      "description": "Explicit outer and inner corner treatment for Home tiles (omit to use the resolved theme corners).",
       "enum": [
         "sharp",
         "subtle",
@@ -681,7 +681,7 @@
     },
     "tileShadow": {
       "type": "string",
-      "description": "GPU elevation drop shadow preset for Home tiles (default none).",
+      "description": "Explicit elevation for Home tiles (omit to use the resolved theme elevation).",
       "enum": [
         "none",
         "subtle",
@@ -737,6 +737,78 @@
         },
         "tiles": {
           "$ref": "#/$defs/tileStyle"
+        }
+      }
+    },
+    "tileStylePatch": {
+      "type": "object",
+      "description": "Partial tile styling. Omission inherits the base field. Null radius or shadow follows the resolved theme.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "radius": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/tileRadius"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shadow": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/tileShadow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "showLabels": {
+          "type": "boolean",
+          "description": "Whether Grid tiles show text labels below artwork by default (default true; List layout always shows labels)."
+        }
+      }
+    },
+    "appearancePatch": {
+      "type": "object",
+      "description": "Partial appearance. Omission inherits the base field. Null font follows the resolved theme.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonCredentialKey"
+      },
+      "additionalProperties": false,
+      "properties": {
+        "theme": {
+          "$ref": "#/$defs/theme"
+        },
+        "colorMode": {
+          "$ref": "#/$defs/colorMode"
+        },
+        "layout": {
+          "$ref": "#/$defs/layout"
+        },
+        "railPosition": {
+          "$ref": "#/$defs/railPosition"
+        },
+        "panelPlacement": {
+          "$ref": "#/$defs/panelPlacement"
+        },
+        "font": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/font"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tiles": {
+          "$ref": "#/$defs/tileStylePatch"
         }
       }
     },
@@ -961,7 +1033,7 @@
           "$ref": "#/$defs/itemsPatchMap"
         },
         "appearance": {
-          "$ref": "#/$defs/appearanceConfig"
+          "$ref": "#/$defs/appearancePatch"
         },
         "panels": {
           "$ref": "#/$defs/panels"

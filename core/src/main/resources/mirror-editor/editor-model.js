@@ -73,8 +73,9 @@
     railPosition: { left: 'Left', right: 'Right' },
     panelPlacement: { top: 'Top', rail: 'In rail' }
   };
+  var THEME_DEFAULT = 'theme-default';
   var STYLE_NAMES = {
-    font: { system: 'System', atkinson: 'Atkinson', inter: 'Inter', literata: 'Literata', 'plex-mono': 'IBM Plex Mono' },
+    font: { system: 'System', atkinson: 'Atkinson Hyperlegible Next', inter: 'Inter', literata: 'Literata', 'plex-mono': 'IBM Plex Mono' },
     tileRadius: { sharp: 'Sharp', subtle: 'Subtle', rounded: 'Rounded', soft: 'Soft', large: 'Large' },
     tileShadow: { none: 'None', subtle: 'Subtle', medium: 'Medium', deep: 'Deep' },
     tileLabels: { show: 'Show', hide: 'Hide' }
@@ -98,9 +99,9 @@
     layout: 'grid',
     railPosition: 'left',
     panelPlacement: 'top',
-    font: 'system',
-    tileRadius: 'rounded',
-    tileShadow: 'none',
+    font: THEME_DEFAULT,
+    tileRadius: THEME_DEFAULT,
+    tileShadow: THEME_DEFAULT,
     tileLabels: 'show'
   };
   var LOOK_TITLES = {
@@ -1044,6 +1045,15 @@
     return tidy(next);
   }
 
+  function lookName(field, value) {
+    return value === THEME_DEFAULT ? 'Theme default' : (NAMES[field] || STYLE_NAMES[field])[value];
+  }
+
+  function effectiveStyle(profile, field, palette) {
+    var choice = look(profile, field);
+    return choice === THEME_DEFAULT ? palette[field] : choice;
+  }
+
   function restOf(profile) {
     var rest = (profile && isObject(profile.screenRest)) ? profile.screenRest : {};
     return {
@@ -1080,6 +1090,7 @@
       '--text': palette.text,
       '--secondary': palette.secondary,
       '--ring': palette.ring,
+      '--focus-fill': palette.focusFill,
       '--btn': palette.isDark ? palette.ring : palette.accentDeep,
       '--accent-text': palette.accentText,
       '--success': palette.success,
@@ -1322,17 +1333,17 @@
     return true;
   }
 
-  function isValidAppearance(app) {
+  function isValidAppearance(app, allowReset) {
     if (!isObject(app) || !hasOnly(app, APPEARANCE_FIELDS)) return false;
     if (!Object.keys(NAMES).every(function (field) {
       return app[field] === undefined || own(NAMES[field], app[field]);
     })) return false;
-    if (app.font !== undefined && !own(STYLE_NAMES.font, app.font)) return false;
+    if (app.font !== undefined && !(allowReset && app.font === null) && !own(STYLE_NAMES.font, app.font)) return false;
     if (app.tiles !== undefined) {
       var tiles = app.tiles;
       if (!isObject(tiles) || !hasOnly(tiles, TILES_FIELDS)) return false;
-      if (tiles.radius !== undefined && !own(STYLE_NAMES.tileRadius, tiles.radius)) return false;
-      if (tiles.shadow !== undefined && !own(STYLE_NAMES.tileShadow, tiles.shadow)) return false;
+      if (tiles.radius !== undefined && !(allowReset && tiles.radius === null) && !own(STYLE_NAMES.tileRadius, tiles.radius)) return false;
+      if (tiles.shadow !== undefined && !(allowReset && tiles.shadow === null) && !own(STYLE_NAMES.tileShadow, tiles.shadow)) return false;
       if (tiles.showLabels !== undefined && typeof tiles.showLabels !== 'boolean') return false;
     }
     return true;
@@ -1374,7 +1385,7 @@
   function isValidDomainFields(obj, allowNull) {
     if (obj.home !== undefined && !isValidHome(obj.home, allowNull)) return false;
     if (obj.items !== undefined && !isValidItems(obj.items, allowNull)) return false;
-    if (obj.appearance !== undefined && !isValidAppearance(obj.appearance)) return false;
+    if (obj.appearance !== undefined && !isValidAppearance(obj.appearance, allowNull)) return false;
     if (obj.panels !== undefined && (!Array.isArray(obj.panels) || obj.panels.length > 2 || !obj.panels.every(function (panel) {
       return isObject(panel) && typeof panel.title === 'string';
     }))) return false;
@@ -1484,11 +1495,6 @@
     return JSON.stringify(scheduleOf(profile));
   }
 
-  function lookDisplayName(field, value) {
-    if (own(NAMES, field)) return NAMES[field][value];
-    return STYLE_NAMES[field][value];
-  }
-
   /** What Preview layout on the TV will differ by, as lines of { title, detail }. */
   function changes(base, draft, entries) {
     var lines = [];
@@ -1566,7 +1572,7 @@
       var was = look(base, field);
       var now = look(draft, field);
       if (was !== now) {
-        lines.push({ title: LOOK_TITLES[field] + ': ' + lookDisplayName(field, was) + ' → ' + lookDisplayName(field, now), detail: null });
+        lines.push({ title: LOOK_TITLES[field] + ': ' + lookName(field, was) + ' → ' + lookName(field, now), detail: null });
       }
     });
     if (panelsText(base) !== panelsText(draft)) {
@@ -1810,6 +1816,9 @@
     SYNC_INTERVALS: SYNC_INTERVALS,
     REST_DISPLAYS: REST_DISPLAYS,
     look: look,
+    lookName: lookName,
+    THEME_DEFAULT: THEME_DEFAULT,
+    effectiveStyle: effectiveStyle,
     setLook: setLook,
     restOf: restOf,
     setRest: setRest,
@@ -1845,6 +1854,7 @@
     effectiveItem: effectiveItem,
     displayName: displayName,
     boards: boards,
+    resolveKeys: resolveKeys,
     unavailableCount: unavailableCount,
     toggle: toggle,
     moveTo: moveTo,

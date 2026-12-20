@@ -62,6 +62,7 @@ private fun tvPalettes(source: String): Map<String, WebThemeTokens> {
             text = colors.getValue("text"),
             secondary = colors.getValue("secondaryText"),
             ring = colors.getValue("ring"),
+            focusFill = colors["focusFill"] ?: colors.getValue("ring"),
             accentDeep = colors.getValue("accentDeep"),
             accentText = colors.getValue("accentText"),
             success = colors.getValue("success"),

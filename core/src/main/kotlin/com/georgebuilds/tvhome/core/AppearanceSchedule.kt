@@ -120,6 +120,9 @@ data class ScheduleEvaluation(
     val clockUnset: Boolean,
     val nextTransitionAtMillis: Long?,
 ) {
+    fun appearance(base: HomeAppearance): HomeAppearance =
+        base.copy(theme = effectiveTheme, colorMode = effectiveColorMode)
+
     val overridesTheme: Boolean get() = activeWindow?.set?.theme != null
     val overridesColorMode: Boolean get() = activeWindow?.set?.colorMode != null
     val overridesScreenRest: Boolean get() = activeWindow?.set?.screenRest != null
