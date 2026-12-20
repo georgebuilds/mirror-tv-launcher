@@ -584,15 +584,22 @@ class ProfileSyncRegressionTest {
     @Test fun cleanupFailureKeepsDisconnectRetryAndDiscardIntentAcrossEdits() = withHarness { h, server ->
         connectAndApplyFirstSync(h, server, fleetJson(revision = "2026-12-18.1", baseTheme = "lumen"))
         val sourceDocument = h.layoutStore.state().activeSlot.document
+        val base = h.layoutStore.active()
+        assertEquals(
+            LayoutStore.Result.SAVED,
+            h.layoutStore.saveAppearance(base, base.appearance.copy(colorMode = HomeColorMode.LIGHT), base),
+        )
         val badStage = File(File(h.context.noBackupFilesDir, ProfileSyncConfigStore.SYNC_DIR), ProfileSyncConfigStore.STAGED_FILE)
         assertTrue(badStage.mkdir())
         File(badStage, "child").writeText("simulates a staged file cleanup failure")
         try {
             assertFalse(h.coordinator.disconnect(keepOverrides = false))
             assertEquals(false, h.configStore.load().disconnectKeepChanges)
+            assertNotNull(h.configStore.load().disconnectId)
             assertEquals(ProfileSyncCoordinator.PullOutcome.SKIPPED, h.coordinator.pullOnceBlocking())
 
             val expected = h.layoutStore.active()
+            assertEquals(base, expected)
             assertEquals(
                 LayoutStore.Result.SAVED,
                 h.layoutStore.saveAppearance(expected, expected.appearance.copy(theme = HomeTheme.GLADE), expected),
@@ -602,11 +609,33 @@ class ProfileSyncRegressionTest {
         } finally {
             assertTrue(badStage.deleteRecursively())
         }
-        // A retry uses the saved discard choice even if the client sends "keep".
-        assertTrue(h.coordinator.disconnect(keepOverrides = true))
-        assertFalse(h.configStore.load().isConfigured)
-        assertNull(h.configStore.load().disconnectKeepChanges)
-        assertEquals(LayoutStore.StoredSlot(sourceDocument), h.layoutStore.state().activeSlot)
+        val reopenedConfig = ProfileSyncConfigStore(h.context)
+        val reopenedLayout = LayoutStore(h.context, h.identityPrefs)
+        val reopened = ProfileSyncCoordinator(
+            context = h.context,
+            configStore = reopenedConfig,
+            secretBox = h.secretBox,
+            layoutStore = reopenedLayout,
+            identityPrefs = h.identityPrefs,
+            registerScreenReceiver = false,
+        )
+        try {
+            // The original mode override was discarded. A retry retains the later theme edit.
+            assertEquals(false, reopenedConfig.load().disconnectKeepChanges)
+            assertTrue(reopened.disconnect(keepOverrides = false))
+            assertFalse(reopenedConfig.load().isConfigured)
+            assertNull(reopenedConfig.load().disconnectKeepChanges)
+            assertNull(reopenedConfig.load().disconnectId)
+            val state = reopenedLayout.state()
+            assertTrue(state.activeSlot.override.isEmpty)
+            assertEquals(HomeTheme.GLADE, state.active.appearance.theme)
+            assertEquals(HomeColorMode.DARK, state.active.appearance.colorMode)
+            assertEquals(HomeTheme.GLADE, FleetProfile.match(state.activeSlot.document, state.identity)?.set?.theme)
+            assertTrue(reopenedLayout.undo())
+            assertEquals(LayoutStore.StoredSlot(sourceDocument), reopenedLayout.state().activeSlot)
+        } finally {
+            reopened.shutdown()
+        }
     }
 
     @Test fun localEditCannotLeaveAnOverrideBetweenLayoutAndConfigCleanup() = withHarness { h, server ->
@@ -620,7 +649,7 @@ class ProfileSyncRegressionTest {
         val release = CountDownLatch(1)
         val disconnected = AtomicReference<Boolean>()
         val cleanup = Thread {
-            disconnected.set(h.layoutStore.finishSyncDisconnect(keepChanges = false) {
+            disconnected.set(h.layoutStore.finishSyncDisconnect(id = "test-disconnect", keepChanges = false) {
                 beforeClear.countDown()
                 release.await(15, TimeUnit.SECONDS) && h.configStore.clear()
             })

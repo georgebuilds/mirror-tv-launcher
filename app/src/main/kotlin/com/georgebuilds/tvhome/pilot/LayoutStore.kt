@@ -89,6 +89,7 @@ internal class LayoutStore(
     private val isSyncActive: () -> Boolean = { ProfileSyncConfigStore(context).load().enabled },
 ) {
     private val prefs by lazy { context.applicationContext.getSharedPreferences("layout", Context.MODE_PRIVATE) }
+    private val syncConfig by lazy { ProfileSyncConfigStore(context) }
 
     data class StoredSlot(
         val document: FleetDocument,
@@ -117,6 +118,7 @@ internal class LayoutStore(
         val clearDismissed: Boolean = false,
         val clearStaged: Boolean = false,
         val clearAllSync: Boolean = false,
+        val resolvedDisconnect: String? = null,
     )
 
     data class State(
@@ -138,12 +140,14 @@ internal class LayoutStore(
         const val KEY_SYNC_DISMISSED = "sync/dismissed"
         const val KEY_SYNC_STATUS = "sync/status"
         const val KEY_SYNC_STAGED = "sync/staged"
+        private const val KEY_SYNC_RESOLVED_DISCONNECT = "sync/resolvedDisconnect"
         private val ALL_SYNC_KEYS = listOf(
             KEY_SYNC_APPLIED,
             KEY_SYNC_VALIDATORS,
             KEY_SYNC_DISMISSED,
             KEY_SYNC_STATUS,
             KEY_SYNC_STAGED,
+            KEY_SYNC_RESOLVED_DISCONNECT,
         )
         private val lock = Any()
 
@@ -290,6 +294,10 @@ internal class LayoutStore(
         @Suppress("UNUSED_PARAMETER") identity: DeviceIdentity,
         syncPatch: SyncCommitPatch = SyncCommitPatch(),
     ): Boolean {
+        val pendingDisconnect = syncConfig.load().disconnectId
+        if (pendingDisconnect != null && syncPatch.resolvedDisconnect != pendingDisconnect &&
+            prefs.getString(KEY_SYNC_RESOLVED_DISCONNECT, null) != pendingDisconnect
+        ) return false
         val old = prefs.all.filterKeys {
             it == PROFILE_V4 ||
                 it == "revision" ||
@@ -310,6 +318,7 @@ internal class LayoutStore(
             if (syncPatch.clearDismissed) editor.remove(KEY_SYNC_DISMISSED)
             if (syncPatch.clearStaged) editor.remove(KEY_SYNC_STAGED)
         }
+        syncPatch.resolvedDisconnect?.let { editor.putString(KEY_SYNC_RESOLVED_DISCONNECT, it) }
         if (runCatching { editor.commit() }.getOrDefault(false)) {
             return true
         }
@@ -472,9 +481,28 @@ internal class LayoutStore(
 
     fun clearSyncLedger(): Boolean = transaction { clearSyncLedgerLocked() }
 
-    // Keep edits serialized with cleanup until the configuration stops treating them as sync overrides.
-    fun finishSyncDisconnect(keepChanges: Boolean, clearConfig: () -> Boolean): Boolean = transaction {
-        resolveSyncDisable(keepChanges, clearLedger = true) && clearConfig()
+    // Record which disconnect has resolved its original overrides in the same write as the layout.
+    // An edit accepted after that write belongs to the local layout even if config cleanup failed.
+    fun finishSyncDisconnect(id: String, keepChanges: Boolean, clearConfig: () -> Boolean): Boolean = transaction {
+        val resolved = prefs.getString(KEY_SYNC_RESOLVED_DISCONNECT, null) == id
+        val current = read()
+        if (!resolved || !current.active.override.isEmpty) {
+            val identity = identityPrefs.identity()
+            val next = if (current.active.override.isEmpty) {
+                current
+            } else {
+                val document = if (resolved || keepChanges) {
+                    FleetProfile.fold(current.active.document, identity, current.active.override)
+                } else current.active.document
+                Snapshot(StoredSlot(document), if (resolved) current.undo else UndoEntry(current.active))
+            }
+            if (!write(next, identity, SyncCommitPatch(clearAllSync = true, resolvedDisconnect = id))) {
+                return@transaction false
+            }
+        }
+        if (!clearConfig()) return@transaction false
+        prefs.edit().remove(KEY_SYNC_RESOLVED_DISCONNECT).apply()
+        true
     }
 
     private fun clearSyncLedgerLocked(): Boolean {

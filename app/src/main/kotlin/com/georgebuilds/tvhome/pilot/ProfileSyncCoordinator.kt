@@ -362,10 +362,11 @@ internal class ProfileSyncCoordinator internal constructor(
         invalidateConnection(restoreStatus = true)
         val config = configStore.load()
         val keepChanges = config.disconnectKeepChanges ?: keepOverrides
+        val disconnectId = config.disconnectId ?: java.util.UUID.randomUUID().toString()
         // Persist the choice before touching layout or credentials so a failed cleanup can be retried.
-        val recorded = config.disconnectKeepChanges != null ||
-            configStore.save(config.copy(disconnectKeepChanges = keepChanges))
-        val cleared = recorded && layoutStore.finishSyncDisconnect(keepChanges) {
+        val recorded = config.disconnectId != null ||
+            configStore.save(config.copy(disconnectKeepChanges = keepChanges, disconnectId = disconnectId))
+        val cleared = recorded && layoutStore.finishSyncDisconnect(disconnectId, keepChanges) {
             secretBox.clearForDisconnect() && configStore.clear()
         }
         notifyStateChanged()

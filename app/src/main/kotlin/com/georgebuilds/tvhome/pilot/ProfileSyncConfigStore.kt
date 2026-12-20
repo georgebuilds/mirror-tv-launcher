@@ -72,6 +72,7 @@ internal data class ProfileSyncConfig(
     val source: SyncSource? = null,
     val credential: StoredCredentialMeta = StoredCredentialMeta.none(),
     val disconnectKeepChanges: Boolean? = null,
+    val disconnectId: String? = null,
 ) {
     val isConfigured: Boolean get() = source != null
 }
@@ -115,8 +116,11 @@ internal class ProfileSyncConfigStore internal constructor(
     }
 
     fun save(config: ProfileSyncConfig): Boolean = synchronized(lock) {
+        val previous = storage.getString(KEY_CONFIG)
         val normalized = normalize(config)
-        storage.putString(KEY_CONFIG, encode(normalized))
+        if (storage.putString(KEY_CONFIG, encode(normalized))) return@synchronized true
+        if (previous == null) storage.remove(KEY_CONFIG) else storage.putString(KEY_CONFIG, previous)
+        false
     }
 
     fun clear(): Boolean = synchronized(lock) {
@@ -238,6 +242,7 @@ internal class ProfileSyncConfigStore internal constructor(
                 source = source,
                 credential = credential,
                 disconnectKeepChanges = config.disconnectKeepChanges,
+                disconnectId = config.disconnectId.takeIf { config.disconnectKeepChanges != null },
             )
         }
 
@@ -250,6 +255,7 @@ internal class ProfileSyncConfigStore internal constructor(
                 .put("intervalMinutes", normalized.intervalMinutes)
             normalized.source?.let { root.put("source", encodeSource(it)) }
             normalized.disconnectKeepChanges?.let { root.put("disconnectKeepChanges", it) }
+            normalized.disconnectId?.let { root.put("disconnectId", it) }
             root.put("credential", encodeCredential(normalized.credential))
             return root.toString()
         }
@@ -282,6 +288,7 @@ internal class ProfileSyncConfigStore internal constructor(
                 source = source,
                 credential = credential,
                 disconnectKeepChanges = root.opt("disconnectKeepChanges") as? Boolean,
+                disconnectId = (root.opt("disconnectId") as? String)?.takeIf { it.isNotEmpty() },
             )
         }
 
