@@ -35,15 +35,16 @@ PROFILE_ORDER = [
     "Rest screen now",
     "Ambient timer",
     "Ambient display",
-    "Sync source",
-    "Sync now",
-    "Review update",
     "Export transfer file",
     "Preview transfer file",
     "Export with file picker",
     "Preview with file picker",
     "Undo last change",
     "Reset to default layout",
+    "This TV name",
+    "Sync source",
+    "Sync now",
+    "Review update",
 ]
 
 
