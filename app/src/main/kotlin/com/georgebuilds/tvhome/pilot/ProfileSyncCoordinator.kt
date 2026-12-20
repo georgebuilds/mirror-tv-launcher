@@ -335,7 +335,12 @@ internal class ProfileSyncCoordinator internal constructor(
         bumpEpoch()
         cancelInFlightAndTimers()
         // Wait for a pull that is still returning from the network, so nothing it does lands after the wipe.
-        val locked = pullLock.tryLock(DISCONNECT_WAIT_MS, TimeUnit.MILLISECONDS)
+        // A pull may also take the lock between the cancel above and this wait, with the new epoch and a
+        // fresh call, so each slice of the wait moves the epoch on and cancels again.
+        val locked = lockRecancelling(pullLock, DISCONNECT_WAIT_MS, DISCONNECT_WAIT_SLICE_MS) {
+            bumpEpoch()
+            cancelInFlightAndTimers()
+        }
         try {
             cancelTimersLocked()
             synchronized(stateLock) {
@@ -1204,6 +1209,27 @@ internal class ProfileSyncCoordinator internal constructor(
 
         /** How long [disconnect] waits for a cancelled pull to return before clearing anyway. */
         private const val DISCONNECT_WAIT_MS = 20_000L
+        private const val DISCONNECT_WAIT_SLICE_MS = 100L
+
+        /**
+         * Tries to take [lock] for up to [timeoutMs], calling [recancel] after each [sliceMs] it stays
+         * held, so whoever took it in the meantime is cancelled too. True when the lock was taken.
+         */
+        internal fun lockRecancelling(
+            lock: ReentrantLock,
+            timeoutMs: Long,
+            sliceMs: Long,
+            nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
+            recancel: () -> Unit,
+        ): Boolean {
+            val deadline = nowMs() + timeoutMs
+            while (true) {
+                val remaining = deadline - nowMs()
+                if (remaining <= 0L) return false
+                if (lock.tryLock(minOf(sliceMs, remaining), TimeUnit.MILLISECONDS)) return true
+                recancel()
+            }
+        }
 
         @Volatile private var instance: ProfileSyncCoordinator? = null
 
