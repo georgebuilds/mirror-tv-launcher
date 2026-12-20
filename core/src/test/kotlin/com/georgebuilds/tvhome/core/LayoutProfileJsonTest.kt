@@ -4,8 +4,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class LayoutProfileJsonTest {
-    private val first = "com.test/.First"
-    private val second = "com.test/.Second"
+    private val first = "com.test/com.test.First"
+    private val second = "com.test/com.test.Second"
     private val thumbnail = ThumbnailSpec("assets/test.webp")
     private val panel = HookPanel("agenda", "Agenda", PanelTemplate.AGENDA, "http://192.168.0.2/agenda.json", 30)
     private val policy = NewAppsPolicy(tv = NewAppVisibility.HIDE, position = NewAppPosition.START)
@@ -39,6 +39,7 @@ class LayoutProfileJsonTest {
 
     @Test
     fun completeProfileRetainsOrderingAndOptionalBlocks() {
+        val third = "com.test/com.test.Third"
         val allDays = ScheduleWindow(
             "every-day",
             fromMinutes = 22 * 60,
@@ -66,7 +67,7 @@ class LayoutProfileJsonTest {
                 startFocus = "section:watch",
                 header = HomeHeader("Household", subtitle = "Welcome", showSubtitle = false),
                 hidden = setOf(second, first),
-                shown = setOf("com.test/.Third"),
+                shown = setOf(third),
                 newApps = policy,
                 items = mapOf(
                     second to ItemConfig(
@@ -74,7 +75,7 @@ class LayoutProfileJsonTest {
                         showLabel = false,
                     ),
                     first to ItemConfig(label = "First", thumbnail = thumbnail),
-                    "com.test/.Third" to ItemConfig(),
+                    third to ItemConfig(),
                 ),
                 appearance = HomeAppearance(
                     theme = HomeTheme.GLADE,
@@ -90,7 +91,7 @@ class LayoutProfileJsonTest {
                 schedule = listOf(allDays, weekend),
             ),
             devices = listOf(
-                DeviceOverlay("living", DeviceMatch(tvName = "Living"), ProfilePatch.EMPTY),
+                DeviceOverlay("living", DeviceMatch(tvName = "living"), ProfilePatch.EMPTY),
                 DeviceOverlay("bedroom", DeviceMatch(deviceCodename = "lushan"), ProfilePatch(schedule = listOf(weekend))),
             ),
         )
@@ -101,7 +102,7 @@ class LayoutProfileJsonTest {
             "home":{"sections":[{"id":"watch","title":"Watch","showLabels":false,"items":["$second","$first"]},
             {"id":"play","title":"Play","items":[]}],"startFocus":"section:watch",
             "header":{"title":"Household","subtitle":"Welcome","showSubtitle":false},
-            "hidden":["$first","$second"],"shown":["com.test/.Third"],
+            "hidden":["$first","$second"],"shown":["$third"],
             "newApps":{"tv":"hide","standard":"hide","position":"start"}},
             "items":{"$first":{"label":"First","thumbnail":"assets/test.webp"},
             "$second":{"thumbnail":{"source":"assets/test.webp","fit":"contain","background":"#000000"},"showLabel":false}},
@@ -112,7 +113,7 @@ class LayoutProfileJsonTest {
             "schedule":[{"id":"every-day","from":"22:00","to":"08:00","set":{"theme":"hearth"}},
             {"id":"weekend","days":["sat","sun"],"from":"12:00","to":"13:00","set":{"colorMode":"light",
             "screenRest":{"idleMinutes":10,"showClock":true,"showPanels":false}}}],
-            "devices":[{"id":"living","match":{"tvName":"Living"},"set":{}},
+            "devices":[{"id":"living","match":{"tvName":"living"},"set":{}},
             {"id":"bedroom","match":{"deviceCodename":"lushan"},"set":{"schedule":[
             {"id":"weekend","days":["sat","sun"],"from":"12:00","to":"13:00","set":{"colorMode":"light",
             "screenRest":{"idleMinutes":10,"showClock":true,"showPanels":false}}}]}}]}
