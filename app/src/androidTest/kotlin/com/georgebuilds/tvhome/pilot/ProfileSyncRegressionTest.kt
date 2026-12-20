@@ -22,6 +22,7 @@ import com.georgebuilds.tvhome.core.profilesync.ProfileSyncReconciler
 import com.georgebuilds.tvhome.core.profilesync.StageReason
 import com.georgebuilds.tvhome.core.profilesync.SyncSecret
 import com.georgebuilds.tvhome.core.profilesync.Validators
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -245,7 +246,12 @@ class ProfileSyncRegressionTest {
         """.trimIndent()
     }
 
-    private fun connectAndApplyFirstSync(harness: Harness, server: LoopbackProfileServer, json: String) {
+    private fun connectAndApplyFirstSync(
+        harness: Harness,
+        server: LoopbackProfileServer,
+        json: String,
+        choice: ConflictChoice = ConflictChoice.USE_REPO_VERSION,
+    ) {
         server.body.set(json)
         server.etag.set("\"v1\"")
         harness.configStore.save(
@@ -265,7 +271,7 @@ class ProfileSyncRegressionTest {
             expectedActiveSlot = harness.layoutStore.state().activeSlot,
             review = review,
             remoteDoc = review.imported.toFleetDocument(),
-            choice = ConflictChoice.USE_REPO_VERSION,
+            choice = choice,
         )
         assertEquals(LayoutStore.Result.SAVED, applied)
         assertEquals(SyncStatusState.UP_TO_DATE, harness.layoutStore.syncStatus().state)
@@ -488,6 +494,9 @@ class ProfileSyncRegressionTest {
         assertTrue(after.activeSlot.override.isEmpty)
         assertEquals(HomeTheme.GLADE, after.active.appearance.theme)
         assertEquals(HomeTheme.GLADE, FleetProfile.match(after.activeSlot.document, after.identity)?.set?.theme)
+        assertTrue(h.layoutStore.undo())
+        assertEquals(after.active, h.layoutStore.active())
+        assertTrue(h.layoutStore.state().activeSlot.override.isEmpty)
     }
 
     @Test fun disconnectDuringAPullThatHasFetchedLeavesNothingBehind() {
@@ -605,8 +614,16 @@ class ProfileSyncRegressionTest {
                 LayoutStore.Result.SAVED,
                 h.layoutStore.saveAppearance(expected, expected.appearance.copy(theme = HomeTheme.GLADE), expected),
             )
-            assertEquals(sourceDocument, h.layoutStore.state().activeSlot.document)
-            assertFalse(h.layoutStore.state().activeSlot.override.isEmpty)
+            val firstEdit = h.layoutStore.active()
+            assertEquals(
+                LayoutStore.Result.SAVED,
+                h.layoutStore.saveAppearance(firstEdit, firstEdit.appearance.copy(theme = HomeTheme.HEARTH), firstEdit),
+            )
+            val state = h.layoutStore.state()
+            assertEquals(sourceDocument, state.activeSlot.document)
+            assertFalse(state.activeSlot.override.isEmpty)
+            assertEquals(firstEdit, state.undo)
+            assertFalse(requireNotNull(state.undoEntry).slot.override.isEmpty)
         } finally {
             assertTrue(badStage.deleteRecursively())
         }
@@ -621,19 +638,41 @@ class ProfileSyncRegressionTest {
             registerScreenReceiver = false,
         )
         try {
-            // The original mode override was discarded. A retry retains the later theme edit.
+            // Retry preserves both post-disconnect layouts, including the one saved for Undo.
             assertEquals(false, reopenedConfig.load().disconnectKeepChanges)
             assertTrue(reopened.disconnect(keepOverrides = false))
             assertFalse(reopenedConfig.load().isConfigured)
+            assertFalse(reopenedConfig.hasStaged())
             assertNull(reopenedConfig.load().disconnectKeepChanges)
             assertNull(reopenedConfig.load().disconnectId)
             val state = reopenedLayout.state()
-            assertTrue(state.activeSlot.override.isEmpty)
-            assertEquals(HomeTheme.GLADE, state.active.appearance.theme)
-            assertEquals(HomeColorMode.DARK, state.active.appearance.colorMode)
-            assertEquals(HomeTheme.GLADE, FleetProfile.match(state.activeSlot.document, state.identity)?.set?.theme)
+            val firstEdit = base.copy(appearance = base.appearance.copy(theme = HomeTheme.GLADE))
+            assertEquals(base.copy(appearance = base.appearance.copy(theme = HomeTheme.HEARTH)), state.active)
+            assertEquals(firstEdit, state.undo)
+            val prefs = h.context.getSharedPreferences("layout", Context.MODE_PRIVATE)
+            val stored = JSONObject(requireNotNull(prefs.getString(LayoutStore.PROFILE_V4, null)))
+            assertEquals(0, stored.getJSONObject("active").getJSONObject("override").length())
+            assertEquals(0, stored.getJSONObject("undo").getJSONObject("override").length())
+            assertFalse(prefs.all.keys.any { it.startsWith("sync/") })
+            assertEquals(HomeTheme.HEARTH, FleetProfile.match(state.activeSlot.document, state.identity)?.set?.theme)
             assertTrue(reopenedLayout.undo())
-            assertEquals(LayoutStore.StoredSlot(sourceDocument), reopenedLayout.state().activeSlot)
+            val undone = reopenedLayout.state()
+            assertEquals(firstEdit, undone.active)
+            assertTrue(undone.activeSlot.override.isEmpty)
+            assertEquals(HomeTheme.GLADE, FleetProfile.match(undone.activeSlot.document, undone.identity)?.set?.theme)
+            val storedUndo = JSONObject(requireNotNull(prefs.getString(LayoutStore.PROFILE_V4, null)))
+            assertEquals(0, storedUndo.getJSONObject("active").getJSONObject("override").length())
+            assertFalse(storedUndo.has("undo"))
+            assertFalse(prefs.all.keys.any { it.startsWith("sync/") })
+
+            connectAndApplyFirstSync(
+                h.copy(configStore = reopenedConfig, layoutStore = reopenedLayout, coordinator = reopened),
+                server,
+                fleetJson(revision = "2026-12-18.2", baseTheme = "filament"),
+                choice = ConflictChoice.KEEP_MY_CHANGES,
+            )
+            assertEquals(HomeTheme.FILAMENT, reopenedLayout.active().appearance.theme)
+            assertTrue(reopenedLayout.state().activeSlot.override.isEmpty)
         } finally {
             reopened.shutdown()
         }

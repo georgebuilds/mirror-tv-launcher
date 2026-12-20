@@ -97,6 +97,9 @@ internal class LayoutStore(
     ) {
         fun effective(identity: DeviceIdentity): HomeProfile =
             FleetProfile.apply(FleetProfile.resolve(document, identity), override)
+
+        fun standalone(identity: DeviceIdentity): StoredSlot =
+            if (override.isEmpty) this else StoredSlot(FleetProfile.fold(document, identity, override))
     }
 
     data class UndoEntry(
@@ -104,10 +107,12 @@ internal class LayoutStore(
         val restoreTvName: Boolean = false,
         val previousTvName: String? = null,
     ) {
-        fun effective(identity: DeviceIdentity): HomeProfile {
-            val targetId = if (restoreTvName) identity.copy(tvName = previousTvName) else identity
-            return slot.effective(targetId)
-        }
+        fun effective(identity: DeviceIdentity): HomeProfile = slot.effective(restoredIdentity(identity))
+
+        fun standalone(identity: DeviceIdentity): UndoEntry = copy(slot = slot.standalone(restoredIdentity(identity)))
+
+        private fun restoredIdentity(identity: DeviceIdentity): DeviceIdentity =
+            if (restoreTvName) identity.copy(tvName = previousTvName) else identity
     }
 
     internal data class Snapshot(val active: StoredSlot, val undo: UndoEntry?)
@@ -486,16 +491,11 @@ internal class LayoutStore(
     fun finishSyncDisconnect(id: String, keepChanges: Boolean, clearConfig: () -> Boolean): Boolean = transaction {
         val resolved = prefs.getString(KEY_SYNC_RESOLVED_DISCONNECT, null) == id
         val current = read()
-        if (!resolved || !current.active.override.isEmpty) {
-            val identity = identityPrefs.identity()
-            val next = if (current.active.override.isEmpty) {
-                current
-            } else {
-                val document = if (resolved || keepChanges) {
-                    FleetProfile.fold(current.active.document, identity, current.active.override)
-                } else current.active.document
-                Snapshot(StoredSlot(document), if (resolved) current.undo else UndoEntry(current.active))
-            }
+        val identity = identityPrefs.identity()
+        val active = if (resolved || keepChanges) current.active.standalone(identity) else StoredSlot(current.active.document)
+        val undo = if (!resolved && !current.active.override.isEmpty) UndoEntry(current.active) else current.undo
+        val next = Snapshot(active, undo?.standalone(identity))
+        if (!resolved || next != current) {
             if (!write(next, identity, SyncCommitPatch(clearAllSync = true, resolvedDisconnect = id))) {
                 return@transaction false
             }
