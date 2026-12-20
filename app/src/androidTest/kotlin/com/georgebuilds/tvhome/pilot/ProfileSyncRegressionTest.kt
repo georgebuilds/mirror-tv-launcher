@@ -453,8 +453,9 @@ class ProfileSyncRegressionTest {
         assertEquals(HomeTheme.LUMEN, h.layoutStore.active().appearance.theme)
 
         h.coordinator.setHomeMoveActive(false)
-        assertTrue(h.coordinator.replayDeferredBlocking())
-        assertEquals(HomeTheme.FILAMENT, h.layoutStore.active().appearance.theme)
+        JourneyTestSupport.waitOffUi("Clearing the Home move hold did not replay the update") {
+            h.layoutStore.active().appearance.theme == HomeTheme.FILAMENT
+        }
     }
 
     @Test fun disconnectClearsSecretConfigAndLedgerWhileResolvingOverrides() = withHarness { h, server ->
