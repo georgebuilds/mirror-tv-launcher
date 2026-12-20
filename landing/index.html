@@ -139,7 +139,7 @@
               </div>
             </figure>
             <div class="studio-caption">
-              <span>Use arrow keys or click tiles to move 10-foot focus.</span>
+              <span>Use arrow keys or click tiles to move focus in this browser preview.</span>
               <span id="tv-focus-summary">Focused: Jellyfin</span>
             </div>
 
@@ -183,9 +183,10 @@
             <div class="ctrl-group">
               <div class="ctrl-label"><span>Tile corners</span><code>appearance.tiles.radius</code></div>
               <div class="pill-row" data-control="radius">
+                <button type="button" class="pill" data-value="theme-default" aria-pressed="true">Theme default</button>
                 <button type="button" class="pill" data-value="sharp" aria-pressed="false">Sharp</button>
                 <button type="button" class="pill" data-value="subtle" aria-pressed="false">Subtle</button>
-                <button type="button" class="pill" data-value="rounded" aria-pressed="true">Rounded</button>
+                <button type="button" class="pill" data-value="rounded" aria-pressed="false">Rounded</button>
                 <button type="button" class="pill" data-value="soft" aria-pressed="false">Soft</button>
                 <button type="button" class="pill" data-value="large" aria-pressed="false">Large</button>
               </div>
@@ -194,7 +195,8 @@
             <div class="ctrl-group">
               <div class="ctrl-label"><span>Tile shadow</span><code>appearance.tiles.shadow</code></div>
               <div class="pill-row" data-control="shadow">
-                <button type="button" class="pill" data-value="none" aria-pressed="true">None</button>
+                <button type="button" class="pill" data-value="theme-default" aria-pressed="true">Theme default</button>
+                <button type="button" class="pill" data-value="none" aria-pressed="false">None</button>
                 <button type="button" class="pill" data-value="subtle" aria-pressed="false">Subtle</button>
                 <button type="button" class="pill" data-value="medium" aria-pressed="false">Medium</button>
                 <button type="button" class="pill" data-value="deep" aria-pressed="false">Deep</button>
@@ -204,7 +206,8 @@
             <div class="ctrl-group">
               <div class="ctrl-label"><span>Font</span><code>appearance.font</code></div>
               <div class="pill-row" data-control="font">
-                <button type="button" class="pill" data-value="system" aria-pressed="true">System</button>
+                <button type="button" class="pill" data-value="theme-default" aria-pressed="true">Theme default</button>
+                <button type="button" class="pill" data-value="system" aria-pressed="false">System</button>
                 <button type="button" class="pill" data-value="atkinson" aria-pressed="false">Atkinson</button>
                 <button type="button" class="pill" data-value="inter" aria-pressed="false">Inter</button>
                 <button type="button" class="pill" data-value="literata" aria-pressed="false">Literata</button>

@@ -41,6 +41,7 @@ internal object HomeTypography {
             val appCtx = context.applicationContext
             val pair = when (font) {
                 HomeFont.SYSTEM -> PairFaces(Typeface.DEFAULT, Typeface.DEFAULT_BOLD)
+                HomeFont.THEME_DEFAULT -> error("Resolve the theme font before loading a face.")
                 HomeFont.ATKINSON -> loadResPair(appCtx, R.font.atkinson_regular, R.font.atkinson_bold)
                 HomeFont.INTER -> loadResPair(appCtx, R.font.inter_regular, R.font.inter_bold)
                 HomeFont.LITERATA -> loadResPair(appCtx, R.font.literata_regular, R.font.literata_bold)

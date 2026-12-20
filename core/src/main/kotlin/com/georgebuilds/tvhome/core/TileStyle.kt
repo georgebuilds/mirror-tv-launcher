@@ -9,6 +9,7 @@ enum class TileCornerRadius(
     val pillDp: Int,
     val surfaceDp: Int,
 ) {
+    THEME_DEFAULT("theme-default", "Theme default", outerDp = 0, innerDp = 0, iconPlateDp = 0, pillDp = 0, surfaceDp = 0),
     SHARP("sharp", "Sharp", outerDp = 0, innerDp = 0, iconPlateDp = 0, pillDp = 0, surfaceDp = 0),
     SUBTLE("subtle", "Subtle", outerDp = 4, innerDp = 2, iconPlateDp = 6, pillDp = 2, surfaceDp = 4),
     ROUNDED("rounded", "Rounded", outerDp = 8, innerDp = 5, iconPlateDp = 14, pillDp = 4, surfaceDp = 8),
@@ -19,7 +20,7 @@ enum class TileCornerRadius(
     fun step(delta: Int): TileCornerRadius = entries[Math.floorMod(ordinal + delta, entries.size)]
 
     companion object {
-        fun of(value: String): TileCornerRadius? = entries.firstOrNull { it.value == value }
+        fun of(value: String): TileCornerRadius? = entries.firstOrNull { it != THEME_DEFAULT && it.value == value }
     }
 }
 
@@ -29,6 +30,7 @@ enum class TileShadow(
     val restDp: Int,
     val focusDp: Int,
 ) {
+    THEME_DEFAULT("theme-default", "Theme default", restDp = 0, focusDp = 0),
     NONE("none", "None", restDp = 0, focusDp = 0),
     SUBTLE("subtle", "Subtle", restDp = 2, focusDp = 6),
     MEDIUM("medium", "Medium", restDp = 4, focusDp = 10),
@@ -38,7 +40,7 @@ enum class TileShadow(
     fun step(delta: Int): TileShadow = entries[Math.floorMod(ordinal + delta, entries.size)]
 
     companion object {
-        fun of(value: String): TileShadow? = entries.firstOrNull { it.value == value }
+        fun of(value: String): TileShadow? = entries.firstOrNull { it != THEME_DEFAULT && it.value == value }
     }
 }
 
@@ -46,8 +48,9 @@ enum class HomeFont(
     val value: String,
     val label: String,
 ) {
+    THEME_DEFAULT("theme-default", "Theme default"),
     SYSTEM("system", "System"),
-    ATKINSON("atkinson", "Atkinson"),
+    ATKINSON("atkinson", "Atkinson Hyperlegible Next"),
     INTER("inter", "Inter"),
     LITERATA("literata", "Literata"),
     PLEX_MONO("plex-mono", "IBM Plex Mono"),
@@ -56,13 +59,13 @@ enum class HomeFont(
     fun step(delta: Int): HomeFont = entries[Math.floorMod(ordinal + delta, entries.size)]
 
     companion object {
-        fun of(value: String): HomeFont? = entries.firstOrNull { it.value == value }
+        fun of(value: String): HomeFont? = entries.firstOrNull { it != THEME_DEFAULT && it.value == value }
     }
 }
 
 data class TileAppearance(
-    val radius: TileCornerRadius = TileCornerRadius.ROUNDED,
-    val shadow: TileShadow = TileShadow.NONE,
+    val radius: TileCornerRadius = TileCornerRadius.THEME_DEFAULT,
+    val shadow: TileShadow = TileShadow.THEME_DEFAULT,
     val showLabels: Boolean = true,
 ) {
     val isDefault: Boolean get() = this == DEFAULT

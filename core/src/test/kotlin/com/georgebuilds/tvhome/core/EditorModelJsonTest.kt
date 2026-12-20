@@ -37,13 +37,29 @@ class EditorModelJsonTest {
         val encoded = EditorModelJson.encode(model, session(), 0L)
         assertTrue(encoded.contains(""""entries":[{"id":"a.b/.C","name":"Films \"HD\"","tvName":"Movies","kind":"app","badge":null},"""))
         assertTrue(encoded.contains(""""base":{"version":1,"home":{"order":[]}}"""))
-        assertTrue(encoded.contains(""""palettes":{"lumen-light":{"isDark":false,"bg":"#1","surface":"#2","art":"#3","border":"#4","text":"#5","secondary":"#6","ring":"#7","accentDeep":"#8","accentText":"#9","success":"#a","warning":"#b","danger":"#b"}}"""))
+        assertTrue(encoded.contains(""""focusFill":"#7""""))
+        assertTrue(encoded.contains(""""font":"inter","tileRadius":"rounded","tileShadow":"none""""))
+        assertTrue(encoded.contains("radial-gradient(ellipse 58% 103% at 78% 1%"))
         assertTrue(encoded.contains(""""pageSize":6,"columns":{"grid":3,"list":1},"labelLength":32,"labelCount":256"""))
         assertTrue(encoded.contains(""""maxSections":8,"sectionTitleLength":24,"maxScheduleWindows":6,"maxThumbnails":64,"thumbnailMaxBytes":524288,"thumbnailWidth":480,"thumbnailHeight":270"""))
-        assertTrue(encoded.contains(""""fonts":[{"value":"system","label":"System"}"""))
-        assertTrue(encoded.contains(""""tileRadii":[{"value":"sharp","label":"Sharp","outerDp":0,"innerDp":0}"""))
-        assertTrue(encoded.contains(""""tileShadows":[{"value":"none","label":"None","restDp":0,"focusDp":0}"""))
+        assertTrue(encoded.contains("""{"value":"system","label":"System"}"""))
+        assertTrue(encoded.contains("""{"value":"sharp","label":"Sharp","outerDp":0,"innerDp":0}"""))
+        assertTrue(encoded.contains("""{"value":"none","label":"None","restDp":0,"focusDp":0}"""))
         assertTrue(encoded.contains(""""carried":null,"session":{"remainingMs":300000,"capMs":1200000,"devices":0}"""))
+    }
+
+    @Test
+    fun emitsAllBackdropTreatmentsAndSupportsPlainPalettes() {
+        val model = EditorModel(
+            emptyList(), "{}",
+            mapOf("plain" to tokens, "hearth-light" to tokens, "glade-dark" to tokens.copy(isDark = true),
+                "filament-dark" to tokens.copy(isDark = true)),
+        )
+        val encoded = EditorModelJson.encode(model, session(), 0L)
+        assertTrue(encoded.contains(""""plain":{"isDark":false"""))
+        assertTrue(encoded.contains(""""font":"literata","tileRadius":"soft","tileShadow":"subtle""""))
+        assertTrue(encoded.contains("linear-gradient(to bottom, #00000700 1%, #0000071a 31%, #00000700 66%)"))
+        assertTrue(encoded.contains("#00e5ffff 76%, #00e5ff00) top / 100% 2px no-repeat"))
     }
 
     @Test

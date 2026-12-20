@@ -229,10 +229,10 @@ internal object LayoutProfile {
             patch.layout?.let { put("layout", it.value) }
             patch.railPosition?.let { put("railPosition", it.value) }
             patch.panelPlacement?.let { put("panelPlacement", it.value) }
-            patch.font?.let { put("font", it.value) }
+            patch.font?.let { put("font", if (it == HomeFont.THEME_DEFAULT) JSONObject.NULL else it.value) }
             val tilesObj = JSONObject().apply {
-                patch.tileRadius?.let { put("radius", it.value) }
-                patch.tileShadow?.let { put("shadow", it.value) }
+                patch.tileRadius?.let { put("radius", if (it == TileCornerRadius.THEME_DEFAULT) JSONObject.NULL else it.value) }
+                patch.tileShadow?.let { put("shadow", if (it == TileShadow.THEME_DEFAULT) JSONObject.NULL else it.value) }
                 patch.tileLabels?.let { put("showLabels", it) }
             }
             if (tilesObj.length() > 0) put("tiles", tilesObj)
@@ -278,15 +278,15 @@ internal object LayoutProfile {
                 if (profile.appearance.panelPlacement != PanelPlacement.TOP) {
                     put("panelPlacement", profile.appearance.panelPlacement.value)
                 }
-                if (profile.appearance.font != HomeFont.SYSTEM) {
+                if (profile.appearance.font != HomeFont.THEME_DEFAULT) {
                     put("font", profile.appearance.font.value)
                 }
                 if (!profile.appearance.tiles.isDefault) {
                     val tilesObj = JSONObject().apply {
-                        if (profile.appearance.tiles.radius != TileCornerRadius.ROUNDED) {
+                        if (profile.appearance.tiles.radius != TileCornerRadius.THEME_DEFAULT) {
                             put("radius", profile.appearance.tiles.radius.value)
                         }
-                        if (profile.appearance.tiles.shadow != TileShadow.NONE) {
+                        if (profile.appearance.tiles.shadow != TileShadow.THEME_DEFAULT) {
                             put("shadow", profile.appearance.tiles.shadow.value)
                         }
                         if (!profile.appearance.tiles.showLabels) {
@@ -506,12 +506,13 @@ internal object LayoutProfile {
             railPosition = appObj?.optString("railPosition", "left")?.let { resolveRail(it.ifEmpty { "left" }) } ?: RailPosition.LEFT,
             panelPlacement = appObj?.optString("panelPlacement", "top")?.let { resolvePanelPlacement(it.ifEmpty { "top" }) }
                 ?: PanelPlacement.TOP,
-            font = appObj?.optString("font", "system")?.let { resolveFont(it.ifEmpty { "system" }) } ?: HomeFont.SYSTEM,
+            font = appObj?.optString("font", "")?.takeIf(String::isNotEmpty)?.let(::resolveFont)
+                    ?: HomeFont.THEME_DEFAULT,
             tiles = TileAppearance(
-                radius = tilesObj?.optString("radius", "rounded")?.let { resolveRadius(it.ifEmpty { "rounded" }) }
-                    ?: TileCornerRadius.ROUNDED,
-                shadow = tilesObj?.optString("shadow", "none")?.let { resolveShadow(it.ifEmpty { "none" }) }
-                    ?: TileShadow.NONE,
+                radius = tilesObj?.optString("radius", "")?.takeIf(String::isNotEmpty)?.let(::resolveRadius)
+                    ?: TileCornerRadius.THEME_DEFAULT,
+                shadow = tilesObj?.optString("shadow", "")?.takeIf(String::isNotEmpty)?.let(::resolveShadow)
+                    ?: TileShadow.THEME_DEFAULT,
                 showLabels = tilesObj?.optBoolean("showLabels", true) ?: true,
             ),
         )
@@ -600,17 +601,9 @@ internal object LayoutProfile {
             } else {
                 null
             },
-            font = if (appObj != null && appObj.has("font") && !appObj.isNull("font")) resolveFont(appObj.getString("font")) else null,
-            tileRadius = if (tilesObj != null && tilesObj.has("radius") && !tilesObj.isNull("radius")) {
-                resolveRadius(tilesObj.getString("radius"))
-            } else {
-                null
-            },
-            tileShadow = if (tilesObj != null && tilesObj.has("shadow") && !tilesObj.isNull("shadow")) {
-                resolveShadow(tilesObj.getString("shadow"))
-            } else {
-                null
-            },
+            font = storedStyle(appObj, "font", HomeFont.THEME_DEFAULT, ::resolveFont),
+            tileRadius = storedStyle(tilesObj, "radius", TileCornerRadius.THEME_DEFAULT, ::resolveRadius),
+            tileShadow = storedStyle(tilesObj, "shadow", TileShadow.THEME_DEFAULT, ::resolveShadow),
             tileLabels = if (tilesObj != null && tilesObj.has("showLabels") && !tilesObj.isNull("showLabels")) {
                 tilesObj.getBoolean("showLabels")
             } else {
@@ -1039,7 +1032,23 @@ internal object LayoutProfile {
         val tileLabels: Boolean? = null,
     )
 
-    private fun readAppearance(reader: JsonReader): ParsedAppearance {
+    private fun <T> readStyle(reader: JsonReader, allowReset: Boolean, reset: T, parse: (String) -> T): T {
+        if (allowReset && reader.peek() == JsonToken.NULL) {
+            reader.nextNull()
+            return reset
+        }
+        require(reader.peek() == JsonToken.STRING) { "Expected a style name." }
+        return parse(reader.nextString())
+    }
+
+    private fun <T> storedStyle(obj: JSONObject?, key: String, reset: T, parse: (String) -> T): T? =
+        when {
+            obj == null || !obj.has(key) -> null
+            obj.isNull(key) -> reset
+            else -> parse(obj.getString(key))
+        }
+
+    private fun readAppearance(reader: JsonReader, allowReset: Boolean = false): ParsedAppearance {
         require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected an appearance object." }
         var theme: HomeTheme? = null
         var colorMode: HomeColorMode? = null
@@ -1078,8 +1087,7 @@ internal object LayoutProfile {
                     placement = resolvePanelPlacement(reader.nextString())
                 }
                 "font" -> {
-                    require(reader.peek() == JsonToken.STRING) { "Expected a font name." }
-                    font = resolveFont(reader.nextString())
+                    font = readStyle(reader, allowReset, HomeFont.THEME_DEFAULT, ::resolveFont)
                 }
                 "tiles" -> {
                     require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a tiles object." }
@@ -1091,12 +1099,10 @@ internal object LayoutProfile {
                         require(tileSeen.add(tf)) { "Duplicate tiles field: $tf." }
                         when (tf) {
                             "radius" -> {
-                                require(reader.peek() == JsonToken.STRING) { "Expected a tile radius name." }
-                                tileRadius = resolveRadius(reader.nextString())
+                                tileRadius = readStyle(reader, allowReset, TileCornerRadius.THEME_DEFAULT, ::resolveRadius)
                             }
                             "shadow" -> {
-                                require(reader.peek() == JsonToken.STRING) { "Expected a tile shadow name." }
-                                tileShadow = resolveShadow(reader.nextString())
+                                tileShadow = readStyle(reader, allowReset, TileShadow.THEME_DEFAULT, ::resolveShadow)
                             }
                             "showLabels" -> {
                                 require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for tiles.showLabels." }
@@ -1345,7 +1351,7 @@ internal object LayoutProfile {
             when (field) {
                 "home" -> parsedHome = readHome(reader, allowNull = true)
                 "items" -> items = readItemsPatchMap(reader, allowNull = true).toMap()
-                "appearance" -> parsedApp = readAppearance(reader)
+                "appearance" -> parsedApp = readAppearance(reader, allowReset = true)
                 "panels" -> panels = PanelJson.panels(reader)
                 "screenRest" -> screenRest = readScreenRestPatch(reader)
                 "schedule" -> schedule = readSchedule(reader)
@@ -1487,10 +1493,10 @@ internal object LayoutProfile {
             layout = parsedApp?.layout ?: HomeLayout.GRID,
             railPosition = parsedApp?.railPosition ?: RailPosition.LEFT,
             panelPlacement = parsedApp?.panelPlacement ?: PanelPlacement.TOP,
-            font = parsedApp?.font ?: HomeFont.SYSTEM,
+            font = parsedApp?.font ?: HomeFont.THEME_DEFAULT,
             tiles = TileAppearance(
-                radius = parsedApp?.tileRadius ?: TileCornerRadius.ROUNDED,
-                shadow = parsedApp?.tileShadow ?: TileShadow.NONE,
+                radius = parsedApp?.tileRadius ?: TileCornerRadius.THEME_DEFAULT,
+                shadow = parsedApp?.tileShadow ?: TileShadow.THEME_DEFAULT,
                 showLabels = parsedApp?.tileLabels ?: true,
             ),
         )

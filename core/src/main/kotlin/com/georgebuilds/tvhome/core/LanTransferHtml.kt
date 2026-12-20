@@ -14,6 +14,7 @@ data class WebThemeTokens(
     val success: String,
     val danger: String,
     val warning: String = danger,
+    val focusFill: String = ring,
 )
 
 object LanTransferHtml {

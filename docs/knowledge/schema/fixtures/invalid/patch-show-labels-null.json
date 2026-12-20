@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "den",
+      "match": {
+        "tvName": "den"
+      },
+      "set": {
+        "appearance": {
+          "tiles": {
+            "showLabels": null
+          }
+        }
+      }
+    }
+  ]
+}
