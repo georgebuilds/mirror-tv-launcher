@@ -652,6 +652,87 @@ class SyncJourneyInstrumentedTest {
         }
     }
 
+    private fun saveUnreadableCredential(source: HttpSource): ProfileSyncConfig {
+        val config = ProfileSyncConfig(
+            enabled = true, source = source, intervalMinutes = 0,
+            credential = StoredCredentialMeta(state = StoredCredentialState.STORED),
+        )
+        val credentialRecord = File(context.noBackupFilesDir, "${SecretBox.SYNC_DIR}/${SecretBox.CREDENTIAL_FILE}")
+        assertTrue(credentialRecord.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
+        assertTrue("Create an empty credential record", credentialRecord.createNewFile())
+        val coordinator = ProfileSyncCoordinator.get(context)
+        assertEquals(true, coordinator.changeConfiguration { ProfileSyncConfigStore(context).save(config) })
+        return config
+    }
+
+    @Test fun unreadableCredentialRefreshesSyncStatusAfterInitialReviewPreparationSettles() {
+        unreadableCredentialDuringPreparation(retry = false)
+    }
+
+    @Test fun unreadableCredentialRefreshesSyncStatusAfterAFailedRetryBuild() {
+        unreadableCredentialDuringPreparation(retry = true)
+    }
+
+    private fun unreadableCredentialDuringPreparation(retry: Boolean) {
+        val feed = checkNotNull(server)
+        feed.body.set(fleetDoc("reentry-during-preparation", listOf(ID_B, ID_A)))
+        val screen = openProfileFromHome(openFreshHome().also { home = it }).also { profile = it }
+        val coordinator = ProfileSyncCoordinator.get(context)
+        val store = LayoutStore(context)
+        val source = HttpSource(feed.url)
+        val config = saveUnreadableCredential(source)
+        seekProfileRowById(screen, R.id.profile_sync_source)
+
+        val review = if (retry) {
+            sendConnect(screen, feed.url)
+            waitForConnectReview(screen, "reentry-during-preparation").also { replaceWithEqualEffectiveSlot(store) }
+        } else {
+            null
+        }
+        val beforePull = store.state()
+        val gate = ApplyGate()
+        instrumentation.runOnMainSync {
+            screen.beforeSyncConnectReviewBuild = {
+                gate.hold()
+                if (retry) error("Simulated failure rebuilding a retired review")
+            }
+        }
+        val reentryStatus = context.getString(R.string.profile_sync_status_needs_credential)
+        val retryStatus = context.getString(R.string.profile_sync_settings_retry)
+        val progress = if (retry) R.string.profile_sync_connect_refreshing else R.string.profile_sync_connect_preparing
+        try {
+            if (review == null) {
+                sendConnect(screen, feed.url)
+                assertTrue("Connect did not begin preparation", gate.arrived.await(25, TimeUnit.SECONDS))
+            } else {
+                pressConnectApply(review, gate)
+            }
+            waitOnUi("Connect did not start preparing without a dialog") {
+                screen.isBusy && screen.activeReviewDialog == null &&
+                    screen.statusText == context.getString(progress) && reentryStatus !in screen.syncStatusText
+            }
+            assertEquals(ProfileSyncCoordinator.PullOutcome.NEEDS_ACTION, coordinator.pullOnceBlocking())
+            waitOnUi("Credential reentry did not retire the Connect request during preparation") {
+                screen.isBusy && screen.activeReviewDialog == null && screen.statusText == retryStatus
+            }
+            if (retry) pauseAndResumeProfile(screen)
+        } finally {
+            instrumentation.runOnMainSync { screen.beforeSyncConnectReviewBuild = null }
+            gate.release.countDown()
+        }
+
+        waitOnUi("The retired build settled without refreshing the Sync status row") {
+            !screen.isBusy && screen.activeReviewDialog == null && screen.hasWindowFocus() &&
+                screen.statusText == retryStatus && reentryStatus in screen.syncStatusText &&
+                screen.window.currentFocus?.id == R.id.profile_sync_source
+        }
+        assertEquals(
+            config.copy(credential = StoredCredentialMeta.needsReentry(config.credential)),
+            ProfileSyncConfigStore(context).load(),
+        )
+        assertEquals(beforePull, store.state())
+    }
+
     @Test fun unreadableCredentialMetadataRetiresAReviewWithoutChangingLayoutOrSource() {
         val feed = checkNotNull(server)
         feed.body.set(fleetDoc("credential-reentry", listOf(ID_B, ID_A)))
@@ -662,14 +743,7 @@ class SyncJourneyInstrumentedTest {
         val store = LayoutStore(context)
         val before = store.state()
         val source = HttpSource(feed.url)
-        val config = ProfileSyncConfig(
-            enabled = true, source = source, intervalMinutes = 0,
-            credential = StoredCredentialMeta(state = StoredCredentialState.STORED),
-        )
-        val credentialRecord = File(context.noBackupFilesDir, "${SecretBox.SYNC_DIR}/${SecretBox.CREDENTIAL_FILE}")
-        assertTrue(credentialRecord.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
-        assertTrue("Create an empty credential record", credentialRecord.createNewFile())
-        assertEquals(true, coordinator.changeConfiguration { configStore.save(config) })
+        val config = saveUnreadableCredential(source)
 
         seekProfileRowById(screen, R.id.profile_sync_source)
         sendConnect(screen, feed.url)

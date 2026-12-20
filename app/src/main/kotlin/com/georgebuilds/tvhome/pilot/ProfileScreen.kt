@@ -103,7 +103,8 @@ class ProfileScreen : Activity() {
     private var pendingLanImport: ReviewTarget.Import? = null
     private var readyConnectPreview: ProfileSyncMenuController.ConnectPreview? = null
     private var visibleConnectReview: ProfileSyncMenuController.ConnectRequest? = null
-    private var invalidatedConnectReview: ProfileSyncMenuController.ConnectRequest? = null
+    // Keep invalidation pending until a persisted snapshot reaches the menu.
+    private var pendingConnectMenuRefresh: SyncConnectVersion? = null
     private var connectProgress: ConnectProgress? = null
     private var applyingConnect: ProfileSyncMenuController.ConnectRequest? = null
     private var resumed = false
@@ -138,8 +139,9 @@ class ProfileScreen : Activity() {
             val request = syncMenu.current
             if (request != null && applyingConnect !== request && !syncMenu.isCurrent(request)) {
                 invalidateConnectPreview(request)
+            } else {
+                refreshSyncMenuIfIdle()
             }
-            refreshSyncMenuIfIdle()
         }
     }
 
@@ -296,6 +298,7 @@ class ProfileScreen : Activity() {
         unregisterSyncListener?.invoke()
         unregisterSyncListener = syncCoordinator.addListener(syncListener)
         syncCoordinator.scheduleDebugSeedCheck()
+        val pendingRefresh = pendingConnectMenuRefresh
         if (!busy && lanTransferDialog == null) runIo("Reading profiles…", {
             Triple(store.state(), probeHomeSnapshot(), syncMenu.loadBundle())
         }) { (state, snapshot, syncBundle) ->
@@ -303,6 +306,7 @@ class ProfileScreen : Activity() {
             currentHomeSnapshot = snapshot
             currentSync = syncBundle.first
             currentStagedDocument = syncBundle.second
+            if (pendingConnectMenuRefresh == pendingRefresh) pendingConnectMenuRefresh = null
             renderMenu()
             val pending = pendingStatusMessage
             pendingStatusMessage = null
@@ -336,22 +340,41 @@ class ProfileScreen : Activity() {
     private fun refreshSyncMenuIfIdle() {
         if (!canRefreshSyncMenu()) return
         val request = syncMenu.current
-        refreshStateQuietly { canRefreshSyncMenu() && syncMenu.current === request }
+        val pendingRefresh = pendingConnectMenuRefresh
+        refreshStateQuietly(
+            canRender = {
+                canRefreshSyncMenu() && syncMenu.current === request && pendingConnectMenuRefresh == pendingRefresh
+            },
+            onSkipped = ::refreshPendingConnectMenu,
+        )
     }
 
-    private fun refreshStateQuietly(canRender: () -> Boolean = { true }) {
+    private fun refreshPendingConnectMenu() {
+        if (pendingConnectMenuRefresh != null) refreshSyncMenuIfIdle()
+    }
+
+    private fun refreshStateQuietly(
+        canRender: () -> Boolean = { true },
+        onSkipped: () -> Unit = {},
+    ) {
         if (busy || isFinishing || isDestroyed) return
+        val pendingRefresh = pendingConnectMenuRefresh
         io.execute {
             val result = runCatching {
                 Triple(store.state(), probeHomeSnapshot(), syncMenu.loadBundle())
             }
             runOnUiThread {
-                if (isFinishing || isDestroyed || busy || !canRender()) return@runOnUiThread
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (busy || !canRender()) {
+                    onSkipped()
+                    return@runOnUiThread
+                }
                 result.onSuccess { (state, snapshot, syncBundle) ->
                     undoSession.observe(state)
                     currentHomeSnapshot = snapshot
                     currentSync = syncBundle.first
                     currentStagedDocument = syncBundle.second
+                    if (pendingConnectMenuRefresh == pendingRefresh) pendingConnectMenuRefresh = null
                     renderMenu()
                     if (status.text == getString(R.string.profile_sync_status_checking) &&
                         currentSync.status.state != SyncStatusState.CHECKING
@@ -891,6 +914,7 @@ class ProfileScreen : Activity() {
             if (!isFinishing && !isDestroyed && !busy && reviewDialogs.reviewDialog == null) {
                 rows[focusedRowId]?.card?.requestFocus()
             }
+            refreshPendingConnectMenu()
         }
         dialog.show()
     }
@@ -966,6 +990,7 @@ class ProfileScreen : Activity() {
             if (!isFinishing && !isDestroyed && !busy && reviewDialogs.reviewDialog == null && lanTransferDialog == null) {
                 rows[focusedRowId]?.card?.requestFocus()
             }
+            refreshPendingConnectMenu()
         }
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
@@ -1057,6 +1082,7 @@ class ProfileScreen : Activity() {
                 if (!isFinishing && !isDestroyed && !busy) {
                     rows[focusedRowId]?.card?.requestFocus()
                 }
+                refreshPendingConnectMenu()
             }
             dialog.show()
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
@@ -1124,6 +1150,7 @@ class ProfileScreen : Activity() {
             if (!isFinishing && !isDestroyed && !busy) {
                 rows[focusedRowId]?.card?.requestFocus()
             }
+            refreshPendingConnectMenu()
         }
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
@@ -1179,6 +1206,7 @@ class ProfileScreen : Activity() {
                     status.text = "Profile error: ${it.localizedMessage ?: "Could not save screen rest setting."}"
                 }
                 drainPendingLanImport()
+                refreshPendingConnectMenu()
             }
         }
     }
@@ -1221,6 +1249,7 @@ class ProfileScreen : Activity() {
                     status.text = "Profile error: ${it.localizedMessage ?: "Could not save appearance."}"
                 }
                 drainPendingLanImport()
+                refreshPendingConnectMenu()
             }
         }
     }
@@ -1316,6 +1345,8 @@ class ProfileScreen : Activity() {
                 if (!handoff && !isFinishing && !isDestroyed && !busy) {
                     refreshStateQuietly()
                     rows[focusedRowId]?.card?.requestFocus()
+                } else {
+                    refreshPendingConnectMenu()
                 }
             },
             initialTab = initialTab,
@@ -1428,8 +1459,9 @@ class ProfileScreen : Activity() {
     }
 
     private fun invalidateConnectPreview(request: ProfileSyncMenuController.ConnectRequest) {
-        if (visibleConnectReview === request) invalidatedConnectReview = request
+        pendingConnectMenuRefresh = syncCoordinator.connectPreviewVersion()
         clearConnectPreview(request, R.string.profile_sync_settings_retry)
+        refreshPendingConnectMenu()
     }
 
     private fun beginConnectProgress(request: ProfileSyncMenuController.ConnectRequest, message: Int): String {
@@ -1604,6 +1636,7 @@ class ProfileScreen : Activity() {
                 busy = false
                 result.onSuccess(done).onFailure(failed)
                 drainPendingLanImport()
+                refreshPendingConnectMenu()
             }
         }
     }
@@ -1850,11 +1883,8 @@ class ProfileScreen : Activity() {
                     } else if (visibleConnectReview === request && reviewDialogs.reviewDialog == null) {
                         visibleConnectReview = null
                     }
-                    if (invalidatedConnectReview === request) {
-                        invalidatedConnectReview = null
-                        refreshSyncMenuIfIdle()
-                    }
                 }
+                refreshPendingConnectMenu()
             },
         ) { showHome(candidate) }
     }
