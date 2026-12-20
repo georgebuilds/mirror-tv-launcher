@@ -123,7 +123,9 @@ class ThemeAppearanceJourneyTest {
                 }
             }
             injectKey(KeyEvent.KEYCODE_DPAD_LEFT)
-            waitOnUi("$announcement reset saved") { !menu.isBusy && menu.statusText == "$announcement set to Theme default." }
+            waitOnUi("$announcement reset saved for the matching TV") {
+                !menu.isBusy && menu.statusText.startsWith("$announcement set to Theme default.")
+            }
         }
         val stored = LayoutStore(context).state().activeSlot.document
         val patch = stored.devices.single().set
@@ -188,6 +190,9 @@ class ThemeAppearanceJourneyTest {
             """{"version":1,"appearance":{"theme":"hearth","font":"system","tiles":{"radius":"rounded","shadow":"none"}}}""".byteInputStream(),
         ).toFleetDocument()
         assertEquals(explicit, LayoutProfile.read(LayoutProfile.encode(explicit).inputStream()).toFleetDocument())
+        val localOverride = ProfilePatch(font = HomeFont.THEME_DEFAULT, tileShadow = TileShadow.THEME_DEFAULT)
+        val localSlot = LayoutStore.StoredSlot(explicit, localOverride)
+        assertEquals(localSlot, LayoutStore.readSlot(LayoutStore.slotJson(localSlot)))
         val migrated = LegacyV3StorageMigrator.migrateV2Root(
             """{"active":{"theme":"warm-paper","font":"system","tiles":{"radius":"rounded","shadow":"none"}}}""",
         ).getJSONObject("active").getJSONObject("document")

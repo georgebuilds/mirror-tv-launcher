@@ -91,7 +91,8 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     }
 
     private var palette = HomePalette.of(HomeTheme.LUMEN, HomeColorMode.DARK)
-    private var currentAppearance = HomeAppearance()
+    internal var currentAppearance = HomeAppearance()
+        private set
     private var currentHeader = HomeHeader.DEFAULT
     private var currentPreview = false
     private var currentBaseMessage = ""

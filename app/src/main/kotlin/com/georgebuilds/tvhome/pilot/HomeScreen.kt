@@ -744,7 +744,7 @@ class HomeScreen : Activity() {
         if (::home.isInitialized) {
             home.visibility = View.VISIBLE
             home.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-            home.select(target)
+            if (home.currentAppearance == effectiveAppearance()) home.select(target) else show(target)
             if (announce) {
                 home.announceAmbientWake(getString(R.string.ambient_woke_announcement))
             }
