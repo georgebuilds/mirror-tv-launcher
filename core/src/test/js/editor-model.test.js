@@ -53,7 +53,7 @@ test('look options and their order match the table shared with Kotlin', () => {
   assert.deepEqual(
     ['theme', 'colorMode', 'layout', 'railPosition', 'panelPlacement', 'font', 'tileRadius', 'tileShadow', 'tileLabels']
       .map((field) => Model.look({}, field)),
-    ['lumen', 'dark', 'grid', 'left', 'top', 'system', 'rounded', 'none', 'show'],
+    ['lumen', 'dark', 'grid', 'left', 'top', 'theme-default', 'theme-default', 'theme-default', 'show'],
   );
 });
 
@@ -309,9 +309,9 @@ test('the change list covers look, tiles, font, rest, schedule, and panels', () 
     'Layout: Grid → List',
     'Rail side: Left → Right',
     'Panel position: Top → In rail',
-    'Font: System → Inter',
-    'Tile corners: Rounded → Soft',
-    'Tile shadow: None → Medium',
+    'Font: Theme default → Inter',
+    'Tile corners: Theme default → Soft',
+    'Tile shadow: Theme default → Medium',
     'Tile labels: Show → Hide',
     'Panels changed',
     'Start after: Off → 5 min',
@@ -335,7 +335,9 @@ test('a look choice is written in grouped appearance and omits defaults', () => 
   const styled = Model.setLook(Model.setLook(base, 'tileShadow', 'deep'), 'font', 'atkinson');
   assert.equal(styled.appearance.font, 'atkinson');
   assert.equal(styled.appearance.tiles.shadow, 'deep');
-  const reset = Model.setLook(Model.setLook(styled, 'tileShadow', 'none'), 'font', 'system');
+  const explicit = Model.setLook(Model.setLook(Model.setLook(styled, 'tileShadow', 'none'), 'font', 'system'), 'tileRadius', 'rounded');
+  assert.deepEqual(explicit.appearance, { ...base.appearance, font: 'system', tiles: { shadow: 'none', radius: 'rounded' } });
+  const reset = Model.setLook(Model.setLook(styled, 'tileShadow', Model.THEME_DEFAULT), 'font', Model.THEME_DEFAULT);
   assert.equal(JSON.stringify(reset), JSON.stringify(base));
 });
 

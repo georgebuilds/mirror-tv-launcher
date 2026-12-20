@@ -88,6 +88,14 @@ run_instrument_tests() {
     adb install -r -t app/build/outputs/apk/androidTest/foss/debug/app-foss-debug-androidTest.apk
     result=$(adb shell am instrument -w com.georgebuilds.tvhome.pilot.test/androidx.test.runner.AndroidJUnitRunner)
     printf '%s\n' "$result"
+    # Retrieve the screenshots captured inside AndroidJUnitRunner.
+    theme_dir=build/tv-evidence/themes
+    mkdir -p "$theme_dir"
+    for name in $(adb shell run-as com.georgebuilds.tvhome.pilot ls files/theme-evidence 2>/dev/null | tr -d '\r'); do
+        case "$name" in
+            *.png) adb exec-out run-as com.georgebuilds.tvhome.pilot cat "files/theme-evidence/$name" > "$theme_dir/$name" ;;
+        esac
+    done
     printf '%s\n' "$result" | grep -Eq '^OK \([0-9]+ tests?\)'
 }
 

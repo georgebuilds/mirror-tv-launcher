@@ -18,16 +18,21 @@ import com.georgebuilds.tvhome.core.AmbientDrift
 import com.georgebuilds.tvhome.core.AmbientState
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
+import com.georgebuilds.tvhome.core.HomeFont
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeResolution
 import com.georgebuilds.tvhome.core.HomeRoleState
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelTemplate
+import com.georgebuilds.tvhome.core.SchedulePatch
+import com.georgebuilds.tvhome.core.ScheduleWindow
+import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -114,6 +119,47 @@ class AmbientRestRegressionTest {
             }
         }
         return out
+    }
+
+    @Test fun scheduledThemeChangesTheRestTypefaceAndRebuildsHomeOnWake() {
+        val boundary = ZonedDateTime.now().plusMinutes(3).withSecond(0).withNano(0)
+        val from = boundary.hour * 60 + boundary.minute
+        resetStore(HomeProfile(
+            order = listOf(fixtureKey),
+            screenRest = AmbientConfig(showPanels = false),
+            schedule = listOf(ScheduleWindow(
+                "day", fromMinutes = from, toMinutes = (from + 60) % 1440,
+                set = SchedulePatch(theme = HomeTheme.HEARTH, colorMode = HomeColorMode.LIGHT),
+            )),
+        ))
+        val screen = openHome()
+        try {
+            waitOnUi("Home ready before the scheduled transition") { screen.completedRefreshCount > 0 }
+            val clock = FakeClock(wallMs = boundary.minusMinutes(1).toInstant().toEpochMilli())
+            val scheduler = FakeScheduler()
+            instrumentation.runOnMainSync {
+                assertEquals(HomeTheme.LUMEN, screen.surface.currentAppearance.theme)
+                screen.ambientClock = clock
+                screen.ambientScheduler = scheduler
+                assertTrue(screen.enterAmbientManual())
+                val restClock = screen.ambientOverlay.findViewById<TextView>(R.id.ambient_clock)
+                assertSame(HomeTypography.regular(context, HomeFont.INTER), restClock.typeface)
+                clock.wallMs += 60_000L
+                clock.elapsedMs += 60_000L
+                assertTrue(scheduler.runNextWithDelay(60_000L))
+                assertEquals(Color.BLACK, (screen.ambientOverlay.background as ColorDrawable).color)
+                assertSame(HomeTypography.regular(context, HomeFont.LITERATA), restClock.typeface)
+                screen.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+                screen.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT))
+                assertFalse(screen.isAmbientResting)
+                assertEquals(HomeTheme.HEARTH, screen.surface.currentAppearance.theme)
+                assertEquals(HomeColorMode.LIGHT, screen.surface.currentAppearance.colorMode)
+                assertEquals(HomeFont.LITERATA, screen.surface.currentAppearance.effectiveFont)
+            }
+        } finally {
+            instrumentation.runOnMainSync { screen.finish() }
+            resetStore()
+        }
     }
 
     @Test fun manualRestSwallowsOkGestureRestoresFocusAndBlocksLaunchAndReorder() {

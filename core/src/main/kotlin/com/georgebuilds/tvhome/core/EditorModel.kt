@@ -42,7 +42,7 @@ object EditorModelJson {
                 )
             },
             "base" to JsonText.Raw(model.baseJson),
-            "palettes" to model.palettes.mapValues { (_, tokens) -> palette(tokens) },
+            "palettes" to model.palettes.mapValues { (id, tokens) -> palette(id, tokens) },
             "limits" to mapOf(
                 "pageSize" to HomeNavigation.PAGE_SIZE,
                 "columns" to HomeLayout.entries.associate { it.value to it.columns },
@@ -85,7 +85,18 @@ object EditorModelJson {
         "devices" to session.editorCount(),
     )
 
-    private fun palette(tokens: WebThemeTokens): Map<String, Any> = mapOf(
+    private fun palette(id: String, tokens: WebThemeTokens): Map<String, Any> = buildMap {
+        putAll(colors(tokens))
+        val theme = HomeTheme.entries.firstOrNull { it.value == id.substringBefore('-') } ?: return@buildMap
+        val mode = if (tokens.isDark) HomeColorMode.DARK else HomeColorMode.LIGHT
+        val ring = 0xFF000000.toInt() or tokens.ring.removePrefix("#").toInt(16)
+        put("backdrop", ThemeBackdrop.of(theme, mode, ring).css())
+        put("font", theme.defaultFont.value)
+        put("tileRadius", theme.defaultCorners.value)
+        put("tileShadow", theme.defaultShadow.value)
+    }
+
+    private fun colors(tokens: WebThemeTokens): Map<String, Any> = mapOf(
         "isDark" to tokens.isDark,
         "bg" to tokens.bg,
         "surface" to tokens.surface,
@@ -94,10 +105,26 @@ object EditorModelJson {
         "text" to tokens.text,
         "secondary" to tokens.secondary,
         "ring" to tokens.ring,
+        "focusFill" to tokens.focusFill,
         "accentDeep" to tokens.accentDeep,
         "accentText" to tokens.accentText,
         "success" to tokens.success,
         "warning" to tokens.warning,
         "danger" to tokens.danger,
     )
+}
+
+private fun ThemeBackdrop.css(): String {
+    fun pct(fraction: Float) = "${kotlin.math.round(fraction * 100).toInt()}%"
+    fun hex(color: Int, alpha: Int = color ushr 24): String =
+        "#${((color shl 8) or alpha).toUInt().toString(16).padStart(8, '0')}"
+
+    return when (this) {
+        is ThemeBackdrop.Glow ->
+            "radial-gradient(ellipse ${pct(radius)} ${pct(radius * 16 / 9)} at ${pct(x)} ${pct(y)}, ${hex(tint)}, ${hex(tint, 0)})"
+        is ThemeBackdrop.Band ->
+            "linear-gradient(to bottom, ${hex(tint, 0)} ${pct(start)}, ${hex(tint)} ${pct(peak)}, ${hex(tint, 0)} ${pct(end)})"
+        is ThemeBackdrop.Edge ->
+            "linear-gradient(to right, ${hex(pink, 0)}, ${hex(pink)} 24%, ${hex(blue)} 76%, ${hex(blue, 0)}) top / 100% ${heightDp}px no-repeat"
+    }
 }

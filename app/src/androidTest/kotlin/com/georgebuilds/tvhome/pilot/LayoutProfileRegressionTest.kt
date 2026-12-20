@@ -137,6 +137,7 @@ class LayoutProfileRegressionTest {
                 tertiaryText = 0xFF8A93A8.toInt(),
                 ring = 0xFF5B72A8.toInt(),
                 accentDeep = 0xFF2C3E66.toInt(),
+                focusFill = 0xFF2C3E66.toInt(),
                 accentText = 0xFFF2F4F8.toInt(),
                 success = 0xFF5A8A6F.toInt(),
                 warning = 0xFFB89055.toInt(),
@@ -169,6 +170,7 @@ class LayoutProfileRegressionTest {
                 tertiaryText = 0xFF9A8E7E.toInt(),
                 ring = 0xFFC26241.toInt(),
                 accentDeep = 0xFFA24E32.toInt(),
+                focusFill = 0xFFA24E32.toInt(),
                 accentText = 0xFFFAF6EF.toInt(),
                 success = 0xFF6F9A56.toInt(),
                 warning = 0xFFC09244.toInt(),
@@ -255,7 +257,7 @@ class LayoutProfileRegressionTest {
                 assertTrue("$tag secondaryText/background", contrastRatio(palette.secondaryText, palette.background) >= 4.5)
                 assertTrue("$tag secondaryText/surface", contrastRatio(palette.secondaryText, palette.surface) >= 4.5)
                 assertTrue("$tag secondaryText/art", contrastRatio(palette.secondaryText, palette.art) >= 4.5)
-                assertTrue("$tag accentText/ring", contrastRatio(palette.accentText, palette.ring) >= 3.0)
+                assertTrue("$tag accentText/focusFill", contrastRatio(palette.accentText, palette.focusFill) >= 4.5)
                 // The phone editor puts small text on the ring when dark and on the deeper accent when light.
                 val button = if (mode == HomeColorMode.DARK) palette.ring else palette.accentDeep
                 assertTrue("$tag accentText/phone button", contrastRatio(palette.accentText, button) >= 4.5)
@@ -416,7 +418,7 @@ class LayoutProfileRegressionTest {
         assertTrue(
             ambientOnlyText,
             ambientOnlyText.contains(
-                "Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), Font (System), Tile corners (Rounded), Tile shadow (None), Tile labels (Show)",
+                "Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), Font (Theme default), Tile corners (Theme default), Tile shadow (Theme default), Tile labels (Show)",
             ),
         )
 
@@ -636,7 +638,7 @@ class LayoutProfileRegressionTest {
             assertTrue(
                 restyled,
                 restyled.contains(
-                    "Panels (Top), Font (System), Tile corners (Rounded), Tile shadow (None), Tile labels (Show), App order, ",
+                    "Panels (Top), Font (Theme default), Tile corners (Theme default), Tile shadow (Theme default), Tile labels (Show), App order, ",
                 ),
             )
 
@@ -664,7 +666,7 @@ class LayoutProfileRegressionTest {
         assertTrue(
             singleDiff,
             singleDiff.contains(
-                "Unchanged: Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), Font (System), Tile corners (Rounded), Tile shadow (None), Tile labels (Show)",
+                "Unchanged: Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), Font (Theme default), Tile corners (Theme default), Tile shadow (Theme default), Tile labels (Show)",
             ),
         )
         assertFalse(singleDiff, singleDiff.contains("• Mode:"))
@@ -756,7 +758,7 @@ class LayoutProfileRegressionTest {
         assertTrue(
             hiddenOnlyText,
             hiddenOnlyText.contains(
-                "Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), Font (System), Tile corners (Rounded), Tile shadow (None), Tile labels (Show), App order",
+                "Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), Font (Theme default), Tile corners (Theme default), Tile shadow (Theme default), Tile labels (Show), App order",
             ),
         )
         assertTrue(hiddenOnlyText, hiddenOnlyText.contains("1. First App  (was hidden)"))

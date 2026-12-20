@@ -553,10 +553,10 @@ scenario('restyles the page and the rough preview as the look is chosen, and sen
   await page.tap('tab:look');
   assert.deepEqual(await pressed(page), [
     'theme:lumen', 'colorMode:dark', 'layout:grid', 'railPosition:left',
-    'font:system', 'tileRadius:rounded', 'tileShadow:none', 'tileLabels:show',
+    'font:theme-default', 'tileRadius:theme-default', 'tileShadow:theme-default', 'tileLabels:show',
   ]);
   const text = await page.text();
-  assert.match(text, /Rough preview\. The TV shows the real one before anything changes\./);
+  assert.match(text, /Inter on TV\. See on Home shows the packaged face/);
   assert.match(text, /Grid is three across\. List is one column\./);
   assert.match(text, /The column with Device settings and All apps\./);
   assert.ok(!text.includes('Panel position'), 'a profile without panels has no panel position');
@@ -565,14 +565,14 @@ scenario('restyles the page and the rough preview as the look is chosen, and sen
     const tiles = [...mini.querySelectorAll('.mini-tile')];
     return {
       label: mini.getAttribute('aria-label'),
-      parts: [...mini.children].map((n) => n.className),
+      parts: [...mini.querySelector('.mini-body').children].map((n) => n.className),
       rail: [...mini.querySelectorAll('.mini-rail b')].map((n) => n.textContent),
-      tiles: tiles.map((n) => n.textContent),
+      tiles: tiles.map((n) => n.querySelector('.mini-name')?.textContent),
       columns: new Set(tiles.map((n) => Math.round(n.getBoundingClientRect().left))).size,
     };
   })()`);
   assert.deepEqual(await preview(), {
-    label: 'Rough preview of the first screen',
+    label: 'Draft Home preview. Focused on ' + FIRST_NAMES[0],
     parts: ['mini-rail', 'mini-apps'],
     rail: ['Device settings', 'All apps', 'Layout profile'],
     tiles: FIRST_NAMES.slice(0, 6),
@@ -606,6 +606,7 @@ scenario('restyles the page and the rough preview as the look is chosen, and sen
   const after = await preview();
   assert.deepEqual(after.parts, ['mini-apps', 'mini-rail']);
   assert.equal(after.columns, 1);
+  assert.deepEqual(after.tiles, FIRST_NAMES.slice(0, 6));
   assert.deepEqual(await pressed(page), [
     'theme:hearth', 'colorMode:light', 'layout:list', 'railPosition:right',
     'font:atkinson', 'tileRadius:soft', 'tileShadow:medium', 'tileLabels:hide',
@@ -617,7 +618,7 @@ scenario('restyles the page and the rough preview as the look is chosen, and sen
   const review = await page.text();
   for (const line of [
     'Theme: Lumen → Hearth', 'Mode: Dark → Light', 'Layout: Grid → List', 'Rail side: Left → Right',
-    'Font: System → Atkinson', 'Tile corners: Rounded → Soft', 'Tile shadow: None → Medium', 'Tile labels: Show → Hide',
+    'Font: Theme default → Atkinson Hyperlegible Next', 'Tile corners: Theme default → Soft', 'Tile shadow: Theme default → Medium', 'Tile labels: Show → Hide',
   ]) {
     assert.ok(review.includes(line), line);
   }
@@ -734,7 +735,7 @@ scenario('stays readable on all eight palettes', {}, async (page, tv) => {
   })()`);
   const pairs = [
     '.tab[aria-selected="true"]', '.tab[aria-selected="false"]', '.segment[aria-pressed="true"]',
-    '.segment[aria-pressed="false"]', '.label', '.hint', '.swatch', '.mini b', '.mini-tile', '.bar .count', '#chip',
+    '.segment[aria-pressed="false"]', '.label', '.hint', '.swatch', '.mini b', '.mini-focused .mini-name', '.bar .count', '#chip',
   ];
   const seen = new Set();
   for (const mode of ['dark', 'light']) {
@@ -752,6 +753,83 @@ scenario('stays readable on all eight palettes', {}, async (page, tv) => {
   }
   assert.equal(seen.size, 8);
 });
+
+const themeFixture = JSON.parse(read('model.json'));
+const firstFixtureId = 'com.georgebuilds.tvhome.fixture/com.georgebuilds.tvhome.fixture.FixtureScreen';
+const secondFixtureId = 'com.georgebuilds.tvhome.fixture/com.georgebuilds.tvhome.fixture.SecondFixture';
+const longFixtureLabel = 'Weekend cinema · 映画とニュース';
+themeFixture.entries = [
+  { id: firstFixtureId, tvName: 'TV Pilot Return Fixture', name: longFixtureLabel, kind: 'app' },
+  { id: secondFixtureId, tvName: 'TV Pilot Second Fixture', name: 'TV Pilot Second Fixture', kind: 'app' },
+];
+themeFixture.base = {
+  version: 1,
+  home: {
+    sections: [{ id: 'watch', title: 'Watch', items: [firstFixtureId, secondFixtureId] }],
+    startFocus: firstFixtureId,
+    newApps: { tv: 'hide' },
+    shown: [firstFixtureId, secondFixtureId],
+    header: { title: 'Living room', showSubtitle: false },
+  },
+  items: { [firstFixtureId]: { label: longFixtureLabel } },
+};
+
+scenario('renders the TV theme fixture in every theme and honors Grid and List label visibility',
+  { model: themeFixture }, async (page, tv) => {
+    await loaded(page);
+    await page.tap('tab:look');
+    const evidence = process.env.MIRROR_THEME_BROWSER_EVIDENCE;
+    async function capture(name) {
+      if (!evidence) return;
+      fs.mkdirSync(evidence, { recursive: true });
+      await page.evaluate('window.scrollTo(0, 0)');
+      const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(path.join(evidence, name + '.png'), Buffer.from(data, 'base64'));
+    }
+    for (const [width, height, size] of [[320, 640, 'phone'], [740, 460, 'landscape']]) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+      for (const mode of ['dark', 'light']) {
+        await page.tap('colorMode:' + mode);
+        for (const theme of ['lumen', 'hearth', 'glade', 'filament']) {
+          await page.tap('theme:' + theme);
+          const id = theme + '-' + mode;
+          const palette = tv.model.palettes[id];
+          const preview = await page.evaluate(`(() => {
+            const mini = document.querySelector('.mini');
+            const focus = mini.querySelector('.mini-focused');
+            return {
+              backdrop: getComputedStyle(mini).backgroundImage,
+              ring: getComputedStyle(focus).borderColor,
+              fill: getComputedStyle(focus.querySelector('.mini-name')).backgroundColor,
+              title: mini.querySelector('.mini-title').textContent,
+              section: mini.querySelector('.mini-section').textContent,
+              label: focus.querySelector('.mini-name').textContent,
+              radius: getComputedStyle(focus).borderTopLeftRadius,
+            };
+          })()`);
+          assert.match(preview.backdrop, new RegExp(palette.backdrop.split('(')[0]));
+          assert.equal(preview.ring, rgb(palette.ring));
+          assert.equal(preview.fill, rgb(palette.focusFill));
+          assert.equal(preview.title, 'Living room');
+          assert.equal(preview.section, 'Watch');
+          assert.equal(preview.label, longFixtureLabel);
+          assert.equal(preview.radius, tv.model.limits.tileRadii.find((style) =>
+            style.value === palette.tileRadius).outerDp / 2 + 'px');
+          await capture(`${id}-${size}`);
+        }
+      }
+    }
+    await page.tap('theme:hearth');
+    await page.tap('tileLabels:hide');
+    assert.equal(await page.evaluate('document.querySelectorAll(".mini-name").length'), 0);
+    assert.equal(await page.evaluate('document.querySelector(".mini-subtitle").textContent'), longFixtureLabel);
+    await capture('hearth-light-grid-hidden');
+    await page.tap('layout:list');
+    await page.tap('railPosition:right');
+    assert.equal(await page.evaluate('document.querySelector(".mini-focused .mini-name").textContent'), longFixtureLabel);
+    assert.equal(await page.evaluate('document.querySelector(".mini-body").lastElementChild.className'), 'mini-rail');
+    await capture('hearth-light-list-right');
+  });
 
 scenario('shows the preview beside the controls in landscape without reloading', {}, async (page) => {
   await loaded(page);

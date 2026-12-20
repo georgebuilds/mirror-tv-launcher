@@ -9,7 +9,7 @@
     },
     "lumen-light": {
       bg: "#F2F4F8", surface: "#E6EBF2", art: "#FFFFFF", surface3: "#D8DEE8",
-      border: "#D8DEE8", text: "#0E1422", secondary: "#5A6478", ring: "#5B72A8",
+      border: "#D8DEE8", text: "#0E1422", secondary: "#5A6478", ring: "#5B72A8", focusFill: "#2C3E66",
       accentText: "#F2F4F8", success: "#5A8A6F"
     },
     "hearth-dark": {
@@ -19,7 +19,7 @@
     },
     "hearth-light": {
       bg: "#FAF6EF", surface: "#F2ECE0", art: "#FFFFFF", surface3: "#E9E1D2",
-      border: "#E0D6C5", text: "#1F1A14", secondary: "#5C5246", ring: "#C26241",
+      border: "#E0D6C5", text: "#1F1A14", secondary: "#5C5246", ring: "#C26241", focusFill: "#A24E32",
       accentText: "#FAF6EF", success: "#6F9A56"
     },
     "glade-dark": {
@@ -89,14 +89,36 @@
     }
   };
 
+  const THEME_DEFAULTS = {
+    lumen: { radius: "rounded", shadow: "none", font: "inter" },
+    hearth: { radius: "soft", shadow: "subtle", font: "literata" },
+    glade: { radius: "large", shadow: "none", font: "atkinson" },
+    filament: { radius: "sharp", shadow: "none", font: "inter" }
+  };
+
+  function backdrop(theme, dark, ring) {
+    switch (theme) {
+      case "lumen":
+        return `radial-gradient(ellipse 58% 103% at 78% 1%, ${ring}${dark ? "26" : "14"}, ${ring}00)`;
+      case "hearth":
+        return `radial-gradient(ellipse 56% 100% at 16% 6%, ${ring}${dark ? "29" : "1a"}, ${ring}00)`;
+      case "glade":
+        return `linear-gradient(to bottom, ${ring}00 1%, ${ring}${dark ? "1a" : "12"} 31%, ${ring}00 66%)`;
+      case "filament": {
+        const blue = dark ? "#00E5FF" : "#007F8C";
+        return `linear-gradient(to right, ${ring}00, ${ring} 24%, ${blue} 76%, ${blue}00) top / 100% 2px no-repeat`;
+      }
+    }
+  }
+
   const state = {
     theme: "lumen",
     colorMode: "dark",
     schedule: false,
     layout: "grid",
-    radius: "rounded",
-    shadow: "none",
-    font: "system",
+    radius: "theme-default",
+    shadow: "theme-default",
+    font: "theme-default",
     showLabels: true,
     showTitle: true,
     showSubtitle: true,
@@ -151,13 +173,13 @@
     if (!state.showSubtitle) header.showSubtitle = false;
     profile.home.header = header;
 
-    if (state.font !== "system") {
+    if (state.font !== "theme-default") {
       profile.appearance.font = state.font;
     }
 
     const tiles = {};
-    if (state.radius !== "rounded") tiles.radius = state.radius;
-    if (state.shadow !== "none") tiles.shadow = state.shadow;
+    if (state.radius !== "theme-default") tiles.radius = state.radius;
+    if (state.shadow !== "theme-default") tiles.shadow = state.shadow;
     if (!state.showLabels) tiles.showLabels = false;
     if (Object.keys(tiles).length > 0) {
       profile.appearance.tiles = tiles;
@@ -196,10 +218,14 @@
   function renderStudio() {
     const effectiveMode = state.schedule ? "light" : state.colorMode;
     const pal = PALETTES[`${state.theme}-${effectiveMode}`];
-    const rad = RADII[state.radius];
-    const shd = SHADOWS[state.shadow];
+    const defaults = THEME_DEFAULTS[state.theme];
+    const style = (key) => state[key] === "theme-default" ? defaults[key] : state[key];
+    const rad = RADII[style("radius")];
+    const shd = SHADOWS[style("shadow")];
 
     screenEl.style.setProperty("--tv-bg", pal.bg);
+    screenEl.style.setProperty("--tv-backdrop", backdrop(state.theme, effectiveMode === "dark", pal.ring));
+    screenEl.style.setProperty("--tv-focus-fill", pal.focusFill || pal.ring);
     screenEl.style.setProperty("--tv-surface", pal.surface);
     screenEl.style.setProperty("--tv-art", pal.art);
     screenEl.style.setProperty("--tv-surface3", pal.surface3);
@@ -213,7 +239,7 @@
     screenEl.style.setProperty("--tv-radius-inner", rad.inner);
     screenEl.style.setProperty("--tv-shadow-rest", shd.rest);
     screenEl.style.setProperty("--tv-shadow-focus", shd.focus);
-    screenEl.style.setProperty("--tv-font", FONTS[state.font]);
+    screenEl.style.setProperty("--tv-font", FONTS[style("font")]);
 
     const sec = SECTIONS[state.section];
     const items = state.layout === "list" ? sec.items.slice(0, 4) : sec.items;

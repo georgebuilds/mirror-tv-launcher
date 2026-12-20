@@ -506,13 +506,7 @@ class HomeScreen : Activity() {
             ZonedDateTime.ofInstant(Instant.ofEpochMilli(ambientClock.currentTimeMillis()), ZoneId.systemDefault()),
         )
 
-    private fun effectiveAppearance(): HomeAppearance {
-        val eval = currentScheduleEvaluation()
-        return active.appearance.copy(
-            theme = eval.effectiveTheme,
-            colorMode = eval.effectiveColorMode,
-        )
-    }
+    private fun effectiveAppearance(): HomeAppearance = currentScheduleEvaluation().appearance(active.appearance)
 
     private fun effectiveScreenRest(): AmbientConfig = currentScheduleEvaluation().effectiveScreenRest
 
@@ -694,7 +688,7 @@ class HomeScreen : Activity() {
             panels = active.panels,
             panelContents = latestPanels,
             announce = true,
-            font = appearance.font,
+            font = appearance.effectiveFont,
         )
         ambientView.requestFocus()
         syncTimeReceiver()
@@ -726,7 +720,7 @@ class HomeScreen : Activity() {
             panels = active.panels,
             panelContents = latestPanels,
             announce = false,
-            font = appearance.font,
+            font = appearance.effectiveFont,
         )
         if (effectiveBlackout != ambientRenderedBlackout) {
             ambientRenderedBlackout = effectiveBlackout
@@ -750,7 +744,7 @@ class HomeScreen : Activity() {
         if (::home.isInitialized) {
             home.visibility = View.VISIBLE
             home.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-            home.select(target)
+            if (home.currentAppearance == effectiveAppearance()) home.select(target) else show(target)
             if (announce) {
                 home.announceAmbientWake(getString(R.string.ambient_woke_announcement))
             }

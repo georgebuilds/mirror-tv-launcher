@@ -784,7 +784,7 @@ class ProfileScreen : Activity() {
         menuContainer.addView(TextView(this).apply {
             text = label
             textSize = 13f
-            setTypeface(null, Typeface.BOLD)
+            HomeTypography.applyTo(this, menuAppearance.effectiveFont, bold = true)
             setTextColor(palette.secondaryText)
             isFocusable = false
         }, LinearLayout.LayoutParams(
@@ -807,7 +807,7 @@ class ProfileScreen : Activity() {
         val labelView = TextView(this).apply {
             text = label
             textSize = 18f
-            setTypeface(null, Typeface.BOLD)
+            HomeTypography.applyTo(this, menuAppearance.effectiveFont, bold = true)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER_VERTICAL
@@ -816,7 +816,7 @@ class ProfileScreen : Activity() {
             TextView(this).apply {
                 text = value
                 textSize = 16f
-                setTypeface(null, Typeface.BOLD)
+                HomeTypography.applyTo(this, menuAppearance.effectiveFont, bold = true)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 maxWidth = (resources.displayMetrics.widthPixels * 0.52f).toInt()
@@ -881,8 +881,10 @@ class ProfileScreen : Activity() {
         ).apply { bottomMargin = dp(4) })
     }
 
+    private var menuAppearance = HomeAppearance.DEFAULT
+
     private fun decorateRows() {
-        val palette = HomePalette.of(currentProfile.appearance)
+        val palette = HomePalette.of(menuAppearance)
         rows.forEach { (id, binding) ->
             val selected = id == focusedRowId
             binding.label.isSelected = selected
@@ -893,7 +895,7 @@ class ProfileScreen : Activity() {
                 cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border)
             }
             binding.inner.background = if (selected) {
-                cardDrawable(palette.ring, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 5)
+                cardDrawable(palette.focusFill, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 5)
             } else {
                 null
             }
@@ -912,8 +914,12 @@ class ProfileScreen : Activity() {
 
     private fun renderMenu() {
         rebuilding = true
-        val palette = HomePalette.of(currentProfile.appearance)
-        root.setBackgroundColor(palette.background)
+        val scheduleEval = AppearanceSchedule.evaluate(currentProfile, ZonedDateTime.now())
+        menuAppearance = scheduleEval.appearance(currentProfile.appearance)
+        val palette = HomePalette.of(menuAppearance)
+        HomeBackdrop.applyTo(root, menuAppearance, palette, strength = .7f)
+        HomeTypography.applyTo(titleView, menuAppearance.effectiveFont, bold = true)
+        HomeTypography.applyTo(status, menuAppearance.effectiveFont, bold = false)
         titleView.setTextColor(palette.text)
         status.setTextColor(palette.secondaryText)
 
@@ -922,7 +928,6 @@ class ProfileScreen : Activity() {
 
         addMenuRow(ROW_LAN_TRANSFER, getString(R.string.profile_lan_transfer), onActivate = { openLanTransfer(null) })
 
-        val scheduleEval = AppearanceSchedule.evaluate(currentProfile, ZonedDateTime.now())
         val activeWin = scheduleEval.activeWindow
         val untilText = activeWin?.toText
 
@@ -952,7 +957,7 @@ class ProfileScreen : Activity() {
         addMenuRow(
             id = ROW_FONT,
             label = getString(R.string.profile_font),
-            valueText = currentProfile.appearance.font.label,
+            valueText = styleLabel(currentProfile.appearance.font.label, currentProfile.appearance.font == HomeFont.THEME_DEFAULT, menuAppearance.effectiveFont.label),
             onActivate = { stepFont(1) },
             onStep = ::stepFont,
             viewId = R.id.profile_font,
@@ -960,7 +965,7 @@ class ProfileScreen : Activity() {
         addMenuRow(
             id = ROW_TILE_RADIUS,
             label = getString(R.string.profile_tile_corners),
-            valueText = currentProfile.appearance.tiles.radius.label,
+            valueText = styleLabel(currentProfile.appearance.tiles.radius.label, currentProfile.appearance.tiles.radius == TileCornerRadius.THEME_DEFAULT, menuAppearance.effectiveCorners.label),
             onActivate = { stepTileRadius(1) },
             onStep = ::stepTileRadius,
             viewId = R.id.profile_tile_corners,
@@ -968,7 +973,7 @@ class ProfileScreen : Activity() {
         addMenuRow(
             id = ROW_TILE_SHADOW,
             label = getString(R.string.profile_tile_shadow),
-            valueText = currentProfile.appearance.tiles.shadow.label,
+            valueText = styleLabel(currentProfile.appearance.tiles.shadow.label, currentProfile.appearance.tiles.shadow == TileShadow.THEME_DEFAULT, menuAppearance.effectiveShadow.label),
             onActivate = { stepTileShadow(1) },
             onStep = ::stepTileShadow,
             viewId = R.id.profile_tile_shadow,
@@ -1214,6 +1219,9 @@ class ProfileScreen : Activity() {
         val note = scheduledOverrideNotice { it.colorMode != null }
         commitAppearance(nextAppearance, listOfNotNull("Mode set to ${nextMode.label}.", note).joinToString(" "))
     }
+
+    private fun styleLabel(label: String, inherited: Boolean, effective: String): String =
+        if (inherited) "$label ($effective)" else label
 
     private fun stepFont(delta: Int) {
         val nextFont = currentProfile.appearance.font.step(delta)
@@ -2796,10 +2804,11 @@ class ProfileScreen : Activity() {
     private fun showHome(candidate: Proposal) {
         val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
         val home = HomeView(this)
-        val layout = candidate.proposed.appearance.layout
+        val proposed = candidate.proposed
+        val appearance = AppearanceSchedule.evaluate(proposed, ZonedDateTime.now()).appearance(proposed.appearance)
         val pageLayout = HomeSections.buildPages(candidate.proposed, candidate.after, Target::key, candidate.keys)
         val orderedAfter = pageLayout.visibleItems
-        val nav = HomeNavigation(pageLayout.pages, layout, candidate.proposed.appearance.railPosition)
+        val nav = HomeNavigation(pageLayout.pages, appearance.layout, appearance.railPosition)
         val installedCount = candidate.installed.size
         val hiddenInstalledCount = candidate.installed.count {
             !candidate.proposed.isDefaultHidden(it) &&
@@ -2820,7 +2829,7 @@ class ProfileScreen : Activity() {
             val sectionShowLabels = currentPage?.sectionShowLabels
             home.show(
                 apps = orderedAfter,
-                appearance = candidate.proposed.appearance,
+                appearance = appearance,
                 page = page,
                 selected = index,
                 isMoving = false,
