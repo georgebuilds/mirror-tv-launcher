@@ -1,5 +1,6 @@
 package com.georgebuilds.tvhome.pilot
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -7,6 +8,7 @@ import android.graphics.Color
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.DeviceIdentity
@@ -50,6 +52,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.net.ConnectException
 import java.net.HttpURLConnection
@@ -1052,8 +1055,176 @@ class LanTransferRegressionTest {
         }
     }
 
+    @Test
+    fun phonePreviewCannotApplyAfterDisconnectAndDiscard() = phonePreviewAcrossDisconnect(cleanupFails = false)
+
+    @Test
+    fun phonePreviewCannotApplyAfterFailedDisconnectAndFreshEditsSurviveRetry() =
+        phonePreviewAcrossDisconnect(cleanupFails = true)
+
+    private fun phonePreviewAcrossDisconnect(cleanupFails: Boolean) = withPhoneProfile { screen ->
+        val store = LayoutStore(context)
+        val syncConfig = ProfileSyncConfigStore(context)
+        val source = GitHubSource("georgebuilds", "home-config", "main", "fleet.json")
+        val base = HomeProfile(appearance = HomeAppearance(theme = HomeTheme.LUMEN, colorMode = HomeColorMode.DARK))
+        val document = FleetDocument(base = base)
+        val bytes = LayoutProfile.encode(document)
+        val stagingFile = File(File(context.noBackupFilesDir, ProfileSyncConfigStore.SYNC_DIR), ProfileSyncConfigStore.STAGED_FILE)
+        assertTrue(syncConfig.save(ProfileSyncConfig(enabled = true, intervalMinutes = 0, source = source)))
+        assertEquals(
+            LayoutStore.Result.SAVED,
+            store.applyRemote(
+                store.state().activeSlot, document, ProfilePatch(theme = HomeTheme.GLADE),
+                AppliedRemote(GitBlob.sha1(bytes), System.currentTimeMillis(), source.identity()),
+                status = ProfileSyncStatus(state = SyncStatusState.UP_TO_DATE),
+            ),
+        )
+        if (cleanupFails) {
+            assertTrue(stagingFile.mkdirs())
+            File(stagingFile, "child").writeText("simulates a staged file cleanup failure")
+        } else {
+            assertTrue(syncConfig.writeStaged(bytes))
+        }
+        try {
+            // The color-only draft still contains Glade from the original sync override.
+            sendPhoneAppearance(screen, disconnectStatus = if (cleanupFails) 500 else 200) {
+                assertEquals("glade", getString("theme"))
+                put("colorMode", "light")
+            }
+            val disconnected = store.state()
+            assertEquals(base, disconnected.active)
+            assertEquals(LayoutStore.StoredSlot(document), disconnected.activeSlot)
+            assertEquals(cleanupFails, syncConfig.load().isConfigured)
+            assertEquals(if (cleanupFails) false else null, syncConfig.load().disconnectKeepChanges)
+
+            applyPhonePreview(screen)
+            JourneyTestSupport.waitOnUi("Stale Apply should send the phone back to a fresh editor") {
+                !screen.isBusy && !screen.isReviewShowing &&
+                    screen.statusText == context.getString(R.string.profile_phone_layout_changed)
+            }
+            assertEquals(disconnected, store.state())
+            if (!cleanupFails) {
+                assertFalse(stagingFile.exists())
+                assertTrue(JourneyTestSupport.layoutPrefsSnapshot().keys.none { it.startsWith("sync/") })
+                return@withPhoneProfile
+            }
+
+            // Fresh phone edits are accepted while Retry Disconnect is available.
+            sendPhoneAppearance(screen) { put("theme", "hearth") }
+            applyPhonePreview(screen)
+            JourneyTestSupport.waitOnUi("First fresh phone edit did not apply") { screen.isFinishing }
+            withProfileScreen { fresh ->
+                sendPhoneAppearance(fresh) { put("colorMode", "light") }
+                applyPhonePreview(fresh)
+                JourneyTestSupport.waitOnUi("Second fresh phone edit did not apply") { fresh.isFinishing }
+            }
+            val pending = store.state()
+            assertEquals(HomeTheme.HEARTH, pending.active.appearance.theme)
+            assertEquals(HomeColorMode.LIGHT, pending.active.appearance.colorMode)
+            assertEquals(HomeColorMode.DARK, pending.undo?.appearance?.colorMode)
+            assertTrue(stagingFile.deleteRecursively())
+
+            withProfileScreen { retry ->
+                JourneyTestSupport.chooseProfileRow(retry, context.getString(R.string.profile_sync_disconnect_retry))
+                JourneyTestSupport.waitOnUi("Retry Disconnect did not finish") {
+                    !retry.isBusy && retry.statusText == context.getString(R.string.profile_sync_disconnected)
+                }
+                val state = store.state()
+                assertEquals(pending.active, state.active)
+                assertEquals(pending.undo, state.undo)
+                assertTrue(state.activeSlot.override.isEmpty)
+                assertTrue(requireNotNull(state.undoEntry).slot.override.isEmpty)
+                assertEquals(ProfileSyncConfig(), syncConfig.load())
+                assertTrue(JourneyTestSupport.layoutPrefsSnapshot().keys.none { it.startsWith("sync/") })
+
+                JourneyTestSupport.chooseProfileRow(retry, "Undo last change")
+                JourneyTestSupport.waitOnUi("Undo did not finish") { retry.isFinishing }
+                assertEquals(pending.undo, store.active())
+                assertTrue(store.state().activeSlot.override.isEmpty)
+                assertTrue(JourneyTestSupport.layoutPrefsSnapshot().keys.none { it.startsWith("sync/") })
+            }
+        } finally {
+            stagingFile.deleteRecursively()
+        }
+    }
+
+    private fun sendPhoneAppearance(
+        screen: ProfileScreen,
+        disconnectStatus: Int? = null,
+        edit: JSONObject.() -> Unit,
+    ) {
+        JourneyTestSupport.chooseProfileRow(screen, "Edit on your phone")
+        var port = -1
+        var code = ""
+        JourneyTestSupport.waitOnUi("The TV did not open a phone editor session") {
+            val dialog = screen.activeLanTransferDialog?.windowDialog ?: return@waitOnUi false
+            val address = dialog.findViewById<TextView>(R.id.lan_transfer_address) ?: return@waitOnUi false
+            code = dialog.findViewById<TextView>(R.id.lan_transfer_code)?.text?.toString().orEmpty()
+            port = URL(address.text.toString()).port
+            code.isNotEmpty() && port > 0
+        }
+        val origin = "http://127.0.0.1:$port"
+        val (unlock, unlocked) = httpPost("$origin/unlock", "code=$code", "application/x-www-form-urlencoded")
+        assertEquals(303, unlock)
+        val path = requireNotNull(unlocked.first["location"]?.single())
+        val (model, editor) = httpGet("$origin$path/editor.json")
+        assertEquals(200, model)
+        val draft = JSONObject(editor.second).getJSONObject("base")
+        draft.getJSONObject("appearance").edit()
+
+        fun send() {
+            assertEquals(
+                200,
+                httpPost(
+                    "$origin$path/profile.json", draft.toString(), "application/json",
+                    mapOf(LanTransferHttp.EDITOR_SEND_HEADER to "1"),
+                ).first,
+            )
+            JourneyTestSupport.waitOnUi("The LAN send did not open Preview layout") {
+                !screen.isBusy && screen.isReviewShowing
+            }
+        }
+
+        if (disconnectStatus == null) {
+            send()
+        } else {
+            // Let Disconnect reach the LAN handler first, then finish the request after Preview opens.
+            val body = """{"keepChanges":false}"""
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 6_000
+                val input = socket.getInputStream().bufferedReader(Charsets.UTF_8)
+                val output = socket.getOutputStream()
+                output.write(
+                    ("POST $path/profile-sync/disconnect HTTP/1.1\r\n" +
+                        "Host: 127.0.0.1:$port\r\nContent-Type: application/json\r\n" +
+                        "Content-Length: ${body.length}\r\nExpect: 100-continue\r\n\r\n").toByteArray(),
+                )
+                assertEquals("HTTP/1.1 100 Continue", input.readLine())
+                assertEquals("", input.readLine())
+                send()
+                output.write(body.toByteArray())
+                val response = input.readLine()
+                assertTrue(response, response.startsWith("HTTP/1.1 $disconnectStatus "))
+            }
+        }
+    }
+
+    private fun applyPhonePreview(screen: ProfileScreen) {
+        JourneyTestSupport.instrumentation.runOnMainSync {
+            screen.activeReviewDialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        }
+    }
+
     private fun withPhoneProfile(test: (ProfileScreen) -> Unit) {
         JourneyTestSupport.resetAppState()
+        try {
+            withProfileScreen(test)
+        } finally {
+            JourneyTestSupport.resetAppState()
+        }
+    }
+
+    private fun withProfileScreen(test: (ProfileScreen) -> Unit) {
         val instrumentation = JourneyTestSupport.instrumentation
         val screen = instrumentation.startActivitySync(
             Intent(context, ProfileScreen::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -1063,7 +1234,6 @@ class LanTransferRegressionTest {
             test(screen)
         } finally {
             instrumentation.runOnMainSync { if (!screen.isFinishing) screen.finish() }
-            JourneyTestSupport.resetAppState()
         }
     }
 
