@@ -46,6 +46,11 @@ class SchemaCorpusParityTest {
             val imported = LayoutProfile.read(bytes.inputStream())
             val document = imported.toFleetDocument()
             val reencoded = LayoutProfile.encode(document)
+            assertEquals(
+                "Platform JSON formatting differs for $path",
+                LayoutProfile.document(document).toString(2) + "\n",
+                reencoded.decodeToString(),
+            )
             val reparsed = LayoutProfile.read(reencoded.inputStream()).toFleetDocument()
             assertEquals("Round-trip mismatch for $path", document, reparsed)
         }

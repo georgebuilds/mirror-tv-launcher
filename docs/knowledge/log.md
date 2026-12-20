@@ -2,6 +2,8 @@
 
 ## 2026-12-20
 
+- Moved [canonical layout profile and override writing](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) into the Kotlin core. File exports, phone drafts, and saved layouts use the same v1 writer. Added JVM coverage for default omission, explicit resets, ordering, and saved-layout round trips, and extended the TV schema corpus check to compare the export formatting with Android JSON.
+
 - Extracted the [Profile Sync menu status and Connect preview](profile-sync.md) from Layout profile. Profile Sync checks the proposed source separately from local layout I/O, cancels superseded previews, and checks ownership again before Apply. Added Android TV coverage for Connect Apply, Cancel, local edits during a slow fetch, and superseded and stale previews.
 
 - Shared session Undo tracking between **Layout profile** and **All apps**. Extracted review paging and the read-only **See on Home** dialog, which shares Home's D-pad direction handling and restores focus to the review page on Back. Added JVM session tests and an Android TV check of review paging and navigation between preview sections. See [offline layout profiles](layout-profile.md).
