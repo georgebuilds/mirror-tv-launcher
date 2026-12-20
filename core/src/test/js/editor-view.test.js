@@ -1293,7 +1293,7 @@ scenario('shows saved token metadata, Copy as overlay snippet, Sync now, and Dis
     intervalMinutes: 15,
     source: { kind: 'github', owner: 'georgebuilds', repo: 'home-config', ref: 'main', path: 'fleet.json' },
     credential: { state: 'stored', kind: 'github_fine_grained', savedAt: Date.UTC(2026, 11, 18, 12, 0, 0), protection: 'hardware' },
-    status: { state: 'up_to_date', at: Date.UTC(2026, 11, 18, 12, 5, 0), lastSuccessAt: Date.UTC(2026, 11, 18, 12, 5, 0), fingerprintShort: '3fa2c1d', error: null },
+    status: { state: 'up_to_date', at: Date.UTC(2026, 11, 18, 12, 5, 0), lastSuccessAt: Date.UTC(2026, 11, 18, 12, 5, 0), fingerprintShort: '1b031ca', error: null },
     thisTv: { tvName: 'office', deviceCodename: 'lushan', matchedOverlay: 'office' },
     unsyncedKeys: ['Theme'],
     overlaySnippet: '{"id":"office","match":{"tvName":"office"},"set":{"theme":"hearth"}}',
@@ -1312,9 +1312,11 @@ scenario('shows saved token metadata, Copy as overlay snippet, Sync now, and Dis
   await page.sees('Overlay snippet copied.');
 
   // Sync now triggers POST /profile-sync/now and keeps session open.
+  tv.syncState.status.fingerprintShort = '3fa2c1d';
   await page.tap('sync-now');
   await until(() => tv.syncNows === 1, 'sync now request');
-  await page.sees('Up to date · blob 3fa2c1d');
+  // Wait for the status refresh to render the new controls before interacting with them.
+  await page.waitFor("document.querySelectorAll('.sync-card .sync-meta')[1]?.textContent === 'Up to date · blob 3fa2c1d'");
 
   // Disconnect opens keep/discard confirmation when unsynced keys exist and stays non-terminal.
   await page.tap('sync-disconnect');
