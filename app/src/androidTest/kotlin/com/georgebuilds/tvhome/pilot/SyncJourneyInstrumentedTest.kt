@@ -1,5 +1,6 @@
 package com.georgebuilds.tvhome.pilot
 
+import android.app.AlertDialog
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -23,10 +24,13 @@ import com.georgebuilds.tvhome.pilot.JourneyTestSupport.seekProfileRow
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.seekProfileRowById
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.surface
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitOnUi
+import com.georgebuilds.tvhome.core.profilesync.HttpSource
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -34,9 +38,12 @@ import org.junit.Test
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -59,6 +66,8 @@ class SyncJourneyInstrumentedTest {
         val body = AtomicReference("{}")
         val etag = AtomicReference<String?>(null)
         val requests = CopyOnWriteArrayList<Pair<String, String?>>()
+        val holdResponse = AtomicReference<CountDownLatch?>()
+        val firstResponseDone = CountDownLatch(1)
 
         val url: String get() = "http://127.0.0.1:${socket.localPort}/fleet.json"
 
@@ -69,38 +78,45 @@ class SyncJourneyInstrumentedTest {
                 } catch (_: Exception) {
                     break
                 }
-                client.use { conn ->
-                    conn.soTimeout = 5_000
-                    val reader = BufferedReader(InputStreamReader(conn.getInputStream(), Charsets.ISO_8859_1))
-                    val requestLine = reader.readLine() ?: return@use
-                    val path = requestLine.split(' ').getOrNull(1).orEmpty()
-                    var ifNoneMatch: String? = null
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        if (line.isEmpty()) break
-                        if (line.startsWith("If-None-Match:", ignoreCase = true)) {
-                            ifNoneMatch = line.substringAfter(':').trim()
+                try {
+                    client.use { conn ->
+                        conn.soTimeout = 5_000
+                        val reader = BufferedReader(InputStreamReader(conn.getInputStream(), Charsets.ISO_8859_1))
+                        val requestLine = reader.readLine() ?: return@use
+                        val path = requestLine.split(' ').getOrNull(1).orEmpty()
+                        var ifNoneMatch: String? = null
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            if (line.startsWith("If-None-Match:", ignoreCase = true)) {
+                                ifNoneMatch = line.substringAfter(':').trim()
+                            }
                         }
-                    }
-                    requests += path to ifNoneMatch
-                    val currentEtag = etag.get()
-                    val out = conn.getOutputStream()
-                    if (currentEtag != null && ifNoneMatch == currentEtag) {
-                        val head = "HTTP/1.1 304 Not Modified\r\nETag: $currentEtag\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                        out.write(head.toByteArray(Charsets.ISO_8859_1))
-                    } else {
-                        val bytes = body.get().toByteArray(Charsets.UTF_8)
-                        val headers = buildString {
-                            append("HTTP/1.1 200 OK\r\n")
-                            append("Content-Type: application/json\r\n")
-                            if (currentEtag != null) append("ETag: $currentEtag\r\n")
-                            append("Content-Length: ${bytes.size}\r\n")
-                            append("Connection: close\r\n\r\n")
+                        requests += path to ifNoneMatch
+                        holdResponse.get()?.await(20, TimeUnit.SECONDS)
+                        val currentEtag = etag.get()
+                        val out = conn.getOutputStream()
+                        if (currentEtag != null && ifNoneMatch == currentEtag) {
+                            val head = "HTTP/1.1 304 Not Modified\r\nETag: $currentEtag\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            out.write(head.toByteArray(Charsets.ISO_8859_1))
+                        } else {
+                            val bytes = body.get().toByteArray(Charsets.UTF_8)
+                            val headers = buildString {
+                                append("HTTP/1.1 200 OK\r\n")
+                                append("Content-Type: application/json\r\n")
+                                if (currentEtag != null) append("ETag: $currentEtag\r\n")
+                                append("Content-Length: ${bytes.size}\r\n")
+                                append("Connection: close\r\n\r\n")
+                            }
+                            out.write(headers.toByteArray(Charsets.ISO_8859_1))
+                            out.write(bytes)
                         }
-                        out.write(headers.toByteArray(Charsets.ISO_8859_1))
-                        out.write(bytes)
+                        out.flush()
                     }
-                    out.flush()
+                } catch (_: IOException) {
+                    // The preview can cancel the connection while the fixture is withholding the response.
+                } finally {
+                    firstResponseDone.countDown()
                 }
             }
         }.apply {
@@ -110,6 +126,7 @@ class SyncJourneyInstrumentedTest {
 
         override fun close() {
             running.set(false)
+            holdResponse.get()?.countDown()
             runCatching { socket.close() }
             thread.join(2_000)
         }
@@ -198,6 +215,144 @@ class SyncJourneyInstrumentedTest {
             }
         }
         fail("Sync now did not reach loopback feed; requests=${feed.requests}")
+    }
+
+    private fun sendConnect(screen: ProfileScreen, url: String) {
+        instrumentation.runOnMainSync {
+            screen.handleLanProfileSyncReceived(
+                PendingProfileSyncSave(
+                    enabled = true,
+                    mode = ProfileSyncMode.REVIEW,
+                    intervalMinutes = 0,
+                    source = HttpSource(url),
+                    credentialAction = LanCredentialAction.CLEAR,
+                    secret = null,
+                    hasTvName = true,
+                    tvName = "office",
+                ),
+            )
+        }
+    }
+
+    private fun waitForConnectReview(screen: ProfileScreen, revision: String): AlertDialog {
+        lateinit var review: AlertDialog
+        waitOnUi("Connect review did not open for revision $revision with Cancel focused") {
+            val dialog = screen.activeReviewDialog ?: return@waitOnUi false
+            if (dialog.window?.decorView?.hasWindowFocus() != true ||
+                focusedDialogButtonText(dialog) != "Cancel" ||
+                dialogTexts(dialog).none { revision in it }
+            ) return@waitOnUi false
+            review = dialog
+            true
+        }
+        return review
+    }
+
+    @Test fun syncConnectCancelKeepsSettingsAndApplyPersistsThePreviewedProfileAndUndo() {
+        val feed = checkNotNull(server)
+        feed.body.set(fleetDoc("connect-preview", listOf(ID_B, ID_A)))
+        val openingHome = openFreshHome().also { home = it }
+        val screen = openProfileFromHome(openingHome).also { profile = it }
+        seekProfileRowById(screen, R.id.profile_sync_source)
+        val store = LayoutStore(context)
+        val configStore = ProfileSyncConfigStore(context)
+        val before = store.state()
+        val beforeConfig = configStore.load()
+
+        sendConnect(screen, feed.url)
+        waitForConnectReview(screen, "connect-preview")
+        assertEquals(before, store.state())
+        assertEquals(beforeConfig, configStore.load())
+        injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        waitOnUi("Cancel did not return to Sync source with window focus") {
+            screen.activeReviewDialog == null && screen.hasWindowFocus() &&
+                screen.window.currentFocus?.id == R.id.profile_sync_source
+        }
+        assertEquals(before, store.state())
+        assertEquals(beforeConfig, configStore.load())
+        assertEquals(null, store.appliedRemote())
+
+        sendConnect(screen, feed.url)
+        waitForConnectReview(screen, "connect-preview")
+        applyFromReviewDialog(screen, openingHome)
+        profile = null
+        assertEquals(HttpSource(feed.url), configStore.load().source)
+        val applied = store.state()
+        assertEquals("office", applied.identity.tvName)
+        assertEquals("connect-preview", applied.activeSlot.document.meta?.revision)
+        assertEquals(before.active, applied.undo)
+        assertEquals(HttpSource(feed.url).identity(), store.appliedRemote()?.sourceIdentity)
+        waitOnUi("Home did not show the reviewed office overlay") { orderInHome(openingHome, ID_B, ID_A) }
+    }
+
+    @Test fun slowConnectLeavesLocalEditsAvailableAndCannotReplaceALaterReview() {
+        val slowFeed = checkNotNull(server)
+        slowFeed.body.set(fleetDoc("superseded-preview", listOf(ID_A, ID_B)))
+        val release = CountDownLatch(1)
+        slowFeed.holdResponse.set(release)
+        val openingHome = openFreshHome().also { home = it }
+        val screen = openProfileFromHome(openingHome).also { profile = it }
+        val store = LayoutStore(context)
+        val configStore = ProfileSyncConfigStore(context)
+        val before = store.state()
+        val beforeConfig = configStore.load()
+
+        sendConnect(screen, slowFeed.url)
+        waitOnUi("Slow loopback request did not start") { slowFeed.requests.isNotEmpty() }
+        seekProfileRow(screen, "Theme")
+        injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        waitOnUi("A slow Connect blocked the local theme edit") {
+            !screen.isBusy && screen.activeReviewDialog == null && screen.statusText.startsWith("Theme set to ")
+        }
+        assertEquals(1L, release.count)
+        val edited = store.state()
+        assertNotEquals(before.active.appearance.theme, edited.active.appearance.theme)
+        assertEquals(before.active, edited.undo)
+
+        LoopbackSyncFeedServer().use { replacement ->
+            replacement.body.set(fleetDoc("replacement-preview", listOf(ID_B, ID_A)))
+            sendConnect(screen, replacement.url)
+            val review = waitForConnectReview(screen, "replacement-preview")
+            // This dialog must appear while the old server is still withholding its response.
+            assertEquals(1L, release.count)
+            release.countDown()
+            assertTrue("Superseded fixture did not finish responding", slowFeed.firstResponseDone.await(5, TimeUnit.SECONDS))
+            instrumentation.runOnMainSync { review.dismiss() }
+            waitOnUi("Dismissing the replacement did not settle back in Profile") {
+                screen.activeReviewDialog == null && screen.hasWindowFocus() &&
+                    screen.statusText == context.getString(R.string.profile_sync_connect_cancelled)
+            }
+            assertFalse(replacement.requests.isEmpty())
+        }
+        assertEquals(beforeConfig, configStore.load())
+        assertEquals(edited, store.state())
+        assertEquals(null, store.appliedRemote())
+    }
+
+    @Test fun aConnectionChangeDismissesReviewAndAnOldApplyCannotCommit() {
+        val feed = checkNotNull(server)
+        feed.body.set(fleetDoc("stale-preview", listOf(ID_B, ID_A)))
+        val openingHome = openFreshHome().also { home = it }
+        val screen = openProfileFromHome(openingHome).also { profile = it }
+        val store = LayoutStore(context)
+        val before = store.state()
+        val configStore = ProfileSyncConfigStore(context)
+        val changedConfig = ProfileSyncConfig(enabled = false, source = HttpSource(feed.url + "?changed=1"))
+
+        sendConnect(screen, feed.url)
+        val review = waitForConnectReview(screen, "stale-preview")
+        assertEquals(true, ProfileSyncCoordinator.get(context).changeConfiguration { configStore.save(changedConfig) })
+        waitOnUi("A stale Connect review still owned input focus") {
+            screen.activeReviewDialog == null && screen.hasWindowFocus()
+        }
+        instrumentation.runOnMainSync { review.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
+        instrumentation.waitForIdleSync()
+        assertEquals(changedConfig, configStore.load())
+        assertEquals(before, store.state())
+        assertEquals(null, store.appliedRemote())
+        waitOnUi("A stale Connect action reopened a review") {
+            screen.activeReviewDialog == null && !screen.isBusy
+        }
     }
 
     @Test fun profileSyncOfficeOverlayAutoApplyConflictResolutionBaseFallbackAndDisconnect() {

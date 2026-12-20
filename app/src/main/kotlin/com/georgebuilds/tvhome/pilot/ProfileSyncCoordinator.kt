@@ -145,6 +145,7 @@ internal class ProfileSyncCoordinator internal constructor(
     // run outside it, so disconnect can complete while an old request is still returning.
     private val commitLock = Any()
     @Volatile private var connectionEpoch = 0L
+    @Volatile private var stagedEpoch = 0L
     @Volatile private var screenEpoch = 0L
     private var checkingBefore: ProfileSyncStatus? = null
 
@@ -305,13 +306,13 @@ internal class ProfileSyncCoordinator internal constructor(
         source: SyncSource,
         secret: com.georgebuilds.tvhome.core.profilesync.SyncSecret?,
         validators: Validators = Validators(),
+        cancellation: OkHttpSyncTransport.CancellationHandle = OkHttpSyncTransport.CancellationHandle(),
     ): ProviderStep {
-        val handle = OkHttpSyncTransport.CancellationHandle()
         return SyncEngine.run(
             source = source,
             validators = validators,
             secret = secret,
-            transport = transport.asTransport(handle),
+            transport = transport.asTransport(cancellation),
             nowMs = nowMs(),
             userAgent = userAgent,
             allowDebugLoopback = allowDebugLoopback,
@@ -320,10 +321,22 @@ internal class ProfileSyncCoordinator internal constructor(
 
     fun connectionVersion(): Long = connectionEpoch
 
-    /** The caller performs only storage operations in [change]. */
-    fun <T : Any> changeConfiguration(expectedVersion: Long = connectionVersion(), change: () -> T): T? =
+    // The Activity checks these in memory before showing a dialog. Storage stays on workers.
+    internal fun connectPreviewVersion(): SyncConnectVersion = SyncConnectVersion(connectionEpoch, stagedEpoch)
+
+    internal fun connectPreviewBaseline(): SyncConnectBaseline = synchronized(commitLock) {
+        val snapshot = readSnapshot()
+        SyncConnectBaseline(connectPreviewVersion(), snapshot.config, snapshot.staged)
+    }
+
+    /** [canCommit] claims the request before [change] performs any storage operations. */
+    fun <T : Any> changeConfiguration(
+        expectedVersion: Long = connectionVersion(),
+        canCommit: () -> Boolean = { true },
+        change: () -> T,
+    ): T? =
         synchronized(commitLock) {
-            if (expectedVersion != connectionEpoch || configStore.load().disconnectKeepChanges != null) {
+            if (expectedVersion != connectionEpoch || configStore.load().disconnectKeepChanges != null || !canCommit()) {
                 return@synchronized null
             }
             invalidateConnection(restoreStatus = true)
@@ -432,6 +445,7 @@ internal class ProfileSyncCoordinator internal constructor(
             conflictingItemKeys = staged.conflictingItemKeys,
             remoteFingerprint = staged.fingerprint,
         )
+        stagedEpoch++
         when (resolution) {
             is ConflictResolution.Dismiss -> {
                 val prev = layoutStore.syncStatus()
@@ -975,6 +989,7 @@ internal class ProfileSyncCoordinator internal constructor(
                         )
                         validators?.let { layoutStore.saveValidators(source.identity(), it) }
                         if (!isDismissed) {
+                            if (configStore.hasStaged()) stagedEpoch++
                             configStore.clearStaged()
                             layoutStore.clearStagedRemote(nextStatus)
                         } else {
@@ -994,6 +1009,7 @@ internal class ProfileSyncCoordinator internal constructor(
                         return PullOutcome.DEFERRED
                     }
                     is ReconcileDecision.AutoApply -> {
+                        if (configStore.hasStaged()) stagedEpoch++
                         val appliedStatus = ProfileSyncStatus(
                             state = SyncStatusState.UP_TO_DATE,
                             at = now,
@@ -1034,6 +1050,7 @@ internal class ProfileSyncCoordinator internal constructor(
                         }
                     }
                     is ReconcileDecision.Stage -> {
+                        stagedEpoch++
                         synchronized(stateLock) { deferredFetch = null }
                         if (!configStore.writeStaged(bytes)) {
                             notifyStateChanged()
@@ -1057,6 +1074,7 @@ internal class ProfileSyncCoordinator internal constructor(
                         if (!layoutStore.saveStagedRemote(staged, stagedStatus)) {
                             configStore.clearStaged()
                             layoutStore.clearStagedRemote()
+                            notifyStateChanged()
                             return PullOutcome.OFFLINE
                         }
                         validators?.let { layoutStore.saveValidators(source.identity(), it) }

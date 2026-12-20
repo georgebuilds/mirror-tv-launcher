@@ -40,7 +40,6 @@ import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeResolution
 import com.georgebuilds.tvhome.core.HomeRoleState
 import com.georgebuilds.tvhome.core.HomeTheme
-import com.georgebuilds.tvhome.core.LanTransferHtml
 import com.georgebuilds.tvhome.core.NativeSetupTarget
 import com.georgebuilds.tvhome.core.ProfileComparison
 import com.georgebuilds.tvhome.core.ProfileImport
@@ -56,16 +55,13 @@ import com.georgebuilds.tvhome.core.WebThemeTokens
 import com.georgebuilds.tvhome.core.profilesync.ConflictChoice
 import com.georgebuilds.tvhome.core.profilesync.GitBlob
 import com.georgebuilds.tvhome.core.profilesync.ProfileSyncReconciler
-import com.georgebuilds.tvhome.core.profilesync.ProviderStep
 import com.georgebuilds.tvhome.core.profilesync.StageReason
 import com.georgebuilds.tvhome.core.profilesync.SyncBackoff
-import com.georgebuilds.tvhome.core.profilesync.SyncSchedule
 import com.georgebuilds.tvhome.core.profilesync.Validators
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.time.ZonedDateTime
-import java.util.Date
 import java.util.concurrent.Executors
 
 class ProfileScreen : Activity() {
@@ -74,6 +70,7 @@ class ProfileScreen : Activity() {
     private val secretBox by lazy { SecretBox(this) }
     private val identityPrefs by lazy { DeviceIdentityPrefs(this) }
     private val syncCoordinator by lazy { ProfileSyncCoordinator.get(this) }
+    private val syncMenu by lazy { ProfileSyncMenuController(this, syncCoordinator, syncConfigStore, secretBox) }
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var root: LinearLayout
     private lateinit var titleView: TextView
@@ -104,8 +101,10 @@ class ProfileScreen : Activity() {
     private var lanTransferDialog: LanTransferDialog? = null
     private var pendingStatusMessage: String? = null
     private var pendingLanImport: ReviewTarget.Import? = null
-    private var pendingLanSyncSave: PendingProfileSyncSave? = null
-    private var activePendingSyncSave: PendingProfileSyncSave? = null
+    private var readyConnectPreview: ProfileSyncMenuController.ConnectPreview? = null
+    private var visibleConnectReview: ProfileSyncMenuController.ConnectRequest? = null
+    private var applyingConnect: ProfileSyncMenuController.ConnectRequest? = null
+    private var resumed = false
     private var pendingLanTransferTab: String? = null
     /** Phone edits that were previewed and not applied. Kept in memory until this screen closes. */
     private var phoneDraft: PhoneDraft? = null
@@ -131,6 +130,10 @@ class ProfileScreen : Activity() {
 
     private val syncListener = object : ProfileSyncCoordinator.Listener {
         override fun onSyncStateChanged() {
+            val request = syncMenu.current
+            if (request != null && applyingConnect !== request && !syncMenu.isCurrent(request)) {
+                clearConnectPreview(request, R.string.profile_sync_settings_retry)
+            }
             if (!isFinishing && !isDestroyed && !busy &&
                 lanTransferDialog == null && reviewDialogs.reviewDialog == null &&
                 syncActionDialog == null && tvNameDialog == null
@@ -157,13 +160,14 @@ class ProfileScreen : Activity() {
             val imported get() = review.imported
         }
         data class SyncConnect(
-            val pending: PendingProfileSyncSave,
-            val connectionVersion: Long,
+            val request: ProfileSyncMenuController.ConnectRequest,
             val fetchedImport: ProfileImport?,
             val fetchedFingerprint: String?,
             val fetchedValidators: Validators?,
             val fetchError: String?,
-        ) : ReviewTarget
+        ) : ReviewTarget {
+            val pending get() = request.pending
+        }
     }
 
     private data class RowBinding(
@@ -276,12 +280,13 @@ class ProfileScreen : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         syncCoordinator.setProfileScreenResumed(true)
         unregisterSyncListener?.invoke()
         unregisterSyncListener = syncCoordinator.addListener(syncListener)
         syncCoordinator.scheduleDebugSeedCheck()
         if (!busy && lanTransferDialog == null) runIo("Reading profiles…", {
-            Triple(store.state(), probeHomeSnapshot(), loadSyncBundle())
+            Triple(store.state(), probeHomeSnapshot(), syncMenu.loadBundle())
         }) { (state, snapshot, syncBundle) ->
             undoSession.observe(state)
             currentHomeSnapshot = snapshot
@@ -299,6 +304,8 @@ class ProfileScreen : Activity() {
     }
 
     override fun onPause() {
+        resumed = false
+        syncMenu.current?.let { clearConnectPreview(it) }
         unregisterSyncListener?.invoke()
         unregisterSyncListener = null
         syncCoordinator.setProfileScreenResumed(false)
@@ -312,21 +319,11 @@ class ProfileScreen : Activity() {
         super.onStop()
     }
 
-    private fun loadSyncBundle(): Pair<SyncUiSnapshot, FleetDocument?> {
-        val syncSnapshot = syncCoordinator.readSnapshot()
-        val stagedDoc = if (syncSnapshot.staged != null && syncSnapshot.hasStagedFile) {
-            syncCoordinator.readStagedImport()?.toFleetDocument()
-        } else {
-            null
-        }
-        return syncSnapshot to stagedDoc
-    }
-
     private fun refreshStateQuietly() {
         if (busy || isFinishing || isDestroyed) return
         io.execute {
             val result = runCatching {
-                Triple(store.state(), probeHomeSnapshot(), loadSyncBundle())
+                Triple(store.state(), probeHomeSnapshot(), syncMenu.loadBundle())
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed || busy) return@runOnUiThread
@@ -649,7 +646,7 @@ class ProfileScreen : Activity() {
         )
         val syncLine = TextView(this).apply {
             id = R.id.profile_sync_status
-            text = formatSyncStatus(currentSync, currentDocument, currentIdentity)
+            text = syncMenu.formatStatus(currentSync, currentDocument, currentIdentity)
             textSize = 14f
             setTextColor(palette.secondaryText)
             isFocusable = false
@@ -663,7 +660,7 @@ class ProfileScreen : Activity() {
             topMargin = dp(2)
             bottomMargin = dp(6)
         })
-        if (currentSync.config.isConfigured && currentSync.config.disconnectKeepChanges == null) {
+        if (ProfileSyncMenuActions.canSync(currentSync.config)) {
             addMenuRow(
                 id = ROW_SYNC_NOW,
                 label = getString(R.string.profile_sync_now),
@@ -688,7 +685,7 @@ class ProfileScreen : Activity() {
                 viewId = R.id.profile_sync_unsynced,
             )
         }
-        if (currentSync.config.isConfigured && currentSync.config.disconnectKeepChanges == null) {
+        if (ProfileSyncMenuActions.canSync(currentSync.config)) {
             addMenuRow(
                 id = ROW_SYNC_MODE,
                 label = getString(R.string.profile_sync_mode),
@@ -844,6 +841,7 @@ class ProfileScreen : Activity() {
     }
 
     private fun openTvNamePicker() {
+        syncMenu.current?.let { clearConnectPreview(it) }
         if (busy || isFinishing || isDestroyed) return
         tvNameDialog?.dismiss()
         val stagedDoc = pendingLanImport?.imported?.toFleetDocument() ?: currentStagedDocument
@@ -890,95 +888,6 @@ class ProfileScreen : Activity() {
         if (minutes == 0) getString(R.string.profile_sync_interval_wake)
         else getString(R.string.profile_sync_interval_minutes, minutes)
 
-    private fun formatRelativeAge(timestampMs: Long, now: Long): String {
-        val elapsedMs = (now - timestampMs).coerceAtLeast(0L)
-        val minutes = elapsedMs / SyncSchedule.MINUTE_MS
-        return when {
-            minutes < 1L -> getString(R.string.profile_sync_just_now)
-            minutes < 60L -> getString(R.string.profile_sync_min_ago, minutes.toInt())
-            minutes < 24L * 60L -> getString(R.string.profile_sync_hours_ago, (minutes / 60L).toInt())
-            else -> getString(R.string.profile_sync_days_ago, (minutes / (24L * 60L)).toInt())
-        }
-    }
-
-    private fun formatSyncStatus(
-        sync: SyncUiSnapshot,
-        doc: FleetDocument,
-        identity: DeviceIdentity,
-    ): String {
-        if (sync.config.disconnectKeepChanges != null) {
-            return getString(R.string.profile_sync_disconnect_failed)
-        }
-        if (!sync.config.isConfigured) {
-            return getString(R.string.profile_sync_status_off)
-        }
-        val now = System.currentTimeMillis()
-        val parts = mutableListOf<String>()
-        val name = doc.meta?.name
-        val rev = doc.meta?.revision
-        val shortBlob = sync.status.fingerprintShort ?: sync.applied?.fingerprint?.let(GitBlob::short)
-        when {
-            name != null && rev != null -> parts += "Profile: $name · revision $rev"
-            name != null -> parts += "Profile: $name"
-            rev != null -> parts += "revision $rev"
-        }
-        if (shortBlob != null) {
-            parts += "blob $shortBlob"
-        }
-        if (identity.tvName != null) {
-            parts += "This TV: ${identity.tvName}"
-        }
-
-        val stateLine = if (!sync.config.enabled) {
-            getString(R.string.profile_sync_status_paused)
-        } else {
-            when (sync.status.state) {
-                SyncStatusState.DISABLED -> getString(R.string.profile_sync_status_off)
-                SyncStatusState.CHECKING -> getString(R.string.profile_sync_status_checking)
-                SyncStatusState.UP_TO_DATE -> buildString {
-                    append(getString(R.string.profile_sync_status_up_to_date))
-                    if (sync.status.at > 0L) {
-                        append(" · ")
-                        append(getString(R.string.profile_sync_checked_ago, formatRelativeAge(sync.status.at, now)))
-                    }
-                }
-                SyncStatusState.STAGED -> getString(R.string.profile_sync_status_staged)
-                SyncStatusState.DIVERGED -> getString(R.string.profile_sync_status_diverged)
-                SyncStatusState.OFFLINE -> when {
-                    sync.status.errorCode == SyncErrorCode.RATE_LIMITED && sync.status.nextAttemptAt != null -> {
-                        val time = android.text.format.DateFormat.getTimeFormat(this)
-                            .format(Date(sync.status.nextAttemptAt))
-                        getString(R.string.profile_sync_status_rate_limited, time)
-                    }
-                    sync.status.lastSuccessAt != null -> {
-                        getString(
-                            R.string.profile_sync_status_offline_last,
-                            formatRelativeAge(sync.status.lastSuccessAt, now),
-                        )
-                    }
-                    else -> getString(R.string.profile_sync_status_offline)
-                }
-                SyncStatusState.INVALID -> when {
-                    sync.status.errorCode == SyncErrorCode.TOO_LARGE -> getString(R.string.profile_sync_status_too_large)
-                    !sync.invalidReason.isNullOrBlank() -> getString(
-                        R.string.profile_sync_status_invalid_reason,
-                        sync.invalidReason,
-                    )
-                    else -> getString(R.string.profile_sync_status_invalid)
-                }
-                SyncStatusState.NEEDS_ACTION -> when (sync.status.errorCode) {
-                    SyncErrorCode.AUTH_401, SyncErrorCode.AUTH_403 -> getString(R.string.profile_sync_status_auth)
-                    SyncErrorCode.NOT_FOUND -> getString(R.string.profile_sync_status_not_found)
-                    SyncErrorCode.REDIRECTED -> getString(R.string.profile_sync_status_redirected)
-                    SyncErrorCode.NEEDS_CREDENTIAL -> getString(R.string.profile_sync_status_needs_credential)
-                    SyncErrorCode.PERMISSION_DENIED -> getString(R.string.profile_sync_status_permission)
-                    else -> getString(R.string.profile_sync_status_attention)
-                }
-            }
-        }
-        return if (parts.isEmpty()) stateLine else "${parts.joinToString(" · ")} · $stateLine"
-    }
-
     private fun triggerSyncNow() {
         if (currentSync.config.disconnectKeepChanges != null) return
         val source = currentSync.config.source ?: return
@@ -998,6 +907,7 @@ class ProfileScreen : Activity() {
     }
 
     private fun openStagedReview() {
+        syncMenu.current?.let { clearConnectPreview(it) }
         val staged = currentSync.staged ?: return
         val source = currentSync.config.source ?: return
         runIo("Preparing preview…", {
@@ -1015,6 +925,7 @@ class ProfileScreen : Activity() {
     }
 
     private fun openUnsyncedChangesDialog() {
+        syncMenu.current?.let { clearConnectPreview(it) }
         if (busy || isFinishing || isDestroyed || currentOverride.isEmpty) return
         syncActionDialog?.dismiss()
         val summary = ProfileSyncReconciler.summarizeKeys(currentOverride.keys)
@@ -1042,7 +953,7 @@ class ProfileScreen : Activity() {
 
     private fun discardLocalOverrides() = runIo("Discarding unsynced changes…", {
         val result = store.discardOverrides()
-        Triple(result, store.state(), loadSyncBundle())
+        Triple(result, store.state(), syncMenu.loadBundle())
     }) { (result, state, syncBundle) ->
         undoSession.observe(state)
         currentSync = syncBundle.first
@@ -1058,14 +969,12 @@ class ProfileScreen : Activity() {
     private fun toggleSyncMode() {
         val config = currentSync.config
         if (!config.isConfigured) return
-        val nextMode = if (config.mode == ProfileSyncMode.AUTO) ProfileSyncMode.REVIEW else ProfileSyncMode.AUTO
+        val nextMode = ProfileSyncMenuActions.nextMode(config)
         val nextConfig = config.copy(mode = nextMode)
         val version = syncCoordinator.connectionVersion()
         runIo("Saving sync mode…", {
-            val saved = syncCoordinator.changeConfiguration(version) {
-                syncConfigStore.load() == config && syncConfigStore.save(nextConfig)
-            } == true
-            saved to loadSyncBundle()
+            val saved = syncMenu.saveConfig(config, nextConfig, version)
+            saved to syncMenu.loadBundle()
         }) { (saved, syncBundle) ->
             currentSync = syncBundle.first
             currentStagedDocument = syncBundle.second
@@ -1086,16 +995,12 @@ class ProfileScreen : Activity() {
     private fun stepSyncInterval(delta: Int) {
         val config = currentSync.config
         if (!config.isConfigured) return
-        val intervals = SyncSchedule.INTERVAL_MINUTES
-        val currentIdx = intervals.indexOf(config.intervalMinutes).takeIf { it >= 0 } ?: intervals.indexOf(SyncSchedule.DEFAULT_INTERVAL_MINUTES)
-        val nextInterval = intervals[Math.floorMod(currentIdx + delta, intervals.size)]
+        val nextInterval = ProfileSyncMenuActions.nextInterval(config.intervalMinutes, delta)
         val nextConfig = config.copy(intervalMinutes = nextInterval)
         val version = syncCoordinator.connectionVersion()
         runIo("Saving sync interval…", {
-            val saved = syncCoordinator.changeConfiguration(version) {
-                syncConfigStore.load() == config && syncConfigStore.save(nextConfig)
-            } == true
-            saved to loadSyncBundle()
+            val saved = syncMenu.saveConfig(config, nextConfig, version)
+            saved to syncMenu.loadBundle()
         }) { (saved, syncBundle) ->
             currentSync = syncBundle.first
             currentStagedDocument = syncBundle.second
@@ -1109,6 +1014,7 @@ class ProfileScreen : Activity() {
     }
 
     private fun togglePauseSync() {
+        syncMenu.current?.let { clearConnectPreview(it) }
         val config = currentSync.config
         if (!config.isConfigured) return
         if (config.enabled && !currentOverride.isEmpty) {
@@ -1144,12 +1050,10 @@ class ProfileScreen : Activity() {
         if (!config.isConfigured) return
         val version = syncCoordinator.connectionVersion()
         runIo(if (enabled) "Resuming Profile Sync…" else "Pausing Profile Sync…", {
-            val saved = syncCoordinator.changeConfiguration(version) {
-                syncConfigStore.load() == config &&
-                    (enabled || store.resolveSyncDisable(keepChanges = keepOverrides, clearLedger = false)) &&
-                    syncConfigStore.save(config.copy(enabled = enabled))
-            } == true
-            Triple(saved, store.state(), loadSyncBundle())
+            val saved = syncMenu.saveConfig(config, config.copy(enabled = enabled), version) {
+                enabled || store.resolveSyncDisable(keepChanges = keepOverrides, clearLedger = false)
+            }
+            Triple(saved, store.state(), syncMenu.loadBundle())
         }) { (saved, state, syncBundle) ->
             undoSession.observe(state)
             currentSync = syncBundle.first
@@ -1164,6 +1068,7 @@ class ProfileScreen : Activity() {
     }
 
     private fun confirmDisconnectSync() {
+        syncMenu.current?.let { clearConnectPreview(it) }
         if (busy || isFinishing || isDestroyed) return
         val version = syncCoordinator.connectionVersion()
         currentSync.config.disconnectKeepChanges?.let {
@@ -1206,7 +1111,7 @@ class ProfileScreen : Activity() {
 
     private fun performDisconnectSync(keepOverrides: Boolean, version: Long) = runIo("Disconnecting Profile Sync…", {
         val cleared = syncCoordinator.disconnect(keepOverrides = keepOverrides, expectedVersion = version)
-        Triple(cleared, store.state(), loadSyncBundle())
+        Triple(cleared, store.state(), syncMenu.loadBundle())
     }) { (cleared, state, syncBundle) ->
         undoSession.observe(state)
         currentSync = syncBundle.first
@@ -1354,6 +1259,7 @@ class ProfileScreen : Activity() {
     }
 
     private fun openLanTransfer(initialTab: String? = null) {
+        syncMenu.current?.let { clearConnectPreview(it) }
         pendingLanTransferTab = initialTab
         if (Build.VERSION.SDK_INT >= 37 &&
             checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
@@ -1477,105 +1383,71 @@ class ProfileScreen : Activity() {
     }
 
     internal fun handleLanProfileSyncReceived(pending: PendingProfileSyncSave) {
-        if (busy) {
-            pendingLanSyncSave?.wipe()
-            pendingLanSyncSave = pending
+        if (!resumed || isFinishing || isDestroyed) {
+            pending.wipe()
             return
         }
-        prepareSyncConnectPreview(pending)
+        syncMenu.current?.let { clearConnectPreview(it) }
+        status.setText(R.string.profile_sync_connect_checking)
+        syncMenu.start(pending) { request, result ->
+            if (!canPresentConnect(request)) return@start
+            result.onSuccess { preview ->
+                readyConnectPreview = preview
+                drainPendingLanImport()
+            }.onFailure {
+                clearConnectPreview(request, R.string.profile_sync_settings_retry)
+            }
+        }
     }
 
-    private fun prepareSyncConnectPreview(pending: PendingProfileSyncSave) {
-        activePendingSyncSave?.takeIf { it !== pending }?.wipe()
-        activePendingSyncSave = pending
-        runIo("Checking sync source…", {
-            val version = syncCoordinator.connectionVersion()
-            val existing = syncConfigStore.load()
-            val fetchSecret = when (pending.credentialAction) {
-                LanCredentialAction.REPLACE -> pending.copySecret()
-                LanCredentialAction.CLEAR -> null
-                LanCredentialAction.KEEP -> {
-                    val scope = pending.source.credentialScope()
-                    if (existing.credential.state == StoredCredentialState.STORED &&
-                        existing.source?.credentialScope() == scope
-                    ) {
-                        (secretBox.read(scope) as? SecretBox.ReadResult.Found)?.secret
-                    } else {
-                        null
-                    }
-                }
-            }
-            val step = try {
-                syncCoordinator.fetchOnce(pending.source, fetchSecret)
-            } finally {
-                fetchSecret?.wipe()
-            }
-            val target = when (step) {
-                is ProviderStep.Fetched -> {
-                    val fingerprint = step.validators.blobId ?: GitBlob.sha1(step.bytes)
-                    try {
-                        val imported = LayoutProfile.read(ByteArrayInputStream(step.bytes))
-                        ReviewTarget.SyncConnect(
-                            pending = pending,
-                            connectionVersion = version,
-                            fetchedImport = imported,
-                            fetchedFingerprint = fingerprint,
-                            fetchedValidators = step.validators.copy(blobId = fingerprint),
-                            fetchError = null,
-                        )
-                    } catch (error: Exception) {
-                        ReviewTarget.SyncConnect(
-                            pending = pending,
-                            connectionVersion = version,
-                            fetchedImport = null,
-                            fetchedFingerprint = null,
-                            fetchedValidators = null,
-                            fetchError = LanTransferHtml.sanitizeError(error.message),
-                        )
-                    }
-                }
-                is ProviderStep.Failed -> ReviewTarget.SyncConnect(
-                    pending = pending,
-                    connectionVersion = version,
-                    fetchedImport = null,
-                    fetchedFingerprint = null,
-                    fetchedValidators = null,
-                    fetchError = ProfileSyncLanHandler.friendlyErrorOf(step.error),
-                )
-                is ProviderStep.NotModified -> ReviewTarget.SyncConnect(
-                    pending = pending,
-                    connectionVersion = version,
-                    fetchedImport = null,
-                    fetchedFingerprint = null,
-                    fetchedValidators = null,
-                    fetchError = null,
-                )
-                is ProviderStep.Request -> ReviewTarget.SyncConnect(
-                    pending = pending,
-                    connectionVersion = version,
-                    fetchedImport = null,
-                    fetchedFingerprint = null,
-                    fetchedValidators = null,
-                    fetchError = "Too many requests.",
-                )
-            }
-            target to proposal(target)
-        }) { (target, candidate) ->
-            showReview(target, candidate)
+    private fun canPresentConnect(request: ProfileSyncMenuController.ConnectRequest): Boolean {
+        if (syncMenu.current !== request || !resumed || isFinishing || isDestroyed) return false
+        if (syncMenu.isCurrent(request)) return true
+        clearConnectPreview(request, R.string.profile_sync_settings_retry)
+        return false
+    }
+
+    private fun clearConnectPreview(
+        request: ProfileSyncMenuController.ConnectRequest,
+        message: Int? = null,
+    ) {
+        if (syncMenu.current !== request) return
+        syncMenu.cancel()
+        readyConnectPreview = null
+        if (visibleConnectReview === request) {
+            reviewDialogs.homeDialog?.dismiss()
+            reviewDialogs.dismissReview()
+            visibleConnectReview = null
+        }
+        if (message != null) {
+            status.setText(message)
+        } else if (status.text == getString(R.string.profile_sync_connect_checking)) {
+            status.setText(R.string.profile_idle_hint)
         }
     }
 
     private fun drainPendingLanImport() {
         if (busy || isFinishing || isDestroyed) return
-        val queuedSync = pendingLanSyncSave
-        if (queuedSync != null) {
-            pendingLanSyncSave = null
-            prepareSyncConnectPreview(queuedSync)
+        val queued = pendingLanImport
+        if (queued != null) {
+            pendingLanImport = null
+            review(queued)
             return
         }
-        val queued = pendingLanImport ?: return
-        pendingLanImport = null
-        review(queued)
+        val preview = readyConnectPreview ?: return
+        readyConnectPreview = null
+        if (reviewDialogs.reviewDialog?.isShowing == true || tvNameDialog != null || syncActionDialog != null || lanTransferDialog != null) {
+            clearConnectPreview(preview.request)
+            return
+        }
+        if (!canPresentConnect(preview.request)) return
+        val target = ReviewTarget.SyncConnect(
+            preview.request, preview.imported, preview.fingerprint, preview.validators, preview.error,
+        )
+        runIo(
+            "Preparing preview…", { proposal(target) },
+            failed = { clearConnectPreview(preview.request, R.string.profile_sync_settings_retry) },
+        ) { candidate -> showReview(target, candidate) }
     }
 
     private fun exportCurrentProfileBytes(): ByteArray {
@@ -1669,7 +1541,14 @@ class ProfileScreen : Activity() {
         if (requestCode == 1) export(uri) else if (requestCode == 2) load(uri)
     }
 
-    private fun <T> runIo(message: String, action: () -> T, done: (T) -> Unit) {
+    private fun <T> runIo(
+        message: String,
+        action: () -> T,
+        failed: (Throwable) -> Unit = {
+            status.text = "Profile error: ${it.localizedMessage ?: "Could not read or write the file."}"
+        },
+        done: (T) -> Unit,
+    ) {
         if (busy) return
         busy = true
         status.text = message
@@ -1678,9 +1557,7 @@ class ProfileScreen : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 busy = false
-                result.onSuccess(done).onFailure {
-                    status.text = "Profile error: ${it.localizedMessage ?: "Could not read or write the file."}"
-                }
+                result.onSuccess(done).onFailure(failed)
                 drainPendingLanImport()
             }
         }
@@ -1714,8 +1591,11 @@ class ProfileScreen : Activity() {
         target to proposal(target)
     }) { (target, candidate) -> showReview(target, candidate) }
 
-    private fun review(target: ReviewTarget) = runIo("Preparing preview…", { proposal(target) }) {
-        showReview(target, it)
+    private fun review(target: ReviewTarget) {
+        syncMenu.current?.let { clearConnectPreview(it) }
+        runIo("Preparing preview…", { proposal(target) }) {
+            showReview(target, it)
+        }
     }
 
     private fun proposal(target: ReviewTarget): Proposal {
@@ -1855,6 +1735,8 @@ class ProfileScreen : Activity() {
         changed: Boolean = false,
         saveFailed: Boolean = false,
     ) {
+        val connectTarget = target as? ReviewTarget.SyncConnect
+        if (connectTarget != null && !canPresentConnect(connectTarget.request)) return
         if (candidate.phoneLayoutChanged) {
             phoneDraft = null
             focusedRowId = ROW_LAN_TRANSFER
@@ -1866,8 +1748,8 @@ class ProfileScreen : Activity() {
         val fromPhone = isFromPhone(target)
         val openingEditor = (target as? ReviewTarget.Import)?.openingEditor
         val stagedTarget = target as? ReviewTarget.SyncStaged
-        val connectTarget = target as? ReviewTarget.SyncConnect
         val hasConflicts = stagedTarget != null && stagedTarget.staged.conflicts.isNotEmpty()
+        var approvedConnect = false
         val builder = AlertDialog.Builder(this)
             .setTitle(when {
                 saveFailed -> "Could not save. Review and retry."
@@ -1896,9 +1778,15 @@ class ProfileScreen : Activity() {
                 }
         } else if (connectTarget != null) {
             builder
-                .setNegativeButton("Cancel") { _, _ -> cancelSyncConnect(connectTarget) }
-                .setOnCancelListener { cancelSyncConnect(connectTarget) }
-                .setPositiveButton("Apply") { _, _ -> applySyncConnect(connectTarget, candidate) }
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Apply") { dialog, _ ->
+                    if ((dialog as AlertDialog).isShowing && canPresentConnect(connectTarget.request) && !busy) {
+                        approvedConnect = true
+                        applyingConnect = connectTarget.request
+                        applySyncConnect(connectTarget, candidate)
+                    }
+                }
+            visibleConnectReview = connectTarget.request
         } else {
             builder
                 .setNegativeButton("Cancel") { _, _ -> openingEditor?.let { keepPhoneDraft(it, candidate) } }
@@ -1907,6 +1795,15 @@ class ProfileScreen : Activity() {
         }
         reviewDialogs.showReview(
             builder, candidate.pageCount, candidate::description, fromPhone, inlineHomePreview = hasConflicts,
+            onDismiss = {
+                connectTarget?.request?.let { request ->
+                    if (!approvedConnect) {
+                        clearConnectPreview(request, R.string.profile_sync_connect_cancelled)
+                    } else if (visibleConnectReview === request && reviewDialogs.reviewDialog == null) {
+                        visibleConnectReview = null
+                    }
+                }
+            },
         ) { showHome(candidate) }
     }
 
@@ -1982,7 +1879,7 @@ class ProfileScreen : Activity() {
                     choice = choice,
                 )
             }
-            Triple(result, latest, store.state() to loadSyncBundle())
+            Triple(result, latest, store.state() to syncMenu.loadBundle())
         },
     ) { (result, latest, stateAndSync) ->
         val (state, syncBundle) = stateAndSync
@@ -2015,25 +1912,18 @@ class ProfileScreen : Activity() {
         }
     }
 
-    private fun cancelSyncConnect(target: ReviewTarget.SyncConnect) {
-        target.pending.wipe()
-        if (activePendingSyncSave === target.pending) activePendingSyncSave = null
-        status.setText(R.string.profile_sync_connect_cancelled)
-    }
-
     private fun applySyncConnect(target: ReviewTarget.SyncConnect, candidate: Proposal) = runIo("Connecting Profile Sync…", {
         val latest = proposal(target)
         if (!candidate.matches(latest)) {
-            return@runIo Triple(SyncConnectOutcome.CHANGED, latest, store.state() to loadSyncBundle())
+            return@runIo Triple(SyncConnectOutcome.CHANGED, latest, store.state() to syncMenu.loadBundle())
         }
-        val outcome = syncCoordinator.changeConfiguration(target.connectionVersion) {
+        val outcome = syncMenu.commit(target.request) {
             val pending = target.pending
             val now = System.currentTimeMillis()
             val previousConfig = syncConfigStore.load()
             val stateBefore = store.state()
             val oldTvName = stateBefore.identity.tvName
             val fetchedFingerprint = target.fetchedFingerprint
-            val hasFetched = target.fetchedImport != null && fetchedFingerprint != null
 
             SyncConnectCommitter.commit(
                 pending = pending,
@@ -2045,9 +1935,9 @@ class ProfileScreen : Activity() {
                 clearSecret = secretBox::clear,
                 saveConfig = syncConfigStore::save,
                 setTvName = identityPrefs::setTvName,
-                hasFetchedProfile = hasFetched,
+                hasFetchedProfile = fetchedFingerprint != null,
                 applyLayout = { nextTvName, tvNameChanged ->
-                    if (hasFetched && fetchedFingerprint != null) {
+                    if (fetchedFingerprint != null) {
                         val nextIdentity = stateBefore.identity.copy(tvName = nextTvName)
                         val remoteResolved = FleetProfile.resolve(latest.proposedDocument, nextIdentity)
                         val nextOverride = FleetProfile.prune(stateBefore.activeSlot.override, remoteResolved)
@@ -2082,7 +1972,7 @@ class ProfileScreen : Activity() {
                     }
                 },
                 onCommitSucceeded = {
-                    if (hasFetched && fetchedFingerprint != null) {
+                    if (fetchedFingerprint != null) {
                         store.saveValidators(
                             pending.source.identity(),
                             target.fetchedValidators ?: Validators(blobId = fetchedFingerprint),
@@ -2101,22 +1991,25 @@ class ProfileScreen : Activity() {
                 },
             )
         }
-        Triple(outcome, latest, store.state() to loadSyncBundle())
+        Triple(outcome, latest, store.state() to syncMenu.loadBundle())
+    }, failed = {
+        if (applyingConnect === target.request) applyingConnect = null
+        clearConnectPreview(target.request, R.string.profile_sync_settings_retry)
     }) { (outcome, latest, stateAndSync) ->
+        if (applyingConnect === target.request) applyingConnect = null
+        if (syncMenu.current !== target.request) return@runIo
         val (state, syncBundle) = stateAndSync
         undoSession.observe(state)
         currentSync = syncBundle.first
         currentStagedDocument = syncBundle.second
         when (outcome) {
             null -> {
-                target.pending.wipe()
-                if (activePendingSyncSave === target.pending) activePendingSyncSave = null
+                clearConnectPreview(target.request)
                 renderMenu()
                 status.setText(R.string.profile_sync_settings_retry)
             }
             SyncConnectOutcome.SAVED -> {
-                target.pending.wipe()
-                if (activePendingSyncSave === target.pending) activePendingSyncSave = null
+                clearConnectPreview(target.request)
                 val needsLanPerm = Build.VERSION.SDK_INT >= 37 &&
                     checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED &&
                     (state.active.usesLocalNetwork() || ProfileSyncCoordinator.requiresLocalNetworkPermission(target.pending.source))
@@ -2138,8 +2031,7 @@ class ProfileScreen : Activity() {
                 }
             }
             SyncConnectOutcome.KEYSTORE_FAILED -> {
-                target.pending.wipe()
-                if (activePendingSyncSave === target.pending) activePendingSyncSave = null
+                clearConnectPreview(target.request)
                 renderMenu()
                 status.setText(R.string.profile_sync_token_keystore_failed)
             }
@@ -2203,10 +2095,8 @@ class ProfileScreen : Activity() {
 
     override fun onDestroy() {
         stopLanTransfer()
-        activePendingSyncSave?.wipe()
-        activePendingSyncSave = null
-        pendingLanSyncSave?.wipe()
-        pendingLanSyncSave = null
+        syncMenu.close()
+        readyConnectPreview = null
         unregisterSyncListener?.invoke()
         unregisterSyncListener = null
         syncCoordinator.setProfileScreenResumed(false)
