@@ -164,7 +164,12 @@ def stale_draft_after_sync():
                 input=json.dumps(seed), text=True, check=True, timeout=30,
             )
             layout.restart()
-            layout.profiles_menu(home_label="Layout profile, Update waiting")
+            tv.wait_for(
+                tv.home_tiles,
+                lambda tiles: any(node.get("content-desc") == "Layout profile, Update waiting" for node in tiles),
+                "first sync staged on Home",
+            )
+            layout.profiles_menu()
             layout.choose("Review update")
             layout.profile_case("phone-sync-first-preview", lambda s: "Preview layout" in s["visible"])
             layout.applies()

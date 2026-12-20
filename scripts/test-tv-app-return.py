@@ -71,15 +71,21 @@ def focused_node():
     return None
 
 
+def home_tile_label(node):
+    label = node.get("content-desc")
+    # Sync status is appended to the profile rail control's accessibility description.
+    return "Layout profile" if label.startswith("Layout profile, ") else label
+
+
 def selected_row():
-    return next((node.get("content-desc") for node in home_tiles()
+    return next((home_tile_label(node) for node in home_tiles()
                  if node.get("focused") == "true"), None)
 
 
 def home_snapshot():
     tiles = home_tiles()
-    labels = [node.get("content-desc") for node in tiles]
-    selected = next((node.get("content-desc") for node in tiles if node.get("focused") == "true"), None)
+    labels = [home_tile_label(node) for node in tiles]
+    selected = next((home_tile_label(node) for node in tiles if node.get("focused") == "true"), None)
     return labels, selected
 
 
