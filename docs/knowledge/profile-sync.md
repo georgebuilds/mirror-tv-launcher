@@ -135,7 +135,7 @@ Profile Sync defaults strictly to **Off** across both `foss` and `play` flavors:
 
 ## Phone editor `Profile Sync` tab and LAN routes
 
-**Connect preview on TV.** On a phone handoff, Layout profile checks the source on a separate network worker. The existing timeout still applies and local layout actions remain available while checking. The review uses the current local layout when it opens. A newer request, dismissal, leaving the screen, or a change to the connection or staged update invalidates the preview. Apply checks the connection and staged update again under the coordinator's commit lock before it can save.
+**Connect preview on TV.** On a phone handoff, Layout profile checks the source on a separate network worker. The existing timeout still applies and local layout actions remain available while checking. The review uses the current local layout when it opens. A newer request, dismissal, leaving the screen, or a change to the connection, credential status, or staged update invalidates the preview. Apply checks that state and the exact stored layout slot and TV identity under the coordinator's commit lock. A layout change requires a fresh review even when Home looks the same. When the screen resumes during an authorized Apply, its menu refreshes when the save settles.
 
 **Edit on your phone** adds a fourth **Profile Sync** tab backed by session-authenticated LAN endpoints under `/t/<token>/profile-sync*` (`LanTransferHttp` in `:core` and `ProfileSyncLanHandler` / `LanTransferServer` in `:app`), preserving `Host`, `Origin`, `Sec-Fetch-Site`, idle-window extension, validation error limits, and an 8 KiB POST body cap:
 

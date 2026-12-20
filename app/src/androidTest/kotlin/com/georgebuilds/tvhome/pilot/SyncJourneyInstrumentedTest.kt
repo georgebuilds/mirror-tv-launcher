@@ -1,6 +1,7 @@
 package com.georgebuilds.tvhome.pilot
 
 import android.app.AlertDialog
+import android.content.Intent
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -24,6 +25,11 @@ import com.georgebuilds.tvhome.pilot.JourneyTestSupport.seekProfileRow
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.seekProfileRowById
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.surface
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitOnUi
+import com.georgebuilds.tvhome.core.FleetDocument
+import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.ProfileMeta
+import com.georgebuilds.tvhome.core.ProfilePatch
+import com.georgebuilds.tvhome.core.profilesync.GitBlob
 import com.georgebuilds.tvhome.core.profilesync.HttpSource
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,6 +37,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -353,6 +360,223 @@ class SyncJourneyInstrumentedTest {
         waitOnUi("A stale Connect action reopened a review") {
             screen.activeReviewDialog == null && !screen.isBusy
         }
+    }
+
+    private class ApplyGate {
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+
+        fun hold() {
+            arrived.countDown()
+            check(release.await(60, TimeUnit.SECONDS)) { "Connect Apply gate did not release" }
+        }
+    }
+
+    private fun pressConnectApply(review: AlertDialog, gate: ApplyGate) {
+        focusDialogButton(review, "Apply")
+        injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertTrue("Connect Apply did not reach its gate", gate.arrived.await(25, TimeUnit.SECONDS))
+    }
+
+    private fun pauseAndResumeProfile(screen: ProfileScreen) {
+        val monitor = instrumentation.addMonitor(AllAppsScreen::class.java.name, null, false)
+        try {
+            instrumentation.runOnMainSync { screen.startActivity(Intent(screen, AllAppsScreen::class.java)) }
+            val overlay = checkNotNull(monitor.waitForActivityWithTimeout(20_000L)) {
+                "All apps did not open over Layout profile"
+            }
+            try {
+                waitOnUi("Layout profile did not lose Activity window focus") {
+                    overlay.hasWindowFocus() && !screen.hasWindowFocus()
+                }
+            } finally {
+                finishSafely(overlay)
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+        waitOnUi("The same Layout profile did not resume while Apply was held") {
+            screen.isBusy && screen.hasWindowFocus() && !screen.isFinishing
+        }
+    }
+
+    @Test fun connectRechecksTheStoredSlotEvenWhenAnInterveningPullLeavesHomeEqual() {
+        val previous = checkNotNull(server)
+        val screen = openProfileFromHome(openFreshHome().also { home = it }).also { profile = it }
+        val store = LayoutStore(context)
+        val coordinator = ProfileSyncCoordinator.get(context)
+        val configStore = ProfileSyncConfigStore(context)
+        val oldSource = HttpSource(previous.url)
+        val oldConfig = ProfileSyncConfig(enabled = true, source = oldSource, intervalMinutes = 0)
+        val start = store.state()
+        val hearth = start.active.copy(
+            order = context.readCatalog(start.active, artwork = false).all.map { it.key },
+            appearance = start.active.appearance.copy(theme = HomeTheme.HEARTH),
+        )
+        val base = FleetDocument(base = hearth)
+        val oldBlob = GitBlob.sha1(LayoutProfile.encode(base))
+        val initial = AppliedRemote(oldBlob, System.currentTimeMillis(), oldSource.identity())
+        assertEquals(true, coordinator.changeConfiguration { configStore.save(oldConfig) })
+        assertEquals(
+            LayoutStore.Result.SAVED,
+            store.applyRemote(start.activeSlot, base, ProfilePatch(theme = HomeTheme.GLADE), initial),
+        )
+        val beforePull = store.state()
+        val converged = base.copy(base = hearth.copy(appearance = hearth.appearance.copy(theme = HomeTheme.GLADE)))
+        previous.body.set(LayoutProfile.encode(converged).decodeToString())
+
+        LoopbackSyncFeedServer().use { next ->
+            next.body.set(fleetDoc("slot-race", listOf(ID_B, ID_A), officeTheme = "lumen"))
+            sendConnect(screen, next.url)
+            val review = waitForConnectReview(screen, "slot-race")
+            val gate = ApplyGate()
+            instrumentation.runOnMainSync { screen.beforeSyncConnectClaim = gate::hold }
+            val pulled: LayoutStore.State
+            try {
+                pressConnectApply(review, gate)
+                waitOnUi("Connect did not release its visible review hold") { screen.activeReviewDialog == null }
+                assertEquals(ProfileSyncCoordinator.PullOutcome.AUTO_APPLIED, coordinator.pullOnceBlocking())
+                pulled = store.state()
+                assertEquals(beforePull.active, pulled.active)
+                assertNotEquals(beforePull.activeSlot, pulled.activeSlot)
+                assertTrue("The intervening pull must prune the override", pulled.activeSlot.override.isEmpty)
+            } finally {
+                instrumentation.runOnMainSync { screen.beforeSyncConnectClaim = null }
+                gate.release.countDown()
+            }
+            val freshReview = waitForConnectReview(screen, "slot-race")
+            assertNotSame(review, freshReview)
+            assertEquals(oldConfig, configStore.load())
+            assertEquals(pulled, store.state())
+
+            val storageGate = ApplyGate()
+            instrumentation.runOnMainSync { screen.afterSyncConnectClaim = storageGate::hold }
+            val replacement = pulled.activeSlot.copy(document = pulled.activeSlot.document.copy(meta = ProfileMeta(name = "local edit")))
+            val changed: LayoutStore.State
+            try {
+                pressConnectApply(freshReview, storageGate)
+                assertEquals(LayoutStore.Result.SAVED, store.saveSlot(pulled.active, replacement, pulled.undoEntry))
+                changed = store.state()
+                assertEquals(pulled.active, changed.active)
+                assertNotEquals(pulled.activeSlot, changed.activeSlot)
+            } finally {
+                instrumentation.runOnMainSync { screen.afterSyncConnectClaim = null }
+                storageGate.release.countDown()
+            }
+            assertNotSame(freshReview, waitForConnectReview(screen, "slot-race"))
+            assertEquals(oldConfig, configStore.load())
+            assertEquals(changed, store.state())
+        }
+    }
+
+    @Test fun connectResumesBeforeClaimAndClearsProgressWithoutSaving() {
+        val feed = checkNotNull(server)
+        feed.body.set(fleetDoc("pause-before-claim", listOf(ID_B, ID_A)))
+        val screen = openProfileFromHome(openFreshHome().also { home = it }).also { profile = it }
+        val store = LayoutStore(context)
+        val configStore = ProfileSyncConfigStore(context)
+        val before = store.state()
+        val beforeConfig = configStore.load()
+        sendConnect(screen, feed.url)
+        val review = waitForConnectReview(screen, "pause-before-claim")
+        val gate = ApplyGate()
+        instrumentation.runOnMainSync { screen.beforeSyncConnectClaim = gate::hold }
+        try {
+            pressConnectApply(review, gate)
+            pauseAndResumeProfile(screen)
+        } finally {
+            gate.release.countDown()
+        }
+        waitOnUi("Abandoned Apply did not settle in the resumed Profile menu") {
+            !screen.isBusy && screen.hasWindowFocus() && screen.activeReviewDialog == null &&
+                screen.statusText == context.getString(R.string.profile_sync_connect_cancelled)
+        }
+        assertEquals(beforeConfig, configStore.load())
+        assertEquals(before, store.state())
+    }
+
+    @Test fun connectResumesAfterClaimAndShowsSavedStateWhileANewerRequestWaits() {
+        val feed = checkNotNull(server)
+        feed.body.set(fleetDoc("pause-after-claim", listOf(ID_B, ID_A)))
+        val screen = openProfileFromHome(openFreshHome().also { home = it }).also { profile = it }
+        val store = LayoutStore(context)
+        val configStore = ProfileSyncConfigStore(context)
+        val before = store.state()
+        seekProfileRowById(screen, R.id.profile_sync_source)
+        sendConnect(screen, feed.url)
+        val review = waitForConnectReview(screen, "pause-after-claim")
+        val gate = ApplyGate()
+        instrumentation.runOnMainSync { screen.afterSyncConnectClaim = gate::hold }
+        LoopbackSyncFeedServer().use { next ->
+            next.body.set(fleetDoc("newer-request", listOf(ID_A, ID_B)))
+            val releaseFeed = CountDownLatch(1)
+            next.holdResponse.set(releaseFeed)
+            try {
+                pressConnectApply(review, gate)
+                pauseAndResumeProfile(screen)
+                sendConnect(screen, next.url)
+            } finally {
+                gate.release.countDown()
+            }
+
+            waitOnUi("Resumed Profile did not reflect saved Connect state and preserve newer progress") {
+                !screen.isBusy && screen.hasWindowFocus() && screen.activeReviewDialog == null &&
+                    screen.currentTvName == "office" && "Undo last change" in screen.menuRowLabels &&
+                    HttpSource(feed.url).label() in collectVisibleTexts(screen.findViewById(R.id.profile_sync_source)) &&
+                    screen.statusText == context.getString(R.string.profile_sync_connect_checking) &&
+                    screen.window.currentFocus?.id == R.id.profile_sync_source
+            }
+            val applied = store.state()
+            assertEquals("pause-after-claim", applied.activeSlot.document.meta?.revision)
+            assertEquals(before.active, applied.undo)
+            assertEquals(HttpSource(feed.url), configStore.load().source)
+
+            releaseFeed.countDown()
+            waitForConnectReview(screen, "newer-request")
+            injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            waitOnUi("Cancel did not return to the resumed Profile screen") {
+                screen.activeReviewDialog == null && screen.hasWindowFocus()
+            }
+            assertEquals(applied, store.state())
+        }
+    }
+
+    @Test fun unreadableCredentialMetadataRetiresAReviewWithoutChangingLayoutOrSource() {
+        val feed = checkNotNull(server)
+        feed.body.set(fleetDoc("credential-reentry", listOf(ID_B, ID_A)))
+        val openingHome = openFreshHome().also { home = it }
+        val screen = openProfileFromHome(openingHome).also { profile = it }
+        val coordinator = ProfileSyncCoordinator.get(context)
+        val configStore = ProfileSyncConfigStore(context)
+        val store = LayoutStore(context)
+        val before = store.state()
+        val source = HttpSource(feed.url)
+        val config = ProfileSyncConfig(
+            enabled = true, source = source, intervalMinutes = 0,
+            credential = StoredCredentialMeta(state = StoredCredentialState.STORED),
+        )
+        val credentialRecord = File(context.noBackupFilesDir, "${SecretBox.SYNC_DIR}/${SecretBox.CREDENTIAL_FILE}")
+        assertTrue(credentialRecord.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
+        assertTrue("Create an empty credential record", credentialRecord.createNewFile())
+        assertEquals(true, coordinator.changeConfiguration { configStore.save(config) })
+
+        sendConnect(screen, feed.url)
+        waitForConnectReview(screen, "credential-reentry")
+        assertEquals(ProfileSyncCoordinator.PullOutcome.NEEDS_ACTION, coordinator.pullOnceBlocking())
+        waitOnUi("Credential reentry did not retire the old Connect review") {
+            screen.activeReviewDialog == null && screen.hasWindowFocus() &&
+                screen.statusText == context.getString(R.string.profile_sync_settings_retry)
+        }
+        assertEquals(config.copy(credential = StoredCredentialMeta.needsReentry(config.credential)), configStore.load())
+        assertEquals(before, store.state())
+
+        sendConnect(screen, feed.url)
+        waitForConnectReview(screen, "credential-reentry")
+        applyFromReviewDialog(screen, openingHome)
+        profile = null
+        assertEquals(source, configStore.load().source)
+        assertEquals(StoredCredentialState.NONE, configStore.load().credential.state)
+        assertEquals("credential-reentry", store.state().activeSlot.document.meta?.revision)
     }
 
     @Test fun profileSyncOfficeOverlayAutoApplyConflictResolutionBaseFallbackAndDisconnect() {

@@ -111,6 +111,8 @@ class ProfileScreen : Activity() {
     private var unregisterAlternateObserver: (() -> Unit)? = null
     private var unregisterSyncListener: (() -> Unit)? = null
     private var syncStatusView: TextView? = null
+    internal var beforeSyncConnectClaim: (() -> Unit)? = null
+    internal var afterSyncConnectClaim: (() -> Unit)? = null
     internal var tvInputDataSource: TvInputDataSource = defaultTvInputDataSource(this)
     internal val statusText: String get() = status.text.toString()
     internal val syncStatusText: String get() = syncStatusView?.text?.toString().orEmpty()
@@ -1598,8 +1600,7 @@ class ProfileScreen : Activity() {
         }
     }
 
-    private fun proposal(target: ReviewTarget): Proposal {
-        val state = store.state()
+    private fun proposal(target: ReviewTarget, state: LayoutStore.State = store.state()): Proposal {
         val current = state.active
         val currentDoc = state.activeSlot.document
         val currentId = state.identity
@@ -1912,16 +1913,23 @@ class ProfileScreen : Activity() {
         }
     }
 
-    private fun applySyncConnect(target: ReviewTarget.SyncConnect, candidate: Proposal) = runIo("Connecting Profile Sync…", {
-        val latest = proposal(target)
+    private fun applySyncConnect(
+        target: ReviewTarget.SyncConnect,
+        candidate: Proposal,
+    ) = runIo(getString(R.string.profile_sync_connect_saving), {
+        val stateBefore = store.state()
+        val latest = proposal(target, stateBefore)
         if (!candidate.matches(latest)) {
             return@runIo Triple(SyncConnectOutcome.CHANGED, latest, store.state() to syncMenu.loadBundle())
         }
-        val outcome = syncMenu.commit(target.request) {
+        beforeSyncConnectClaim?.invoke()
+        val outcome = syncMenu.commit(target.request, layoutMatches = {
+            store.state().matchesLayout(stateBefore.activeSlot, stateBefore.identity)
+        }) {
+            afterSyncConnectClaim?.invoke()
             val pending = target.pending
             val now = System.currentTimeMillis()
             val previousConfig = syncConfigStore.load()
-            val stateBefore = store.state()
             val oldTvName = stateBefore.identity.tvName
             val fetchedFingerprint = target.fetchedFingerprint
 
@@ -1962,13 +1970,13 @@ class ProfileScreen : Activity() {
                             clearStaged = true,
                             restoreTvName = tvNameChanged,
                             previousTvName = oldTvName,
+                            expectedIdentity = nextIdentity,
                         )
                     } else {
-                        if (tvNameChanged) {
-                            store.applyTvName(latest.current, oldTvName, nextTvName)
-                        } else {
-                            LayoutStore.Result.SAVED
-                        }
+                        store.applyTvName(
+                            latest.current, oldTvName, nextTvName,
+                            expectedSlot = stateBefore.activeSlot, expectedIdentity = stateBefore.identity,
+                        )
                     }
                 },
                 onCommitSucceeded = {
@@ -1994,14 +2002,30 @@ class ProfileScreen : Activity() {
         Triple(outcome, latest, store.state() to syncMenu.loadBundle())
     }, failed = {
         if (applyingConnect === target.request) applyingConnect = null
-        clearConnectPreview(target.request, R.string.profile_sync_settings_retry)
+        if (syncMenu.current === target.request) {
+            clearConnectPreview(target.request, R.string.profile_sync_settings_retry)
+        } else {
+            showWithdrawnConnectResult(getString(R.string.profile_sync_settings_retry))
+        }
+        if (resumed) refreshStateQuietly()
     }) { (outcome, latest, stateAndSync) ->
         if (applyingConnect === target.request) applyingConnect = null
-        if (syncMenu.current !== target.request) return@runIo
         val (state, syncBundle) = stateAndSync
         undoSession.observe(state)
         currentSync = syncBundle.first
         currentStagedDocument = syncBundle.second
+        if (syncMenu.current !== target.request) {
+            val message = when {
+                outcome == SyncConnectOutcome.SAVED && target.fetchedImport == null ->
+                    getString(R.string.profile_sync_connect_saved_offline, target.pending.source.label())
+                outcome == SyncConnectOutcome.SAVED -> getString(R.string.profile_sync_connect_applied)
+                outcome == null -> getString(R.string.profile_sync_connect_cancelled)
+                else -> getString(R.string.profile_sync_settings_retry)
+            }
+            showWithdrawnConnectResult(message)
+            if (resumed) renderMenu()
+            return@runIo
+        }
         when (outcome) {
             null -> {
                 clearConnectPreview(target.request)
@@ -2037,12 +2061,24 @@ class ProfileScreen : Activity() {
             }
             SyncConnectOutcome.CHANGED -> {
                 renderMenu()
-                reviewAfterChange(target, latest)
+                runIo(
+                    "Refreshing preview…", { proposal(target) },
+                    failed = { clearConnectPreview(target.request, R.string.profile_sync_settings_retry) },
+                ) { showReview(target, it, changed = true) }
             }
             SyncConnectOutcome.FAILED -> {
                 renderMenu()
                 showReview(target, latest, saveFailed = true)
             }
+        }
+    }
+
+    private fun showWithdrawnConnectResult(message: String) {
+        if (syncMenu.current != null || status.text != getString(R.string.profile_sync_connect_saving)) return
+        if (resumed) {
+            status.text = message
+        } else if (pendingStatusMessage == null) {
+            pendingStatusMessage = message
         }
     }
 

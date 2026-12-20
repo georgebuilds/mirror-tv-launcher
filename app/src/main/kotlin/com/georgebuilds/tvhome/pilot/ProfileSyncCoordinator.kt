@@ -146,6 +146,7 @@ internal class ProfileSyncCoordinator internal constructor(
     private val commitLock = Any()
     @Volatile private var connectionEpoch = 0L
     @Volatile private var stagedEpoch = 0L
+    @Volatile private var credentialEpoch = 0L
     @Volatile private var screenEpoch = 0L
     private var checkingBefore: ProfileSyncStatus? = null
 
@@ -322,7 +323,7 @@ internal class ProfileSyncCoordinator internal constructor(
     fun connectionVersion(): Long = connectionEpoch
 
     // The Activity checks these in memory before showing a dialog. Storage stays on workers.
-    internal fun connectPreviewVersion(): SyncConnectVersion = SyncConnectVersion(connectionEpoch, stagedEpoch)
+    internal fun connectPreviewVersion(): SyncConnectVersion = SyncConnectVersion(connectionEpoch, stagedEpoch, credentialEpoch)
 
     internal fun connectPreviewBaseline(): SyncConnectBaseline = synchronized(commitLock) {
         val snapshot = readSnapshot()
@@ -705,7 +706,9 @@ internal class ProfileSyncCoordinator internal constructor(
             return when (val read = secretBox.read(source.credentialScope())) {
                 is SecretBox.ReadResult.Found -> SecretLookup.Ready(read.secret)
                 SecretBox.ReadResult.NeedsReentry -> {
-                    configStore.save(config.copy(credential = StoredCredentialMeta.needsReentry(config.credential)))
+                    if (configStore.save(config.copy(credential = StoredCredentialMeta.needsReentry(config.credential)))) {
+                        credentialEpoch++
+                    }
                     recordNeedsCredential(now)
                     SecretLookup.NeedsReentry
                 }

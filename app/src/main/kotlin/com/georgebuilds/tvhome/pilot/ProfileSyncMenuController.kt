@@ -15,7 +15,7 @@ import java.io.ByteArrayInputStream
 import java.util.Date
 import java.util.concurrent.Executors
 
-internal data class SyncConnectVersion(val connection: Long, val staged: Long)
+internal data class SyncConnectVersion(val connection: Long, val staged: Long, val credential: Long = 0L)
 
 internal data class SyncConnectBaseline(
     val version: SyncConnectVersion,
@@ -132,12 +132,19 @@ internal class ProfileSyncMenuController(
     fun isCurrent(request: ConnectRequest): Boolean =
         current === request && request.version == coordinator.connectPreviewVersion()
 
-    fun commit(request: ConnectRequest, save: () -> SyncConnectOutcome): SyncConnectOutcome? {
+    fun commit(
+        request: ConnectRequest,
+        layoutMatches: () -> Boolean,
+        save: () -> SyncConnectOutcome,
+    ): SyncConnectOutcome? {
         val baseline = request.baseline ?: return null
         var claimed = false
+        var layoutChanged = false
         return try {
-            coordinator.changeConfiguration(baseline.version.connection, canCommit = {
-                claimed = baseline == coordinator.connectPreviewBaseline() && request.beginCommit()
+            val result = coordinator.changeConfiguration(baseline.version.connection, canCommit = claim@{
+                if (baseline != coordinator.connectPreviewBaseline()) return@claim false
+                layoutChanged = !layoutMatches()
+                claimed = !layoutChanged && request.beginCommit()
                 claimed
             }) {
                 save().also { outcome ->
@@ -146,6 +153,7 @@ internal class ProfileSyncMenuController(
                     }
                 }
             }
+            if (layoutChanged) SyncConnectOutcome.CHANGED else result
         } finally {
             if (claimed) request.endCommit()
         }

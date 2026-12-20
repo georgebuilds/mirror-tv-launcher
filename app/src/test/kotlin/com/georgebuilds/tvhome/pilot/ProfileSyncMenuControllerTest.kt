@@ -54,6 +54,7 @@ class ProfileSyncMenuControllerTest {
         request.allowRetry(opening.copy(version = SyncConnectVersion(2, 0), config = config.copy(enabled = true)))
         request.allowRetry(opening.copy(version = SyncConnectVersion(3, 0)))
         request.allowRetry(opening.copy(version = SyncConnectVersion(2, 1)))
+        request.allowRetry(opening.copy(version = SyncConnectVersion(2, 0, credential = 1)))
         assertEquals(opening, request.baseline)
         val retry = opening.copy(version = SyncConnectVersion(2, 0))
         request.allowRetry(retry)
