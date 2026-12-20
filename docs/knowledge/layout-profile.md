@@ -72,6 +72,8 @@ Choose **Preview with file picker** to inspect an edited file. Invalid UTF-8 or 
 
 **Undo last change** restores the prior order, hidden set, shown standard apps, custom labels, appearance, and Screen Rest settings once, including after an app restart. Reset uses the same review and can be undone. A changed couch reorder clears the previous Undo. Home-button onboarding preferences live in separate app-private storage and are never exported, imported, overwritten or cleared by profile operations or Undo. Manual **Default Home screen** setup (and on FOSS, the **Home button override** status row, restricted-settings note and test reopen action) remain available under **HOME SCREEN** in **Layout profile**.
 
+The Kotlin core compares the effective profiles and supplies change data, unavailable entries and proposed positions to the TV. For a file without device overlays, it keeps the file order when listing unavailable Home, hidden and shown entries. With device overlays, it uses the resolved order for this TV. Review compares the stored appearance and schedule, while **See on Home** evaluates the proposed schedule for the current time.
+
 ## Package targets, `newApps`, and fleet manifests in unified v1
 
 Unified version 1 (`"version": 1`) is the single canonical profile schema emitted on export and validated on import (`LayoutProfile.read()`). Every profile carries the grouped domain structure (`home`, `items`, `appearance`, `panels`, `screenRest`, `schedule`, and `devices`) and supports package targets and `newApps` without version-gating:

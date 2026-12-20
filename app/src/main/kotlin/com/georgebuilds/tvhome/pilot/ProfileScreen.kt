@@ -35,7 +35,6 @@ import com.georgebuilds.tvhome.core.EditorEntryKind
 import com.georgebuilds.tvhome.core.EditorModel
 import com.georgebuilds.tvhome.core.FleetDocument
 import com.georgebuilds.tvhome.core.FleetProfile
-import com.georgebuilds.tvhome.core.HiddenAppsDiff
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeDirection
@@ -46,17 +45,14 @@ import com.georgebuilds.tvhome.core.HomeResolution
 import com.georgebuilds.tvhome.core.HomeRoleState
 import com.georgebuilds.tvhome.core.HomeSections
 import com.georgebuilds.tvhome.core.HomeTheme
-import com.georgebuilds.tvhome.core.HookPanel
-import com.georgebuilds.tvhome.core.ItemsDiff
-import com.georgebuilds.tvhome.core.LabelsDiff
 import com.georgebuilds.tvhome.core.LanTransferHtml
 import com.georgebuilds.tvhome.core.NativeSetupTarget
-import com.georgebuilds.tvhome.core.NewAppVisibility
+import com.georgebuilds.tvhome.core.ProfileComparison
 import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.ProfilePatch
+import com.georgebuilds.tvhome.core.ProfileProposal
 import com.georgebuilds.tvhome.core.ResolvedKeys
 import com.georgebuilds.tvhome.core.SessionUndo
-import com.georgebuilds.tvhome.core.ShownAppsDiff
 import com.georgebuilds.tvhome.core.TargetId
 import com.georgebuilds.tvhome.core.ThumbnailRules
 import com.georgebuilds.tvhome.core.ThumbnailSource
@@ -192,452 +188,33 @@ class ProfileScreen : Activity() {
 
     private data class PhoneDraft(val baseline: PhoneEditorBaseline, val json: String)
 
-    internal data class Proposal(
-        val current: HomeProfile,
-        val proposed: HomeProfile,
-        val before: List<Target>,
+    private data class Proposal(
+        val comparison: ProfileComparison,
         val after: List<Target>,
-        val unavailable: List<String>,
-        val installed: List<Target> = (before + after).distinctBy { it.key },
-        /** How keys, including `pkg:` targets, map onto [installed]. */
-        val keys: ResolvedKeys = proposed.resolvedKeys(installed),
-        val hiddenDiff: HiddenAppsDiff = HiddenAppsDiff.compute(
-            currentHidden = current.hidden,
-            proposedHidden = proposed.hidden,
-            installedIds = installed.mapTo(hashSetOf()) { it.key },
-            keys = keys,
-        ),
-        val shownDiff: ShownAppsDiff = ShownAppsDiff.compute(
-            currentShown = current.shown,
-            proposedShown = proposed.shown,
-            installedIds = installed.mapTo(hashSetOf()) { it.key },
-            keys = keys,
-        ),
-        val labelsDiff: LabelsDiff = LabelsDiff.compute(
-            currentLabels = current.labels,
-            proposedLabels = proposed.labels,
-            availableIds = installed.mapTo(hashSetOf()) { it.key },
-            keys = keys,
-        ),
-        val fleetHeader: List<String> = emptyList(),
-        val proposedDocument: FleetDocument = FleetDocument(base = proposed),
-        /**
-         * Set when the phone editor sent edits to this TV: Apply stores this delta through
-         * [LayoutStore.applyPatch] instead of replacing the stored document with [proposedDocument].
-         */
-        val phonePatch: ProfilePatch? = null,
-        val phoneLayoutChanged: Boolean = false,
-        val currentTvName: String? = null,
-        val unchangedSummary: String = "This file matches the current TV layout.",
+        val installed: List<Target>,
+        val proposal: ProfileProposal,
+        val fleetHeader: List<String>,
+        val phoneLayoutChanged: Boolean,
+        val currentTvName: String?,
+        val unchangedSummary: String,
     ) {
+        val current get() = comparison.current
+        val proposed get() = proposal.profile
+        val proposedDocument get() = proposal.document
+        val phonePatch get() = proposal.phonePatch
+        val keys get() = comparison.keys
+        private val text = ProfileReviewText(comparison)
+        val pageCount get() = comparison.pageCount
+
+        fun description(page: Int): String = text.description(page, fleetHeader, unchangedSummary)
+
         fun matches(other: Proposal): Boolean =
-            current == other.current && proposed == other.proposed &&
+            comparison.matches(other.comparison) &&
                 proposedDocument == other.proposedDocument &&
                 phonePatch == other.phonePatch &&
                 fleetHeader == other.fleetHeader &&
                 currentTvName == other.currentTvName &&
-                unchangedSummary == other.unchangedSummary &&
-                keys == other.keys &&
-                unavailable == other.unavailable &&
-                hiddenDiff.unavailableHidden == other.hiddenDiff.unavailableHidden &&
-                shownDiff.unavailableShown == other.shownDiff.unavailableShown &&
-                labelsDiff.unavailableLabels == other.labelsDiff.unavailableLabels &&
-                installed.map { it.key to it.label } == other.installed.map { it.key to it.label } &&
-                before.map { it.key to it.label } == other.before.map { it.key to it.label } &&
-                after.map { it.key to it.label } == other.after.map { it.key to it.label }
-
-        private val ranks = before.mapIndexed { index, app -> app.key to index + 1 }.toMap()
-        private val duplicates = installed.groupingBy { it.label }.eachCount()
-        private val afterDuplicates = installed
-            .map { proposed.displayLabel(it.key, it.defaultLabel, keys) }
-            .groupingBy { it }
-            .eachCount()
-        private val defaultDuplicates = installed.groupingBy { it.defaultLabel }.eachCount()
-        private val labelByKey = installed.associate { it.key to it.label }
-        private val defaultLabelByKey = installed.associate { it.key to it.defaultLabel }
-        private val unavailableHidden = hiddenDiff.unavailableHidden
-        private val unavailableShown = shownDiff.unavailableShown
-        private val unavailableLabels = labelsDiff.unavailableLabels
-        private val totalItems = after.size + unavailable.size + unavailableHidden.size + unavailableShown.size + unavailableLabels.size
-        val pageCount = ((totalItems - 1).coerceAtLeast(0) / HomeNavigation.PAGE_SIZE) + 1
-
-        private fun displayName(key: String): String {
-            val label = labelByKey[keys.canonical(key)] ?: return key
-            return if (duplicates[label] != 1) "$label ($key)" else label
-        }
-
-        private fun defaultDisplayName(key: String): String {
-            val label = defaultLabelByKey[keys.canonical(key)] ?: return key
-            return if (defaultDuplicates[label] != 1) "$label ($key)" else label
-        }
-
-        private fun formatAppList(ids: List<String>): String =
-            ids.map(::displayName).sorted().joinToString(", ")
-
-        private fun panelHeader(panel: HookPanel, status: String? = null): String = buildString {
-            append("• ${panel.title} · ${panel.template.value} · GET every ${panel.refreshSeconds}s")
-            if (status != null) append(" ($status)")
-        }
-
-        private data class DiffComputation(
-            val changes: List<String>,
-            val unchanged: List<String>,
-            val unchangedPanels: List<HookPanel>,
-        )
-
-        private fun computeDiff(): DiffComputation {
-            val changes = mutableListOf<String>()
-            val unchanged = mutableListOf<String>()
-
-            fun diffField(name: String, oldLabel: String, newLabel: String) {
-                if (oldLabel != newLabel) changes += "• $name: $oldLabel -> $newLabel"
-                else unchanged += "$name ($newLabel)"
-            }
-
-            diffField("Theme", current.appearance.theme.label, proposed.appearance.theme.label)
-            diffField("Mode", current.appearance.colorMode.label, proposed.appearance.colorMode.label)
-            diffField("Layout", current.appearance.layout.label, proposed.appearance.layout.label)
-            diffField("Rail", current.appearance.railPosition.label, proposed.appearance.railPosition.label)
-            diffField("Panels", current.appearance.panelPlacement.label, proposed.appearance.panelPlacement.label)
-            diffField("Font", current.appearance.font.label, proposed.appearance.font.label)
-            diffField("Tile corners", current.appearance.tiles.radius.label, proposed.appearance.tiles.radius.label)
-            diffField("Tile shadow", current.appearance.tiles.shadow.label, proposed.appearance.tiles.shadow.label)
-            diffField(
-                "Tile labels",
-                if (current.appearance.tiles.showLabels) "Show" else "Hide",
-                if (proposed.appearance.tiles.showLabels) "Show" else "Hide",
-            )
-
-            val currentById = current.panels.associateBy { it.id }
-            val proposedById = proposed.panels.associateBy { it.id }
-            val unchangedPanels = mutableListOf<HookPanel>()
-            var panelDetailChanged = false
-
-            for (panel in proposed.panels) {
-                val prior = currentById[panel.id]
-                when {
-                    prior == null -> {
-                        panelDetailChanged = true
-                        changes += "${panelHeader(panel, "added")}\n  ${panel.source}"
-                    }
-                    prior != panel -> {
-                        panelDetailChanged = true
-                        changes += "${panelHeader(panel, "updated")}\n  ${panel.source}"
-                    }
-                    else -> unchangedPanels += panel
-                }
-            }
-            val removedPanels = current.panels.filter { it.id !in proposedById }
-            if (current.panels.isNotEmpty() && proposed.panels.isEmpty()) {
-                panelDetailChanged = true
-                changes += "• Remove LAN panels"
-            }
-            for (panel in removedPanels) {
-                panelDetailChanged = true
-                changes += "${panelHeader(panel, "removed")}\n  ${panel.source}"
-            }
-            if (!panelDetailChanged && current.panels != proposed.panels) {
-                changes += "• LAN panel order updated"
-            }
-
-            if (current.sections != proposed.sections) {
-                changes += if (proposed.sections.isNotEmpty()) {
-                    "• Sections updated (${proposed.sections.size}: ${proposed.sections.joinToString(", ") { it.title }})"
-                } else {
-                    "• Switched from sections to flat app order"
-                }
-            } else if (current.changesOrder(proposed, installed.map { it.key }, keys)) {
-                changes += "• App order updated"
-            } else {
-                unchanged += "App order"
-            }
-            if (current.startFocus != proposed.startFocus) {
-                changes += "• Start focus: ${current.startFocus ?: "Default"} -> ${proposed.startFocus ?: "Default"}"
-            }
-            if (current.header != proposed.header) {
-                changes += "• Home header updated"
-            }
-
-            if (hiddenDiff.changed) {
-                changes += buildString {
-                    append("• Hidden apps: ${current.hidden.size} -> ${proposed.hidden.size}")
-                    if (hiddenDiff.newlyHiddenInstalled.isNotEmpty()) {
-                        append("\n  Hide on Home: ${formatAppList(hiddenDiff.newlyHiddenInstalled)}")
-                    }
-                    val (hiddenUnavailableInputs, hiddenUnavailableApps) =
-                        hiddenDiff.newlyHiddenUnavailable.partition(TargetId::isInputId)
-                    if (hiddenUnavailableApps.isNotEmpty()) {
-                        append("\n  Hide (not installed): ${hiddenUnavailableApps.joinToString(", ")}")
-                    }
-                    if (hiddenUnavailableInputs.isNotEmpty()) {
-                        append("\n  Hide (unavailable input): ${hiddenUnavailableInputs.joinToString(", ")}")
-                    }
-                    if (hiddenDiff.newlyShownInstalled.isNotEmpty()) {
-                        append("\n  Show on Home: ${formatAppList(hiddenDiff.newlyShownInstalled)}")
-                    }
-                    val (shownUnavailableInputs, shownUnavailableApps) =
-                        hiddenDiff.newlyShownUnavailable.partition(TargetId::isInputId)
-                    if (shownUnavailableApps.isNotEmpty()) {
-                        append("\n  Stop hiding (not installed): ${shownUnavailableApps.joinToString(", ")}")
-                    }
-                    if (shownUnavailableInputs.isNotEmpty()) {
-                        append("\n  Stop hiding (unavailable input): ${shownUnavailableInputs.joinToString(", ")}")
-                    }
-                }
-            } else {
-                val hiddenLabel = if (proposed.hidden.isEmpty()) "None" else proposed.hidden.size.toString()
-                unchanged += "Hidden apps ($hiddenLabel)"
-            }
-
-            if (shownDiff.changed) {
-                changes += buildString {
-                    append("• Shown apps: ${current.shown.size} -> ${proposed.shown.size}")
-                    if (shownDiff.newlyShownInstalled.isNotEmpty()) {
-                        append("\n  Show on Home: ${formatAppList(shownDiff.newlyShownInstalled)}")
-                    }
-                    if (shownDiff.newlyShownUnavailable.isNotEmpty()) {
-                        append("\n  Show (not installed): ${shownDiff.newlyShownUnavailable.joinToString(", ")}")
-                    }
-                    if (shownDiff.newlyHiddenInstalled.isNotEmpty()) {
-                        append("\n  Hide on Home: ${formatAppList(shownDiff.newlyHiddenInstalled)}")
-                    }
-                    if (shownDiff.newlyHiddenUnavailable.isNotEmpty()) {
-                        append("\n  Stop showing (not installed): ${shownDiff.newlyHiddenUnavailable.joinToString(", ")}")
-                    }
-                }
-            } else if (proposed.shown.isNotEmpty()) {
-                unchanged += "Shown apps (${proposed.shown.size})"
-            }
-
-            if (labelsDiff.changed) {
-                changes += buildString {
-                    append("• Custom labels: ${current.labels.size} -> ${proposed.labels.size}")
-                    for (change in labelsDiff.added) {
-                        if (change.available) {
-                            append("\n  Set label: ${defaultDisplayName(change.key)} -> ${change.after}")
-                        } else {
-                            append("\n  Set label (unavailable): ${change.key} -> ${change.after}")
-                        }
-                    }
-                    for (change in labelsDiff.updated) {
-                        if (change.available) {
-                            append("\n  Rename: ${defaultDisplayName(change.key)}: ${change.before} -> ${change.after}")
-                        } else {
-                            append("\n  Rename (unavailable): ${change.key}: ${change.before} -> ${change.after}")
-                        }
-                    }
-                    for (change in labelsDiff.removed) {
-                        if (change.available) {
-                            append("\n  Reset label: ${change.before} -> ${defaultDisplayName(change.key)}")
-                        } else {
-                            append("\n  Remove label (unavailable): ${change.key} (${change.before})")
-                        }
-                    }
-                }
-            } else if (proposed.labels.isNotEmpty()) {
-                unchanged += "Custom labels (${proposed.labels.size})"
-            }
-
-            val itemsDiff = ItemsDiff.compute(current.items, proposed.items, installed.mapTo(hashSetOf()) { it.key }, keys)
-            val thumbChanges = itemsDiff.thumbnailsAdded + itemsDiff.thumbnailsUpdated + itemsDiff.thumbnailsRemoved
-            if (thumbChanges.isNotEmpty()) {
-                changes += buildString {
-                    append("• Custom thumbnails: ${current.thumbnails.size} -> ${proposed.thumbnails.size}")
-                    for (change in thumbChanges) {
-                        val who = if (change.available) displayName(change.key) else "${change.key} (unavailable)"
-                        when {
-                            change.before == null -> append("\n  Add thumbnail: $who (${change.after?.source})")
-                            change.after == null -> append("\n  Remove thumbnail: $who")
-                            else -> append("\n  Update thumbnail: $who (${change.after?.source})")
-                        }
-                    }
-                }
-            } else if (proposed.thumbnails.isNotEmpty()) {
-                unchanged += "Custom thumbnails (${proposed.thumbnails.size})"
-            }
-            if (itemsDiff.showLabelChanges > 0) {
-                changes += "• Per-app label overrides updated (${itemsDiff.showLabelChanges})"
-            }
-
-            if (current.screenRest != proposed.screenRest) {
-                changes += "• Screen rest: ${current.screenRest.summaryLabel} -> ${proposed.screenRest.summaryLabel}"
-            } else {
-                unchanged += "Screen rest (${proposed.screenRest.summaryLabel})"
-            }
-            if (current.schedule != proposed.schedule) {
-                changes += if (proposed.schedule.isNotEmpty()) {
-                    "• Schedule: ${current.schedule.size} -> ${proposed.schedule.size} windows"
-                } else {
-                    "• Schedule cleared"
-                }
-            } else if (proposed.schedule.isNotEmpty()) {
-                unchanged += "Schedule (${proposed.schedule.size} windows)"
-            }
-
-            if (current.newApps != proposed.newApps) {
-                val beforeKeys = before.mapTo(hashSetOf()) { it.key }
-                val parts = mutableListOf<String>()
-                if (current.newApps.tv != proposed.newApps.tv) {
-                    val hiding = proposed.newApps.tv == NewAppVisibility.HIDE
-                    val affected = installed.count { target ->
-                        target.kind == TargetKind.APP &&
-                            target.appKind == AppKind.LEANBACK &&
-                            if (hiding) {
-                                target.key in beforeKeys &&
-                                    !proposed.isOnHome(target, keys) &&
-                                    !keys.matches(proposed.hidden, target.key)
-                            } else {
-                                target.key !in beforeKeys &&
-                                    proposed.isOnHome(target, keys) &&
-                                    !keys.matches(proposed.shown, target.key)
-                            }
-                    }
-                    val impact = when {
-                        affected <= 0 -> ""
-                        hiding -> ", removes $affected from Home"
-                        else -> ", adds $affected to Home"
-                    }
-                    parts += "${current.newApps.tv.value} -> ${proposed.newApps.tv.value} (TV apps)$impact"
-                }
-                if (current.newApps.standard != proposed.newApps.standard) {
-                    val hiding = proposed.newApps.standard == NewAppVisibility.HIDE
-                    val affected = installed.count { target ->
-                        target.kind == TargetKind.APP &&
-                            target.appKind == AppKind.STANDARD &&
-                            if (hiding) {
-                                target.key in beforeKeys &&
-                                    !proposed.isOnHome(target, keys) &&
-                                    !keys.matches(proposed.hidden, target.key)
-                            } else {
-                                target.key !in beforeKeys &&
-                                    proposed.isOnHome(target, keys) &&
-                                    !keys.matches(proposed.shown, target.key)
-                            }
-                    }
-                    val impact = when {
-                        affected <= 0 -> ""
-                        hiding -> ", removes $affected from Home"
-                        else -> ", adds $affected to Home"
-                    }
-                    parts += "${current.newApps.standard.value} -> ${proposed.newApps.standard.value} (standard apps)$impact"
-                }
-                if (current.newApps.position != proposed.newApps.position) {
-                    parts += "position ${current.newApps.position.value} -> ${proposed.newApps.position.value}"
-                }
-                changes += "• New apps: ${parts.joinToString("; ")}"
-            } else if (!proposed.newApps.isDefault) {
-                unchanged += "New apps (${proposed.newApps.summaryLabel})"
-            }
-            return DiffComputation(changes, unchanged, unchangedPanels)
-        }
-
-        fun changeLines(): List<String> = computeDiff().changes.map { it.removePrefix("• ") }
-
-        fun description(page: Int): String = buildString {
-            val (changes, unchanged, unchangedPanels) = computeDiff()
-
-            if (fleetHeader.isNotEmpty()) {
-                fleetHeader.forEach(::appendLine)
-                appendLine()
-            }
-
-            if (changes.isEmpty()) {
-                appendLine(unchangedSummary)
-            } else {
-                appendLine("Changes from current TV layout:")
-                changes.forEach(::appendLine)
-                if (unchanged.isNotEmpty()) {
-                    appendLine()
-                    appendLine("Unchanged: ${unchanged.joinToString(", ")}")
-                }
-            }
-
-            if (unchangedPanels.isNotEmpty()) {
-                appendLine()
-                appendLine("Unchanged LAN panels:")
-                for (panel in unchangedPanels) {
-                    appendLine(panelHeader(panel))
-                    appendLine("  ${panel.source}")
-                }
-            }
-
-            val shadowedSet = keys.shadowed.toHashSet()
-            val resolvedPackages = keys.keyToComponent.entries.filter { (key, _) ->
-                TargetId.isPackageTarget(key) && key !in shadowedSet
-            }
-            if (resolvedPackages.isNotEmpty() || keys.shadowed.isNotEmpty()) {
-                appendLine()
-                if (resolvedPackages.isNotEmpty()) {
-                    val noun = if (resolvedPackages.size == 1) "app" else "apps"
-                    appendLine("Matched by package: ${resolvedPackages.size} $noun")
-                    for ((pkgKey, component) in resolvedPackages) {
-                        appendLine("  $pkgKey -> $component")
-                    }
-                }
-                if (keys.shadowed.isNotEmpty()) {
-                    appendLine("Shadowed by exact key:")
-                    for (pkgKey in keys.shadowed) {
-                        appendLine("  $pkgKey -> ${keys.keyToComponent[pkgKey]} (exact key takes precedence)")
-                    }
-                }
-            }
-
-            appendLine()
-            if (after.isEmpty()) {
-                if (installed.isEmpty()) {
-                    appendLine("No TV apps installed.")
-                } else {
-                    appendLine("All ${installed.size} installed apps will be hidden from Home. They remain available in All apps.")
-                }
-            }
-            val first = page * HomeNavigation.PAGE_SIZE
-            val end = minOf(first + HomeNavigation.PAGE_SIZE, totalItems)
-            if (first < after.size) appendLine("Proposed order")
-            for (index in first until minOf(end, after.size)) {
-                val app = after[index]
-                append("${index + 1}. ${app.label}")
-                if (app.hasCustomLabel) append(" · ${app.defaultLabel}")
-                if (afterDuplicates[app.label] != 1) append(" (${app.key})")
-                val priorRank = ranks[app.key]
-                when {
-                    priorRank == null && keys.matches(current.hidden, app.key) -> append("  (was hidden)")
-                    priorRank == null && app.isStandardApp && current.isDefaultHidden(app) -> append("  (standard app)")
-                    priorRank == null && current.isDefaultHidden(app) -> append("  (new app)")
-                    priorRank != null && priorRank != index + 1 -> append("  (was $priorRank)")
-                }
-                appendLine()
-            }
-            val orderUnavailableStart = after.size
-            val orderUnavailableEnd = after.size + unavailable.size
-            val orderStart = maxOf(first, orderUnavailableStart)
-            val orderEnd = minOf(end, orderUnavailableEnd)
-            if (orderStart < orderEnd) {
-                appendLine("Unavailable:")
-                for (index in orderStart until orderEnd) appendLine(unavailable[index - orderUnavailableStart])
-            }
-            val hiddenUnavailableEnd = orderUnavailableEnd + unavailableHidden.size
-            val hiddenStart = maxOf(first, orderUnavailableEnd)
-            val hiddenEnd = minOf(end, hiddenUnavailableEnd)
-            if (hiddenStart < hiddenEnd) {
-                appendLine("Unavailable hidden:")
-                for (index in hiddenStart until hiddenEnd) appendLine(unavailableHidden[index - orderUnavailableEnd])
-            }
-            val shownUnavailableEnd = hiddenUnavailableEnd + unavailableShown.size
-            val shownStart = maxOf(first, hiddenUnavailableEnd)
-            val shownEnd = minOf(end, shownUnavailableEnd)
-            if (shownStart < shownEnd) {
-                appendLine("Unavailable shown:")
-                for (index in shownStart until shownEnd) appendLine(unavailableShown[index - hiddenUnavailableEnd])
-            }
-            val labelsStart = maxOf(first, shownUnavailableEnd)
-            if (labelsStart < end) {
-                appendLine("Unavailable labels:")
-                for (index in labelsStart until end) {
-                    val key = unavailableLabels[index - shownUnavailableEnd]
-                    appendLine("$key -> ${proposed.labels[key]}")
-                }
-            }
-        }.trimEnd()
+                unchangedSummary == other.unchangedSummary
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
@@ -1928,71 +1505,17 @@ class ProfileScreen : Activity() {
     private fun evaluateSyncTestDiff(imported: ProfileImport, tvName: String?): SyncTestDiff {
         val state = store.state()
         val current = state.active
-        val currentDoc = state.activeSlot.document
         val testIdentity = state.identity.copy(tvName = tvName)
         val catalog = readCatalog(current, artwork = false, inputSource = tvInputDataSource).all
         val keys = current.resolvedKeys(catalog)
         val orderedBefore = catalog.orderedBy(current, keys)
-        val installedIds = orderedBefore.map { it.key }
-        val currentResolved = FleetProfile.resolve(currentDoc, testIdentity)
-        val currentResolvedKeys = currentResolved.resolvedKeys(catalog)
-        val proposedDocument = imported.proposeDocument(currentResolved, installedIds, currentResolvedKeys)
-        val remoteResolved = FleetProfile.resolve(proposedDocument, testIdentity)
-        val pruned = FleetProfile.prune(state.activeSlot.override, remoteResolved)
-        val proposed = FleetProfile.apply(remoteResolved, pruned)
-        val proposedKeys = proposed.resolvedKeys(catalog)
-        val orderedAfter = catalog.relabelFor(proposed, proposedKeys).orderedBy(proposed, proposedKeys)
-        val beforeVisible = HomeSections.buildPages(
-            current,
-            orderedBefore.filter { current.isOnHome(it, keys) },
-            Target::key,
-            keys,
-        ).visibleItems
-        val afterVisible = HomeSections.buildPages(
-            proposed,
-            orderedAfter.filter { proposed.isOnHome(it, proposedKeys) },
-            Target::key,
-            proposedKeys,
-        ).visibleItems
-        val installedSet = installedIds.toSet()
-        val candidate = Proposal(
-            current = current,
-            proposed = proposed,
-            before = beforeVisible,
-            after = afterVisible,
-            unavailable = orderedTargetsOf(proposed).distinct().filter { proposedKeys.canonical(it) !in installedSet },
-            installed = orderedBefore,
-            keys = proposedKeys,
-            hiddenDiff = HiddenAppsDiff.compute(
-                currentHidden = current.hidden,
-                proposedHidden = proposed.hidden,
-                installedIds = installedSet,
-                importedHiddenOrder = proposed.hidden.toList(),
-                keys = proposedKeys,
-            ),
-            shownDiff = ShownAppsDiff.compute(
-                currentShown = current.shown,
-                proposedShown = proposed.shown,
-                installedIds = installedSet,
-                importedShownOrder = proposed.shown.toList(),
-                keys = proposedKeys,
-            ),
-            labelsDiff = LabelsDiff.compute(
-                currentLabels = current.labels,
-                proposedLabels = proposed.labels,
-                availableIds = installedSet,
-                keys = proposedKeys,
-            ),
-            proposedDocument = proposedDocument,
-            currentTvName = testIdentity.tvName,
+        // The phone tests the requested identity with all local overrides still in effect.
+        val proposal = ProfileProposal.remote(
+            imported, state.activeSlot.document, testIdentity, state.activeSlot.override,
+            orderedBefore.map { it.key }, catalog.catalogEntries(),
         )
-        return SyncTestDiff(
-            changes = candidate.changeLines(),
-            unavailable = candidate.unavailable.size +
-                candidate.hiddenDiff.unavailableHidden.size +
-                candidate.shownDiff.unavailableShown.size +
-                candidate.labelsDiff.unavailableLabels.size,
-        )
+        val comparison = compareProfiles(current, proposal, catalog, orderedBefore, keys).comparison
+        return SyncTestDiff(ProfileReviewText(comparison).changeLines(), comparison.unavailableCount)
     }
 
     private fun stopLanTransfer() {
@@ -2266,81 +1789,50 @@ class ProfileScreen : Activity() {
         val keys = current.resolvedKeys(catalog)
         val orderedBefore = catalog.orderedBy(current, keys)
         val installedIds = orderedBefore.map { it.key }
-        val proposedDocument: FleetDocument
-        val proposed: HomeProfile
+        val proposal: ProfileProposal
         val fleetHeader: List<String>
-        val orderForUnavailable: List<String>
-        val hiddenOrder: List<String>
-        val shownOrder: List<String>
-        var phonePatch: ProfilePatch? = null
         when (target) {
             is ReviewTarget.Import -> {
-                proposedDocument = target.imported.proposeDocument(current, installedIds, keys)
-                val sent = FleetProfile.resolve(proposedDocument, currentId)
-                if (isPhoneEdit(target)) {
-                    // The editor shows this TV's resolved profile, so its send is an edit of this TV,
-                    // not a new fleet file: keep `$schema`, `meta`, other TVs' overlays and the synced document.
-                    val patch = FleetProfile.phoneEditPatch(current, sent, installedIds, keys)
-                    phonePatch = patch
-                    proposed = FleetProfile.apply(current, patch)
-                    fleetHeader = FleetProfile.phoneEditReviewHeader(
+                proposal = ProfileProposal.localImport(target.imported, target.fromEditor, current, currentId, installedIds, keys)
+                fleetHeader = if (proposal.phonePatch != null) {
+                    FleetProfile.phoneEditReviewHeader(
                         currentDoc,
                         currentId,
                         syncActive = syncConfigStore.load().enabled,
                     )
                 } else {
-                    proposed = sent
-                    fleetHeader = FleetProfile.reviewHeader(currentDoc, proposedDocument, currentId)
-                }
-                if (proposedDocument.devices.isNotEmpty()) {
-                    orderForUnavailable = orderedTargetsOf(proposed)
-                    hiddenOrder = proposed.hidden.toList()
-                    shownOrder = proposed.shown.toList()
-                } else {
-                    orderForUnavailable = orderedTargetsOf(target.imported)
-                    hiddenOrder = target.imported.hidden
-                    shownOrder = target.imported.shown
+                    FleetProfile.reviewHeader(currentDoc, proposal.document, currentId)
                 }
             }
             ReviewTarget.Reset -> {
-                proposedDocument = FleetDocument()
-                proposed = HomeProfile()
+                val document = FleetDocument()
+                proposal = ProfileProposal(document, document.base)
                 fleetHeader = emptyList()
-                orderForUnavailable = emptyList()
-                hiddenOrder = emptyList()
-                shownOrder = emptyList()
             }
             is ReviewTarget.TvNameChange -> {
-                proposedDocument = currentDoc
                 val nextIdentity = currentId.copy(tvName = target.newTvName)
-                proposed = state.activeSlot.effective(nextIdentity)
+                proposal = ProfileProposal(currentDoc, state.activeSlot.effective(nextIdentity))
                 val oldLabel = currentId.tvName ?: getString(R.string.profile_this_tv_unset)
                 val newLabel = target.newTvName ?: getString(R.string.profile_this_tv_unset)
                 fleetHeader = listOf("This TV name: $oldLabel -> $newLabel") +
                     FleetProfile.reviewHeader(currentDoc, currentDoc, nextIdentity)
-                orderForUnavailable = orderedTargetsOf(proposed)
-                hiddenOrder = proposed.hidden.toList()
-                shownOrder = proposed.shown.toList()
             }
             is ReviewTarget.SyncStaged -> {
-                val currentResolved = FleetProfile.resolve(currentDoc, currentId)
-                val currentResolvedKeys = currentResolved.resolvedKeys(catalog)
-                proposedDocument = target.imported.proposeDocument(currentResolved, installedIds, currentResolvedKeys)
-                val remoteResolved = FleetProfile.resolve(proposedDocument, currentId)
                 val nonConflicting = ProfileSyncReconciler.dropKeys(
                     state.activeSlot.override,
                     target.staged.conflicts,
                     target.staged.conflictingItemKeys,
                 )
-                val pruned = FleetProfile.prune(nonConflicting, remoteResolved)
-                proposed = FleetProfile.apply(remoteResolved, pruned)
+                proposal = ProfileProposal.remote(
+                    target.imported, currentDoc, currentId, nonConflicting, installedIds, catalog.catalogEntries(),
+                )
                 fleetHeader = buildList {
                     addAll(
                         ProfileSyncReconciler.reviewHeader(
                             providerLabel = target.providerName,
                             fingerprint = target.staged.fingerprint,
                             currentDoc = currentDoc,
-                            proposedDoc = proposedDocument,
+                            proposedDoc = proposal.document,
                             identity = currentId,
                         ),
                     )
@@ -2360,9 +1852,6 @@ class ProfileScreen : Activity() {
                         StageReason.CONFLICTING_OVERRIDES, StageReason.REVIEW_MODE -> Unit
                     }
                 }
-                orderForUnavailable = orderedTargetsOf(proposed)
-                hiddenOrder = proposed.hidden.toList()
-                shownOrder = proposed.shown.toList()
             }
             is ReviewTarget.SyncConnect -> {
                 val nextTvName = if (target.pending.hasTvName) target.pending.tvName else currentId.tvName
@@ -2370,12 +1859,10 @@ class ProfileScreen : Activity() {
                 val oldLabel = currentId.tvName ?: getString(R.string.profile_this_tv_unset)
                 val newLabel = nextTvName ?: getString(R.string.profile_this_tv_unset)
                 if (target.fetchedImport != null && target.fetchedFingerprint != null) {
-                    val currentResolved = FleetProfile.resolve(currentDoc, nextIdentity)
-                    val currentResolvedKeys = currentResolved.resolvedKeys(catalog)
-                    proposedDocument = target.fetchedImport.proposeDocument(currentResolved, installedIds, currentResolvedKeys)
-                    val remoteResolved = FleetProfile.resolve(proposedDocument, nextIdentity)
-                    val pruned = FleetProfile.prune(state.activeSlot.override, remoteResolved)
-                    proposed = FleetProfile.apply(remoteResolved, pruned)
+                    proposal = ProfileProposal.remote(
+                        target.fetchedImport, currentDoc, nextIdentity, state.activeSlot.override,
+                        installedIds, catalog.catalogEntries(),
+                    )
                     fleetHeader = buildList {
                         add(getString(R.string.profile_sync_connect_prompt, target.pending.source.label()))
                         if (nextTvName != currentId.tvName) {
@@ -2386,14 +1873,13 @@ class ProfileScreen : Activity() {
                                 providerLabel = ProfileSyncCoordinator.providerShortName(target.pending.source),
                                 fingerprint = target.fetchedFingerprint,
                                 currentDoc = currentDoc,
-                                proposedDoc = proposedDocument,
+                                proposedDoc = proposal.document,
                                 identity = nextIdentity,
                             ),
                         )
                     }
                 } else {
-                    proposedDocument = currentDoc
-                    proposed = state.activeSlot.effective(nextIdentity)
+                    proposal = ProfileProposal(currentDoc, state.activeSlot.effective(nextIdentity))
                     fleetHeader = buildList {
                         add(getString(R.string.profile_sync_connect_prompt, target.pending.source.label()))
                         if (nextTvName != currentId.tvName) {
@@ -2404,58 +1890,15 @@ class ProfileScreen : Activity() {
                         }
                     }
                 }
-                orderForUnavailable = orderedTargetsOf(proposed)
-                hiddenOrder = proposed.hidden.toList()
-                shownOrder = proposed.shown.toList()
             }
         }
-        val proposedKeys = proposed.resolvedKeys(catalog)
-        val catalogAfter = catalog.relabelFor(proposed, proposedKeys)
-        val orderedAfter = catalogAfter.orderedBy(proposed, proposedKeys)
-        val beforeVisible = HomeSections.buildPages(
-            current,
-            orderedBefore.filter { current.isOnHome(it, keys) },
-            Target::key,
-            keys,
-        ).visibleItems
-        val afterVisible = HomeSections.buildPages(
-            proposed,
-            orderedAfter.filter { proposed.isOnHome(it, proposedKeys) },
-            Target::key,
-            proposedKeys,
-        ).visibleItems
-        val installedSet = installedIds.toSet()
+        val (comparison, afterVisible) = compareProfiles(current, proposal, catalog, orderedBefore, keys)
         return Proposal(
-            current = current,
-            proposed = proposed,
-            before = beforeVisible,
+            comparison = comparison,
             after = afterVisible,
-            unavailable = orderForUnavailable.distinct().filter { proposedKeys.canonical(it) !in installedSet },
             installed = orderedBefore,
-            keys = proposedKeys,
-            hiddenDiff = HiddenAppsDiff.compute(
-                currentHidden = current.hidden,
-                proposedHidden = proposed.hidden,
-                installedIds = installedSet,
-                importedHiddenOrder = hiddenOrder,
-                keys = proposedKeys,
-            ),
-            shownDiff = ShownAppsDiff.compute(
-                currentShown = current.shown,
-                proposedShown = proposed.shown,
-                installedIds = installedSet,
-                importedShownOrder = shownOrder,
-                keys = proposedKeys,
-            ),
-            labelsDiff = LabelsDiff.compute(
-                currentLabels = current.labels,
-                proposedLabels = proposed.labels,
-                availableIds = installedSet,
-                keys = proposedKeys,
-            ),
+            proposal = proposal,
             fleetHeader = fleetHeader,
-            proposedDocument = proposedDocument,
-            phonePatch = phonePatch,
             phoneLayoutChanged = target is ReviewTarget.Import && target.fromEditor &&
                 target.openingEditor?.matches(state, editorEntries(orderedBefore)) != true,
             currentTvName = currentId.tvName,
@@ -2547,13 +1990,6 @@ class ProfileScreen : Activity() {
 
     private fun isFromPhone(target: ReviewTarget): Boolean =
         target is ReviewTarget.Import && target.fromEditor
-
-    /**
-     * A send from the phone editor without fleet fields edits this TV. A file with `$schema`, `meta`
-     * or `devices`, which the editor only sends after **Open in editor**, still replaces the profile.
-     */
-    private fun isPhoneEdit(target: ReviewTarget.Import): Boolean =
-        isFromPhone(target) && !target.imported.hasFleetFields
 
     private fun keepPhoneDraft(baseline: PhoneEditorBaseline, candidate: Proposal) {
         // Keep the whole document the phone sent, fleet fields included, for the next editor session.
@@ -3051,12 +2487,6 @@ class ProfileScreen : Activity() {
         private const val ROW_DEFAULT_HOME = "default_home"
     }
 }
-
-internal fun orderedTargetsOf(profile: HomeProfile): List<String> =
-    if (profile.sections.isNotEmpty()) profile.sections.flatMap { it.items } else profile.order
-
-internal fun orderedTargetsOf(imported: ProfileImport): List<String> =
-    if (imported.sections.isNotEmpty()) imported.sections.flatMap { it.items } else imported.order
 
 internal fun HomeProfile.usesLocalNetwork(): Boolean =
     panels.isNotEmpty() || thumbnails.values.any { ThumbnailRules.isLanThumbnailUrl(it.source) }

@@ -47,7 +47,7 @@ internal fun HomeProfile.resolvedKeys(
     extraKeys: Collection<String> = emptyList(),
 ): ResolvedKeys = TargetResolver.resolve(allKeys + extraKeys, targets.catalogEntries())
 
-private fun List<Target>.catalogEntries(): List<ResolvedCatalogEntry> =
+internal fun List<Target>.catalogEntries(): List<ResolvedCatalogEntry> =
     filter { it.kind == TargetKind.APP }.map { ResolvedCatalogEntry(it.key, it.appKind) }
 
 /** Whether [target] shows on Home under this profile and its newApps policy. */

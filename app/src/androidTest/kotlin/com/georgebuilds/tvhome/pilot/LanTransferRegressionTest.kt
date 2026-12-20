@@ -211,6 +211,7 @@ class LanTransferRegressionTest {
         body: String,
         contentType: String,
         headers: Map<String, String> = emptyMap(),
+        readTimeoutMillis: Int = 5_000,
     ): Pair<Int, Pair<Map<String, List<String>>, String>> {
         val payload = body.toByteArray(Charsets.UTF_8)
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -218,7 +219,7 @@ class LanTransferRegressionTest {
             doOutput = true
             instanceFollowRedirects = false
             connectTimeout = 5_000
-            readTimeout = 5_000
+            readTimeout = readTimeoutMillis
             setRequestProperty("Content-Type", contentType)
             setFixedLengthStreamingMode(payload.size)
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
@@ -1148,11 +1149,42 @@ class LanTransferRegressionTest {
         }
     }
 
-    private fun sendPhoneAppearance(
-        screen: ProfileScreen,
-        disconnectStatus: Int? = null,
-        edit: JSONObject.() -> Unit,
-    ) {
+    @Test fun phoneSyncTestDiffUsesRequestedTvNameAndKeepsLocalOverrides() = withPhoneProfile { screen ->
+        val store = LayoutStore(context)
+        val active = store.state()
+        val edit = active.activeSlot.copy(override = ProfilePatch(colorMode = HomeColorMode.LIGHT))
+        assertEquals(LayoutStore.Result.SAVED, store.saveSlot(active.active, edit, null))
+        val before = store.state()
+        val remote = FleetDocument(
+            base = HomeProfile(order = listOf("pkg:com.missing")),
+            devices = listOf(DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch(theme = HomeTheme.GLADE))),
+        )
+
+        SyncJourneyInstrumentedTest.LoopbackSyncFeedServer().use { feed ->
+            feed.body.set(LayoutProfile.encode(remote).toString(Charsets.UTF_8))
+            val (origin, path) = unlockPhoneEditor(screen)
+            val payload = JSONObject()
+                .put("source", JSONObject().put("kind", "http").put("url", feed.url))
+                .put("tvName", "office")
+            val (status, response) = httpPost(
+                "$origin$path/profile-sync/test", payload.toString(), "application/json",
+                mapOf("Origin" to origin, "Sec-Fetch-Site" to "same-origin"),
+                // This route completes a live pull before responding.
+                readTimeoutMillis = 20_000,
+            )
+            assertEquals(200, status)
+            val result = JSONObject(response.second)
+            assertTrue(result.toString(), result.getBoolean("ok"))
+            val changes = result.getJSONArray("changes")
+            val lines = (0 until changes.length()).map(changes::getString)
+            assertEquals(listOf("Theme: Lumen -> Glade", "App order updated"), lines)
+            assertEquals(1, result.getInt("unavailable"))
+            assertEquals(before, store.state())
+            assertFalse(ProfileSyncConfigStore(context).load().enabled)
+        }
+    }
+
+    private fun unlockPhoneEditor(screen: ProfileScreen): Pair<String, String> {
         JourneyTestSupport.chooseProfileRow(screen, "Edit on your phone")
         var port = -1
         var code = ""
@@ -1167,6 +1199,15 @@ class LanTransferRegressionTest {
         val (unlock, unlocked) = httpPost("$origin/unlock", "code=$code", "application/x-www-form-urlencoded")
         assertEquals(303, unlock)
         val path = requireNotNull(unlocked.first["location"]?.single())
+        return origin to path
+    }
+
+    private fun sendPhoneAppearance(
+        screen: ProfileScreen,
+        disconnectStatus: Int? = null,
+        edit: JSONObject.() -> Unit,
+    ) {
+        val (origin, path) = unlockPhoneEditor(screen)
         val (model, editor) = httpGet("$origin$path/editor.json")
         assertEquals(200, model)
         val draft = JSONObject(editor.second).getJSONObject("base")
@@ -1188,6 +1229,7 @@ class LanTransferRegressionTest {
         if (disconnectStatus == null) {
             send()
         } else {
+            val port = URL(origin).port
             // Let Disconnect reach the LAN handler first, then finish the request after Preview opens.
             val body = """{"keepChanges":false}"""
             Socket("127.0.0.1", port).use { socket ->
