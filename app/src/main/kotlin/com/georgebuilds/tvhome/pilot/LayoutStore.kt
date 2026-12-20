@@ -89,6 +89,7 @@ internal class LayoutStore(
     private val isSyncActive: () -> Boolean = { ProfileSyncConfigStore(context).load().enabled },
 ) {
     private val prefs by lazy { context.applicationContext.getSharedPreferences("layout", Context.MODE_PRIVATE) }
+    private val syncConfig by lazy { ProfileSyncConfigStore(context) }
 
     data class StoredSlot(
         val document: FleetDocument,
@@ -96,6 +97,9 @@ internal class LayoutStore(
     ) {
         fun effective(identity: DeviceIdentity): HomeProfile =
             FleetProfile.apply(FleetProfile.resolve(document, identity), override)
+
+        fun standalone(identity: DeviceIdentity): StoredSlot =
+            if (override.isEmpty) this else StoredSlot(FleetProfile.fold(document, identity, override))
     }
 
     data class UndoEntry(
@@ -103,10 +107,12 @@ internal class LayoutStore(
         val restoreTvName: Boolean = false,
         val previousTvName: String? = null,
     ) {
-        fun effective(identity: DeviceIdentity): HomeProfile {
-            val targetId = if (restoreTvName) identity.copy(tvName = previousTvName) else identity
-            return slot.effective(targetId)
-        }
+        fun effective(identity: DeviceIdentity): HomeProfile = slot.effective(restoredIdentity(identity))
+
+        fun standalone(identity: DeviceIdentity): UndoEntry = copy(slot = slot.standalone(restoredIdentity(identity)))
+
+        private fun restoredIdentity(identity: DeviceIdentity): DeviceIdentity =
+            if (restoreTvName) identity.copy(tvName = previousTvName) else identity
     }
 
     internal data class Snapshot(val active: StoredSlot, val undo: UndoEntry?)
@@ -117,6 +123,7 @@ internal class LayoutStore(
         val clearDismissed: Boolean = false,
         val clearStaged: Boolean = false,
         val clearAllSync: Boolean = false,
+        val resolvedDisconnect: String? = null,
     )
 
     data class State(
@@ -141,12 +148,14 @@ internal class LayoutStore(
         const val KEY_SYNC_DISMISSED = "sync/dismissed"
         const val KEY_SYNC_STATUS = "sync/status"
         const val KEY_SYNC_STAGED = "sync/staged"
+        private const val KEY_SYNC_RESOLVED_DISCONNECT = "sync/resolvedDisconnect"
         private val ALL_SYNC_KEYS = listOf(
             KEY_SYNC_APPLIED,
             KEY_SYNC_VALIDATORS,
             KEY_SYNC_DISMISSED,
             KEY_SYNC_STATUS,
             KEY_SYNC_STAGED,
+            KEY_SYNC_RESOLVED_DISCONNECT,
         )
         private val lock = Any()
 
@@ -293,6 +302,10 @@ internal class LayoutStore(
         @Suppress("UNUSED_PARAMETER") identity: DeviceIdentity,
         syncPatch: SyncCommitPatch = SyncCommitPatch(),
     ): Boolean {
+        val pendingDisconnect = syncConfig.load().disconnectId
+        if (pendingDisconnect != null && syncPatch.resolvedDisconnect != pendingDisconnect &&
+            prefs.getString(KEY_SYNC_RESOLVED_DISCONNECT, null) != pendingDisconnect
+        ) return false
         val old = prefs.all.filterKeys {
             it == PROFILE_V4 ||
                 it == "revision" ||
@@ -313,6 +326,7 @@ internal class LayoutStore(
             if (syncPatch.clearDismissed) editor.remove(KEY_SYNC_DISMISSED)
             if (syncPatch.clearStaged) editor.remove(KEY_SYNC_STAGED)
         }
+        syncPatch.resolvedDisconnect?.let { editor.putString(KEY_SYNC_RESOLVED_DISCONNECT, it) }
         if (runCatching { editor.commit() }.getOrDefault(false)) {
             return true
         }
@@ -431,10 +445,13 @@ internal class LayoutStore(
         clearStaged: Boolean = true,
         restoreTvName: Boolean = false,
         previousTvName: String? = null,
+        expectedIdentity: DeviceIdentity? = null,
     ): Result = transaction {
         val current = read()
         val identity = identityPrefs.identity()
-        if (current.active != expectedActiveSlot) return@transaction Result.CHANGED
+        if (current.active != expectedActiveSlot || (expectedIdentity != null && identity != expectedIdentity)) {
+            return@transaction Result.CHANGED
+        }
         val nextSlot = StoredSlot(remoteDoc, nextOverride)
         val nextUndo = UndoEntry(
             slot = current.active,
@@ -493,6 +510,25 @@ internal class LayoutStore(
     }
 
     fun clearSyncLedger(): Boolean = transaction { clearSyncLedgerLocked() }
+
+    // Record which disconnect has resolved its original overrides in the same write as the layout.
+    // An edit accepted after that write belongs to the local layout even if config cleanup failed.
+    fun finishSyncDisconnect(id: String, keepChanges: Boolean, clearConfig: () -> Boolean): Boolean = transaction {
+        val resolved = prefs.getString(KEY_SYNC_RESOLVED_DISCONNECT, null) == id
+        val current = read()
+        val identity = identityPrefs.identity()
+        val active = if (resolved || keepChanges) current.active.standalone(identity) else StoredSlot(current.active.document)
+        val undo = if (!resolved && !current.active.override.isEmpty) UndoEntry(current.active) else current.undo
+        val next = Snapshot(active, undo?.standalone(identity))
+        if (!resolved || next != current) {
+            if (!write(next, identity, SyncCommitPatch(clearAllSync = true, resolvedDisconnect = id))) {
+                return@transaction false
+            }
+        }
+        if (!clearConfig()) return@transaction false
+        prefs.edit().remove(KEY_SYNC_RESOLVED_DISCONNECT).apply()
+        true
+    }
 
     private fun clearSyncLedgerLocked(): Boolean {
         val editor = prefs.edit()
@@ -560,14 +596,23 @@ internal class LayoutStore(
         runCatching { editor.commit() }.getOrDefault(false)
     }
 
-    fun recordDismissed(fingerprint: String, status: ProfileSyncStatus): Boolean = transaction {
-        runCatching {
+    fun dismissStaged(
+        fingerprint: String,
+        expectedActiveSlot: StoredSlot,
+        expectedIdentity: DeviceIdentity,
+        status: ProfileSyncStatus,
+    ): Result = transaction {
+        if (read().active != expectedActiveSlot || identityPrefs.identity() != expectedIdentity) {
+            return@transaction Result.CHANGED
+        }
+        val saved = runCatching {
             prefs.edit()
                 .putString(KEY_SYNC_DISMISSED, fingerprint)
                 .remove(KEY_SYNC_STAGED)
                 .putString(KEY_SYNC_STATUS, encodeStatus(status))
                 .commit()
         }.getOrDefault(false)
+        if (saved) Result.SAVED else Result.FAILED
     }
 
     private fun readAppliedLocked(): AppliedRemote? {

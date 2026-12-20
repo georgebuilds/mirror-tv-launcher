@@ -1695,7 +1695,7 @@
         if (response.status === 409) return finish('conflict');
         if (ENDED_STATUSES.indexOf(response.status) >= 0) return finish('ended');
         if (!response.ok) {
-          state.sync.saveError = 'Could not disconnect Profile Sync.';
+          state.sync.saveError = 'Could not finish disconnecting Profile Sync. Choose Disconnect to retry.';
           render();
           return null;
         }
