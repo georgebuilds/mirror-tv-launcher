@@ -152,6 +152,10 @@
     <string name="profile_sync_pause_on">Paused</string>
     <string name="profile_sync_pause_off">Off</string>
     <string name="profile_sync_disconnect">Disconnect</string>
+    <string name="profile_sync_disconnect_retry">Retry Disconnect</string>
+    <string name="profile_sync_disconnect_failed">Could not finish disconnecting Profile Sync. Choose Retry Disconnect.</string>
+    <string name="profile_sync_settings_retry">Profile Sync settings changed or could not be saved. Open the settings again.</string>
+    <string name="profile_sync_staged_changed">The staged update or TV layout changed. Open Review update again.</string>
     <string name="profile_sync_status_off">Off · Open Sync source to connect from your phone.</string>
     <string name="profile_sync_status_paused">Paused</string>
     <string name="profile_sync_status_checking">Checking for updates…</string>

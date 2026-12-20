@@ -71,6 +71,8 @@ internal data class ProfileSyncConfig(
     val intervalMinutes: Int = SyncSchedule.DEFAULT_INTERVAL_MINUTES,
     val source: SyncSource? = null,
     val credential: StoredCredentialMeta = StoredCredentialMeta.none(),
+    val disconnectKeepChanges: Boolean? = null,
+    val disconnectId: String? = null,
 ) {
     val isConfigured: Boolean get() = source != null
 }
@@ -114,14 +116,19 @@ internal class ProfileSyncConfigStore internal constructor(
     }
 
     fun save(config: ProfileSyncConfig): Boolean = synchronized(lock) {
+        val previous = storage.getString(KEY_CONFIG)
         val normalized = normalize(config)
-        storage.putString(KEY_CONFIG, encode(normalized))
+        if (storage.putString(KEY_CONFIG, encode(normalized))) return@synchronized true
+        if (previous == null) storage.remove(KEY_CONFIG) else storage.putString(KEY_CONFIG, previous)
+        false
     }
 
     fun clear(): Boolean = synchronized(lock) {
-        val prefsCleared = storage.remove(KEY_CONFIG)
-        val stagedCleared = clearStagedLocked()
-        prefsCleared && stagedCleared
+        if (!clearStagedLocked()) return@synchronized false
+        val previous = storage.getString(KEY_CONFIG)
+        if (storage.remove(KEY_CONFIG)) return@synchronized true
+        if (previous != null) storage.putString(KEY_CONFIG, previous)
+        false
     }
 
     fun hasStaged(): Boolean = synchronized(lock) { stagedFile.isFile }
@@ -174,8 +181,8 @@ internal class ProfileSyncConfigStore internal constructor(
 
     private fun clearStagedLocked(): Boolean {
         val tempFile = stagedFile.parentFile?.let { File(it, "$STAGED_FILE.tmp") }
-        tempFile?.let { if (it.exists()) it.delete() }
-        return !stagedFile.exists() || stagedFile.delete()
+        val tempCleared = tempFile == null || !tempFile.exists() || tempFile.delete()
+        return tempCleared && (!stagedFile.exists() || stagedFile.delete())
     }
 
     private fun moveAtomically(source: File, target: File) {
@@ -234,6 +241,8 @@ internal class ProfileSyncConfigStore internal constructor(
                 intervalMinutes = SyncSchedule.interval(config.intervalMinutes),
                 source = source,
                 credential = credential,
+                disconnectKeepChanges = config.disconnectKeepChanges,
+                disconnectId = config.disconnectId.takeIf { config.disconnectKeepChanges != null },
             )
         }
 
@@ -245,6 +254,8 @@ internal class ProfileSyncConfigStore internal constructor(
                 .put("mode", normalized.mode.value)
                 .put("intervalMinutes", normalized.intervalMinutes)
             normalized.source?.let { root.put("source", encodeSource(it)) }
+            normalized.disconnectKeepChanges?.let { root.put("disconnectKeepChanges", it) }
+            normalized.disconnectId?.let { root.put("disconnectId", it) }
             root.put("credential", encodeCredential(normalized.credential))
             return root.toString()
         }
@@ -276,6 +287,8 @@ internal class ProfileSyncConfigStore internal constructor(
                 intervalMinutes = interval,
                 source = source,
                 credential = credential,
+                disconnectKeepChanges = root.opt("disconnectKeepChanges") as? Boolean,
+                disconnectId = (root.opt("disconnectId") as? String)?.takeIf { it.isNotEmpty() },
             )
         }
 

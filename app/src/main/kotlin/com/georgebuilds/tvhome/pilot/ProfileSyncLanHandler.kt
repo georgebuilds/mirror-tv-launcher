@@ -253,6 +253,9 @@ internal class ProfileSyncLanHandler(
         val currentConfig = readSnapshot().config
         var activeSecret: SyncSecret? = unsealed
         try {
+            if (currentConfig.disconnectKeepChanges != null) {
+                return testFailureJson(0, "Finish disconnecting Profile Sync first.")
+            }
             if (action == LanCredentialAction.KEEP) {
                 val scope = source.credentialScope()
                 val sameScope = currentConfig.credential.state == StoredCredentialState.STORED &&
@@ -345,6 +348,7 @@ internal class ProfileSyncLanHandler(
         val (action, secret) = parseCredential(obj.opt("credential"), sealKey, allowClear = true)
         try {
             val currentConfig = readSnapshot().config
+            require(currentConfig.disconnectKeepChanges == null) { "Finish disconnecting Profile Sync first." }
             if (action == LanCredentialAction.KEEP) {
                 val sameScope = currentConfig.credential.state == StoredCredentialState.STORED &&
                     currentConfig.source?.credentialScope() == source.credentialScope()
@@ -390,7 +394,11 @@ internal class ProfileSyncLanHandler(
             val obj = parseObject(body)
             requireOnlyKeys(obj, emptySet())
         }
-        if (!readSnapshot().config.isConfigured) {
+        val config = readSnapshot().config
+        if (config.disconnectKeepChanges != null) {
+            throw IllegalArgumentException("Finish disconnecting Profile Sync before checking for updates.")
+        }
+        if (!config.isConfigured) {
             throw IllegalArgumentException("Profile Sync is not configured.")
         }
         val snap = triggerSyncNow()
@@ -414,7 +422,7 @@ internal class ProfileSyncLanHandler(
                 true
             }
         }
-        performDisconnect(keepChanges)
+        check(performDisconnect(keepChanges)) { "Could not finish disconnecting Profile Sync." }
         return JSONObject()
             .put("ok", true)
             .put("state", SyncStatusState.DISABLED.value)

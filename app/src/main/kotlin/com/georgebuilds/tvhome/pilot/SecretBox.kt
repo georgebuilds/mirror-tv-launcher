@@ -180,6 +180,15 @@ internal class SecretBox internal constructor(
 
     fun clear() = synchronized(lock) { clearLocked() }
 
+    fun clearForDisconnect(): Boolean = synchronized(lock) {
+        runCatching {
+            atomicFile.delete()
+            val keyStore = openKeyStore()
+            if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
+            !blobFile.exists() && !File(blobFile.path + ".bak").exists() && !File(blobFile.path + ".new").exists()
+        }.getOrDefault(false)
+    }
+
     private fun clearLocked() {
         runCatching { atomicFile.delete() }
         deleteAliasQuietly()
