@@ -4,6 +4,7 @@ import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.CANONICAL_PROFILE_VERSION
 import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HomeColorMode
+import com.georgebuilds.tvhome.core.HomeFont
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.NewAppPosition
@@ -11,6 +12,8 @@ import com.georgebuilds.tvhome.core.NewAppVisibility
 import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.ProfileLabels
 import com.georgebuilds.tvhome.core.RailPosition
+import com.georgebuilds.tvhome.core.TileCornerRadius
+import com.georgebuilds.tvhome.core.TileShadow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -241,6 +244,15 @@ internal object LegacyV3StorageMigrator {
         val rawPlacement = optStringOrNull(src, "panelPlacement")?.takeIf { it in VALID_PANEL_PLACEMENTS }
         if (rawPlacement != null && (!fillDefaults || rawPlacement != "top")) {
             app.put("panelPlacement", rawPlacement)
+        }
+        // Older snapshots may omit styles. Keep any materialized choices without filling omissions.
+        optStringOrNull(src, "font")?.let(HomeFont::of)?.let { app.put("font", it.value) }
+        src.optJSONObject("tiles")?.let { oldTiles ->
+            val tiles = JSONObject()
+            optStringOrNull(oldTiles, "radius")?.let(TileCornerRadius::of)?.let { tiles.put("radius", it.value) }
+            optStringOrNull(oldTiles, "shadow")?.let(TileShadow::of)?.let { tiles.put("shadow", it.value) }
+            (oldTiles.opt("showLabels") as? Boolean)?.let { tiles.put("showLabels", it) }
+            if (tiles.length() > 0) app.put("tiles", tiles)
         }
         return app
     }

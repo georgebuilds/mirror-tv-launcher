@@ -350,8 +350,8 @@
       "group": "appearance",
       "merge": "Field merge",
       "editable": "TV / Phone / JSON",
-      "default": "\"system\"",
-      "summary": "Typography family applied to Home, Profile, and the Screen Rest clock: system (Android Roboto), atkinson (Atkinson Hyperlegible Next), inter (Inter), literata (Literata), or plex-mono (IBM Plex Mono). Bundled fonts use SIL OFL 1.1 with tabular numerals.",
+      "default": "Resolved theme",
+      "summary": "Typography family applied to Home, Profile, and the Screen Rest clock: system (Android Roboto), atkinson (Atkinson Hyperlegible Next), inter (Inter), literata (Literata), or plex-mono (IBM Plex Mono). Bundled fonts use SIL OFL 1.1 with tabular numerals. An omitted field follows the resolved theme. An explicit value remains set through theme changes.",
       "example": "\"font\": \"atkinson\""
     },
     "appearance.tiles": {
@@ -366,16 +366,16 @@
       "group": "appearance",
       "merge": "Field merge",
       "editable": "TV / Phone / JSON",
-      "default": "\"rounded\"",
-      "summary": "Concentric outer/inner corner radius token for tiles: sharp (0/0dp), subtle (4/2dp), rounded (8/5dp), soft (14/10dp), or large (20/15dp).",
+      "default": "Resolved theme",
+      "summary": "Concentric outer/inner corner radius token for tiles: sharp (0/0dp), subtle (4/2dp), rounded (8/5dp), soft (14/10dp), or large (20/15dp). An omitted field follows the resolved theme. An explicit value remains set through theme changes.",
       "example": "\"radius\": \"soft\""
     },
     "appearance.tiles.shadow": {
       "group": "appearance",
       "merge": "Field merge",
       "editable": "TV / Phone / JSON",
-      "default": "\"none\"",
-      "summary": "Hardware-accelerated GPU elevation shadow on tiles (rest/focused): none (0/0dp), subtle (2/6dp), medium (4/10dp), or deep (8/16dp), tinted on Android 9+.",
+      "default": "Resolved theme",
+      "summary": "Hardware-accelerated GPU elevation shadow on tiles (rest/focused): none (0/0dp), subtle (2/6dp), medium (4/10dp), or deep (8/16dp), tinted on Android 9+. An omitted field follows the resolved theme. An explicit value remains set through theme changes.",
       "example": "\"shadow\": \"subtle\""
     },
     "appearance.tiles.showLabels": {

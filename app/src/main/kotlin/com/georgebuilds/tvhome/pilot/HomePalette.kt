@@ -31,6 +31,7 @@ internal data class HomePalette(
     val success: Int,
     val warning: Int,
     val danger: Int,
+    val focusFill: Int = ring,
 ) {
     val surfaceElevated: Int get() = art
     val accent: Int get() = ring
@@ -65,6 +66,7 @@ internal data class HomePalette(
             tertiaryText = 0xFF8A93A8.toInt(),
             ring = 0xFF5B72A8.toInt(),
             accentDeep = 0xFF2C3E66.toInt(),
+            focusFill = 0xFF2C3E66.toInt(),
             accentText = 0xFFF2F4F8.toInt(),
             success = 0xFF5A8A6F.toInt(),
             warning = 0xFFB89055.toInt(),
@@ -99,6 +101,7 @@ internal data class HomePalette(
             tertiaryText = 0xFF9A8E7E.toInt(),
             ring = 0xFFC26241.toInt(),
             accentDeep = 0xFFA24E32.toInt(),
+            focusFill = 0xFFA24E32.toInt(),
             accentText = 0xFFFAF6EF.toInt(),
             success = 0xFF6F9A56.toInt(),
             warning = 0xFFC09244.toInt(),

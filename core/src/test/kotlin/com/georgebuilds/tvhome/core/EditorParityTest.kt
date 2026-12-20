@@ -122,9 +122,9 @@ class EditorParityTest {
 
     @Test
     fun tileStyleOptionsMatchTheSharedTable() {
-        val options = HomeFont.entries.map { listOf("font", it.value, it.label, "0", "0") } +
-            TileCornerRadius.entries.map { listOf("radius", it.value, it.label, it.outerDp.toString(), it.innerDp.toString()) } +
-            TileShadow.entries.map { listOf("shadow", it.value, it.label, it.restDp.toString(), it.focusDp.toString()) }
+        val options = HomeFont.entries.filter { it != HomeFont.THEME_DEFAULT }.map { listOf("font", it.value, it.label, "0", "0") } +
+            TileCornerRadius.entries.filter { it != TileCornerRadius.THEME_DEFAULT }.map { listOf("radius", it.value, it.label, it.outerDp.toString(), it.innerDp.toString()) } +
+            TileShadow.entries.filter { it != TileShadow.THEME_DEFAULT }.map { listOf("shadow", it.value, it.label, it.restDp.toString(), it.focusDp.toString()) }
         assertEquals(rows("tiles.tsv"), options)
     }
 

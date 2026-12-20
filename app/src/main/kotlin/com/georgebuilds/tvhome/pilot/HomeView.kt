@@ -216,7 +216,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
 
     private fun text(size: Float, bold: Boolean = false) = TextView(context).apply {
         textSize = size
-        HomeTypography.applyTo(this, currentAppearance.font, bold = bold)
+        HomeTypography.applyTo(this, currentAppearance.effectiveFont, bold = bold)
         gravity = Gravity.CENTER_VERTICAL
     }
 
@@ -388,7 +388,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         val hideGridLabel = !control && !compact && !showLabel
         val showSubtitle = !hideGridLabel && target != null && target.kind == TargetKind.TV_INPUT && target.hasCustomLabel
         val hasRailHint = control && !railHint.isNullOrEmpty()
-        val innerRadiusDp = if (control) 5 else currentAppearance.tiles.radius.innerDp
+        val innerRadiusDp = if (control) 5 else currentAppearance.effectiveCorners.innerDp
         val labelView = text(if (control) 16f else 18f, bold = true).apply {
             text = label
             maxLines = when {
@@ -603,19 +603,16 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     }
 
     private fun updateHintForFocus() {
-        if (currentPreview) {
-            hint.text = currentBaseMessage
-            hint.visibility = VISIBLE
-            return
-        }
         val focusedTile = tiles[focus]
         when {
-            currentIsTransientMessage -> {
-                hint.text = currentBaseMessage
+            (!currentIsTransientMessage || currentPreview) &&
+                focusedTile != null && focusedTile.labelHidden && focusedTile.displayLabel.isNotEmpty() -> {
+                val readout = context.getString(R.string.home_focused_tile_readout, focusedTile.displayLabel)
+                hint.text = if (currentPreview) "$readout · $currentBaseMessage" else readout
                 hint.visibility = VISIBLE
             }
-            focusedTile != null && focusedTile.labelHidden && focusedTile.displayLabel.isNotEmpty() -> {
-                hint.text = context.getString(R.string.home_focused_tile_readout, focusedTile.displayLabel)
+            currentPreview || currentIsTransientMessage -> {
+                hint.text = currentBaseMessage
                 hint.visibility = VISIBLE
             }
             currentHeader.showSubtitle -> {
@@ -630,8 +627,8 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     }
 
     private fun decorate() {
-        val tileRadius = currentAppearance.tiles.radius
-        val tileShadow = currentAppearance.tiles.shadow
+        val tileRadius = currentAppearance.effectiveCorners
+        val tileShadow = currentAppearance.effectiveShadow
         val isDark = currentAppearance.colorMode == HomeColorMode.DARK
         tiles.forEach { (index, tile) ->
             val selected = index == focus
@@ -653,20 +650,20 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             }
             tile.label.setTextColor(if (selected) palette.accentText else palette.text)
             if (tile.labelBox === tile.label) {
-                tile.label.setBackgroundColor(if (selected) palette.ring else tile.fill)
+                tile.label.setBackgroundColor(if (selected) palette.focusFill else tile.fill)
             } else {
-                tile.labelBox.background = if (selected) pillBackground(palette.ring, radiusDp = innerDp) else null
+                tile.labelBox.background = if (selected) pillBackground(palette.focusFill, radiusDp = innerDp) else null
             }
             tile.subtitle?.apply {
                 if (selected) {
                     textSize = 12f
-                    HomeTypography.applyTo(this, currentAppearance.font, bold = true)
+                    HomeTypography.applyTo(this, currentAppearance.effectiveFont, bold = true)
                     setTextColor(palette.text)
                     background = pillBackground(palette.surface, radiusDp = 4)
                     setPadding(dp(6), dp(1), dp(6), dp(1))
                 } else {
                     textSize = 13f
-                    HomeTypography.applyTo(this, currentAppearance.font, bold = false)
+                    HomeTypography.applyTo(this, currentAppearance.effectiveFont, bold = false)
                     setTextColor(palette.secondaryText)
                     background = null
                     setPadding(0, 0, 0, 0)
@@ -807,20 +804,15 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         val insetX = (screen.widthPixels * .05).toInt()
         val insetY = (screen.heightPixels * .05).toInt()
         setPadding(insetX, insetY, insetX, insetY)
-        setBackgroundColor(palette.background)
+        HomeBackdrop.applyTo(this, appearance, palette)
 
-        HomeTypography.applyTo(title, appearance.font, bold = true)
-        HomeTypography.applyTo(hint, appearance.font, bold = false)
-        HomeTypography.applyTo(sectionHeader, appearance.font, bold = true)
-        HomeTypography.applyTo(counter, appearance.font, bold = false, tabularNumerals = true)
+        HomeTypography.applyTo(title, appearance.effectiveFont, bold = true)
+        HomeTypography.applyTo(hint, appearance.effectiveFont, bold = false)
+        HomeTypography.applyTo(sectionHeader, appearance.effectiveFont, bold = true)
+        HomeTypography.applyTo(counter, appearance.effectiveFont, bold = false, tabularNumerals = true)
 
-        if (preview) {
-            title.text = context.getString(R.string.home_preview)
-            title.visibility = VISIBLE
-        } else {
-            title.text = header.title ?: context.getString(R.string.app_name)
-            title.visibility = if (header.showTitle) VISIBLE else GONE
-        }
+        title.text = header.title ?: context.getString(R.string.app_name)
+        title.visibility = if (header.showTitle) VISIBLE else GONE
         val totalPages = totalPagesOverride ?: ((apps.size + HomeNavigation.PAGE_SIZE - 1) / HomeNavigation.PAGE_SIZE)
         counter.text = when {
             apps.isEmpty() -> ""

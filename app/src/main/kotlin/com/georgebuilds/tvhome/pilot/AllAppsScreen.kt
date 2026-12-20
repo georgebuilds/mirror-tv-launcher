@@ -748,7 +748,7 @@ class AllAppsScreen : Activity() {
                 cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border)
             }
             binding.appInner.background = if (appSelected) {
-                cardDrawable(palette.ring, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 5)
+                cardDrawable(palette.focusFill, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 5)
             } else {
                 null
             }
@@ -805,7 +805,7 @@ class AllAppsScreen : Activity() {
                 cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border)
             }
             binding.pillView.background = when {
-                toggleSelected -> cardDrawable(palette.ring, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 5)
+                toggleSelected -> cardDrawable(palette.focusFill, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 5)
                 isHidden -> cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border, radius = 5)
                 else -> cardDrawable(palette.art, strokeWidth = 1, strokeColor = palette.success, radius = 5)
             }
@@ -824,7 +824,7 @@ class AllAppsScreen : Activity() {
                 cardDrawable(palette.surface, strokeWidth = 1, strokeColor = palette.border)
             }
             binding.infoButton.background = if (infoSelected) {
-                cardDrawable(palette.ring, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 5)
+                cardDrawable(palette.focusFill, strokeWidth = 0, strokeColor = Color.TRANSPARENT, radius = 5)
             } else {
                 cardDrawable(palette.art, strokeWidth = 1, strokeColor = palette.border, radius = 5)
             }

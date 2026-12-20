@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "appearance": {
+    "theme": "hearth",
+    "font": "system",
+    "tiles": {
+      "radius": "rounded",
+      "shadow": "none"
+    }
+  },
+  "devices": [
+    {
+      "id": "den",
+      "match": {
+        "tvName": "den"
+      },
+      "set": {
+        "appearance": {
+          "font": null,
+          "tiles": {
+            "radius": null,
+            "shadow": null
+          }
+        }
+      }
+    }
+  ]
+}

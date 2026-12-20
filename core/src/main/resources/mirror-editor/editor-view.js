@@ -41,7 +41,6 @@
     long: 'Use 32 characters or fewer (some emoji count as two).',
     char: 'This has a character the TV can\u2019t show. Some combined emoji aren\u2019t supported.',
     count: 'You can rename up to 256 items.',
-    roughPreview: 'Rough preview. The TV shows the real one before anything changes.',
     layoutNote: 'Grid is three across. List is one column.',
     railNote: 'The column with Device settings and All apps.',
     panelNote: 'Edit them in the profile file.',
@@ -1022,10 +1021,12 @@
     function lookSegments(field, title, note, style) {
       var current = Model.look(state.draft, field);
       var table = Model.NAMES[field] || Model.STYLE_NAMES[field];
-      return segments(field, title, note, Object.keys(table).map(function (value) {
+      var values = Object.keys(table);
+      if (field === 'font' || field === 'tileRadius' || field === 'tileShadow') values.unshift(Model.THEME_DEFAULT);
+      return segments(field, title, note, values.map(function (value) {
         return {
           value: value,
-          text: table[value],
+          text: Model.lookName(field, value),
           pressed: value === current,
           choose: function () { change(Model.setLook(state.draft, field, value), field + ':' + value); }
         };
@@ -1057,49 +1058,81 @@
       return (state.draft.panels || []).map(function (panel) { return panel.title; });
     }
 
-    function roughPreview() {
+    function lookPreview(palette) {
       var draft = state.draft;
       var titles = panelTitles();
       var inRail = titles.length > 0 && Model.look(draft, 'panelPlacement') === 'rail';
-      var radiusKey = Model.look(draft, 'tileRadius');
-      var shadowKey = Model.look(draft, 'tileShadow');
-      var labelsHidden = Model.look(draft, 'tileLabels') === 'hide';
-      var radPx = Math.round((Model.TILE_RADIUS_SPECS[radiusKey] || [8])[0] / 2);
-      var shd = Model.TILE_SHADOW_SPECS[shadowKey] || [0, 0];
+      var radius = Model.effectiveStyle(draft, 'tileRadius', palette);
+      var shadow = Model.effectiveStyle(draft, 'tileShadow', palette);
+      var radii = state.model.limits.tileRadii.find(function (style) { return style.value === radius; });
+      var elevation = state.model.limits.tileShadows.find(function (style) { return style.value === shadow; });
+      var home = draft.home || {};
+      var pages = Model.boards(draft, entries(), state.model.limits.pageSize);
+      var start = home.startFocus || '';
+      var startId = start && Model.resolveKeys(draft, entries()).canonical(start);
+      var board = pages.find(function (page) {
+        return (page.sectionId && start === 'section:' + page.sectionId) || page.items.some(function (item) { return item.entry.id === startId; });
+      }) || pages[0];
+      var focused = board && (board.items.find(function (item) { return item.entry.id === startId; }) || board.items[0]);
+      var section = board && (home.sections || []).find(function (item) { return item.id === board.sectionId; });
       var rail = el('div', { 'class': 'mini-rail' });
       PREVIEW_RAIL.forEach(function (title) { rail.append(el('b', { text: title })); });
       var apps = el('div', { 'class': 'mini-apps' });
+      if (board && (board.sectionId || home.sections)) {
+        apps.append(el('div', { 'class': 'mini-section', text: board.title }));
+      }
       if (titles.length) {
         var panels = el('div', { 'class': 'mini-panels' });
         titles.forEach(function (title) { panels.append(el('i', { text: title })); });
         (inRail ? rail : apps).append(panels);
       }
-      var tiles = el('div', { 'class': columns() === 1 ? 'mini-list' : 'mini-grid' });
-      var first = Model.boards(draft, entries(), state.model.limits.pageSize)[0];
-      (first ? first.items : []).forEach(function (item) {
-        var node = el('span', {
-          'class': 'mini-tile',
-          text: labelsHidden ? Model.initials(nameOf(item.entry)) : nameOf(item.entry)
-        });
-        node.style.borderRadius = radPx + 'px';
-        if (shd[0] > 0) node.style.boxShadow = '0 ' + Math.max(1, Math.round(shd[0] / 2)) + 'px ' + Math.max(2, Math.round(shd[1] / 2)) + 'px rgba(0,0,0,0.45)';
+      var list = columns() === 1;
+      var tiles = el('div', { 'class': list ? 'mini-list' : 'mini-grid' });
+      var readout = '';
+      (board ? board.items : []).forEach(function (item) {
+        var settings = Model.effectiveItem(draft, item.entry, entries());
+        var labels = settings.showLabel;
+        if (labels === null && section && section.showLabels !== undefined) labels = section.showLabels;
+        if (labels === null) labels = Model.look(draft, 'tileLabels') === 'show';
+        var isFocused = item === focused;
+        var name = nameOf(item.entry);
+        if (isFocused && !list && !labels) readout = name;
+        var node = el('div', { 'class': 'mini-tile' + (isFocused ? ' mini-focused' : '') },
+          el('span', { 'class': 'mini-art', 'aria-hidden': 'true', text: item.entry.badge || Model.initials(name) }),
+          (list || labels) && el('span', { 'class': 'mini-name', text: name })
+        );
+        var depth = isFocused ? elevation.focusDp : elevation.restDp;
+        if (depth) node.style.setProperty('--mini-shadow', '0 ' + depth / 2 + 'px ' + depth + 'px ' +
+          (palette.isDark && isFocused ? palette.ring + '44' : '#00000042'));
         tiles.append(node);
       });
       apps.append(tiles);
       var right = Model.look(draft, 'railPosition') === 'right';
-      return el('div', {
-        'class': 'mini' + (inRail ? ' wide-rail' : ''), role: 'img', 'aria-label': 'Rough preview of the first screen'
-      }, right ? apps : rail, right ? rail : apps);
+      var header = Model.headerOf(draft);
+      var subtitle = readout || (header.showSubtitle && header.subtitle);
+      var preview = el('div', {
+        'class': 'mini' + (inRail ? ' wide-rail' : ''), role: 'img', 'aria-label': 'Draft Home preview'
+      },
+        header.showTitle && el('strong', { 'class': 'mini-title', text: header.title || 'Mirror' }),
+        subtitle && el('div', { 'class': 'mini-subtitle', text: subtitle }),
+        el('div', { 'class': 'mini-body' }, right ? apps : rail, right ? rail : apps));
+      preview.style.background = palette.backdrop + ', ' + palette.bg;
+      preview.style.setProperty('--mini-outer', radii.outerDp / 2 + 'px');
+      preview.style.setProperty('--mini-inner', radii.innerDp / 2 + 'px');
+      if (focused) preview.setAttribute('aria-label', 'Draft Home preview. Focused on ' + nameOf(focused.entry));
+      return preview;
     }
 
     function renderLook() {
       var titles = panelTitles();
+      var palette = paletteFor(Model.look(state.draft, 'theme'));
+      var font = Model.lookName('font', Model.effectiveStyle(state.draft, 'font', palette));
       var controls = el('div', {},
         themeSwatches(),
         lookSegments('colorMode', 'Mode'),
         lookSegments('layout', 'Layout', TEXT.layoutNote),
         lookSegments('railPosition', 'Rail side', TEXT.railNote),
-        lookSegments('font', 'Font', null, 'seg wrap3'),
+        lookSegments('font', 'Font', null, 'seg pairs'),
         lookSegments('tileRadius', 'Tile corners', null, 'seg wrap3'),
         lookSegments('tileShadow', 'Tile shadow', null, 'seg pairs'),
         lookSegments('tileLabels', 'Tile labels'));
@@ -1112,7 +1145,7 @@
           el('p', { 'class': 'hint', text: TEXT.panelNote }));
       }
       main.append(el('div', { 'class': 'look' },
-        el('div', {}, roughPreview(), el('p', { 'class': 'hint', text: TEXT.roughPreview })),
+        el('div', {}, lookPreview(palette), el('p', { 'class': 'hint', text: font + ' on TV. See on Home shows the packaged face and any active schedule.' })),
         controls));
     }
 

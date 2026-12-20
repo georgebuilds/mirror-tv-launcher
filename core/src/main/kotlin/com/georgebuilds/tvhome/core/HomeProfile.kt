@@ -8,6 +8,21 @@ enum class HomeTheme(val value: String, val label: String) {
     GLADE("glade", "Glade"),
     FILAMENT("filament", "Filament");
 
+    val defaultFont: HomeFont get() = when (this) {
+        LUMEN, FILAMENT -> HomeFont.INTER
+        HEARTH -> HomeFont.LITERATA
+        GLADE -> HomeFont.ATKINSON
+    }
+
+    val defaultCorners: TileCornerRadius get() = when (this) {
+        LUMEN -> TileCornerRadius.ROUNDED
+        HEARTH -> TileCornerRadius.SOFT
+        GLADE -> TileCornerRadius.LARGE
+        FILAMENT -> TileCornerRadius.SHARP
+    }
+
+    val defaultShadow: TileShadow get() = if (this == HEARTH) TileShadow.SUBTLE else TileShadow.NONE
+
     fun step(delta: Int): HomeTheme = entries[Math.floorMod(ordinal + delta, entries.size)]
 }
 
@@ -49,10 +64,17 @@ data class HomeAppearance(
     val layout: HomeLayout = HomeLayout.GRID,
     val railPosition: RailPosition = RailPosition.LEFT,
     val panelPlacement: PanelPlacement = PanelPlacement.TOP,
-    val font: HomeFont = HomeFont.SYSTEM,
+    val font: HomeFont = HomeFont.THEME_DEFAULT,
     val tiles: TileAppearance = TileAppearance.DEFAULT,
 ) {
     val isDefault: Boolean get() = this == DEFAULT
+
+    // Resolve only for rendering, after device, local and schedule precedence.
+    val effectiveFont: HomeFont get() = if (font == HomeFont.THEME_DEFAULT) theme.defaultFont else font
+    val effectiveCorners: TileCornerRadius get() =
+        if (tiles.radius == TileCornerRadius.THEME_DEFAULT) theme.defaultCorners else tiles.radius
+    val effectiveShadow: TileShadow get() =
+        if (tiles.shadow == TileShadow.THEME_DEFAULT) theme.defaultShadow else tiles.shadow
 
     companion object {
         val DEFAULT = HomeAppearance()
