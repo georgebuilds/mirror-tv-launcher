@@ -1098,7 +1098,7 @@
         var name = nameOf(item.entry);
         if (isFocused && !list && !labels) readout = name;
         var node = el('div', { 'class': 'mini-tile' + (isFocused ? ' mini-focused' : '') },
-          el('span', { 'class': 'mini-art', 'aria-hidden': 'true', text: item.entry.badge || Model.initials(name) }),
+          el('span', { 'class': 'mini-art', 'aria-hidden': 'true', text: item.entry.badge || Model.initials(item.entry.tvName) }),
           (list || labels) && el('span', { 'class': 'mini-name', text: name })
         );
         var depth = isFocused ? elevation.focusDp : elevation.restDp;

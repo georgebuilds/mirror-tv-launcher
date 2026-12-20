@@ -654,6 +654,12 @@ pre code {
   text-overflow: ellipsis;
 }
 
+.tv-tile.focused .tv-tile-label {
+  color: var(--tv-accent-text);
+  background: var(--tv-focus-fill, var(--tv-ring));
+  border-radius: var(--tv-radius-inner);
+}
+
 .tv-grid.is-list .tv-tile-label {
   padding: 0;
   font-size: 12px;

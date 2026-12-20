@@ -37,6 +37,7 @@ import com.georgebuilds.tvhome.pilot.JourneyTestSupport.openProfileFromHome
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.resetAppState
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.seekHomeComponent
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.seekProfileRowById
+import com.georgebuilds.tvhome.pilot.JourneyTestSupport.shell
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.store
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.surface
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitOnUi
@@ -137,6 +138,47 @@ class ThemeAppearanceJourneyTest {
         JourneyTestSupport.undoFromProfileToHome(menu, live)
         profile = null
         assertEquals(base.appearance, LayoutStore(context).active().appearance)
+    }
+
+    @Test fun enlargedTextKeepsTheFocusedNameInGridAndList() {
+        val originalScale = shell("settings get system font_scale")
+        try {
+            shell("settings put system font_scale 1.3")
+            waitOnUi("The TV applied its font scale") { context.resources.configuration.fontScale > 1f }
+            val appearance = HomeAppearance(
+                theme = HomeTheme.HEARTH,
+                colorMode = HomeColorMode.LIGHT,
+                railPosition = RailPosition.RIGHT,
+                tiles = TileAppearance(showLabels = false),
+            )
+            val fixture = fixture(appearance)
+            assertEquals(LayoutStore.Result.SAVED, store.applyDocument(store.active(), FleetDocument(base = fixture)))
+            val grid = openFreshHome().also { home = it }
+            seekHomeComponent(grid, ID_A)
+            waitOnUi("Hidden Grid labels have a focused name readout at the larger font scale") {
+                grid.resources.configuration.fontScale > 1f &&
+                    collectVisibleTexts(grid.surface).any { it.contains(LONG_LABEL) } &&
+                    LABEL_B !in collectVisibleTexts(grid.surface)
+            }
+            capture("hearth-light-grid-hidden-large-text")
+
+            val listAppearance = appearance.copy(layout = HomeLayout.LIST)
+            assertEquals(LayoutStore.Result.SAVED, store.applyDocument(
+                store.active(), FleetDocument(base = fixture.copy(appearance = listAppearance)),
+            ))
+            val list = openFreshHome(grid).also { home = it }
+            seekHomeComponent(list, ID_A)
+            assertTile(list.surface, listAppearance, LONG_LABEL)
+            waitOnUi("List shows the unfocused app name even with Grid labels hidden") {
+                LABEL_B in collectVisibleTexts(list.surface)
+            }
+            capture("hearth-light-list-right-large-text")
+        } finally {
+            finishSafely(home)
+            home = null
+            if (originalScale.toFloatOrNull() == null) shell("settings delete system font_scale")
+            else shell("settings put system font_scale $originalScale")
+        }
     }
 
     @Test fun oldCompleteProfilesAdoptDefaultsButKeepExplicitFormerDefaults() {

@@ -16,7 +16,6 @@ import android.widget.TextView
 import com.georgebuilds.tvhome.core.HomeAppearance
 import com.georgebuilds.tvhome.core.HomeColorMode
 import com.georgebuilds.tvhome.core.HomeEmptyState
-import com.georgebuilds.tvhome.core.HomeFont
 import com.georgebuilds.tvhome.core.HomeHeader
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeNavigation
@@ -27,7 +26,6 @@ import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.RailPosition
 import com.georgebuilds.tvhome.core.ThumbnailFit
 import com.georgebuilds.tvhome.core.ThumbnailSpec
-import com.georgebuilds.tvhome.core.TileAppearance
 import java.util.function.IntConsumer
 
 /** One TV surface for Home and the read-only profile preview. */
@@ -612,7 +610,11 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 hint.visibility = VISIBLE
             }
             currentPreview || currentIsTransientMessage -> {
-                hint.text = currentBaseMessage
+                hint.text = if (currentPreview && currentHeader.showSubtitle && currentHeader.subtitle != null) {
+                    "${currentHeader.subtitle} · $currentBaseMessage"
+                } else {
+                    currentBaseMessage
+                }
                 hint.visibility = VISIBLE
             }
             currentHeader.showSubtitle -> {
