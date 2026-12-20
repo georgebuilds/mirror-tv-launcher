@@ -417,7 +417,7 @@ class LayoutProfileRegressionTest {
         val first = target(a, "First App")
         val second = target(b, "Second App")
         val base = HomeProfile(order = listOf(a, b))
-        val ambientOnlyText = ProfileScreen.Proposal(base, timedClockOnly, listOf(first, second), listOf(first, second), emptyList()).description(0)
+        val ambientOnlyText = profileReviewText(base, timedClockOnly, listOf(first, second), listOf(first, second), emptyList()).description(0)
         assertTrue(ambientOnlyText, ambientOnlyText.contains("• Screen rest: Off -> 15 min (Clock only)"))
         assertTrue(
             ambientOnlyText,
@@ -426,7 +426,7 @@ class LayoutProfileRegressionTest {
             ),
         )
 
-        val resetToDefaultText = ProfileScreen.Proposal(timedClockOnly, base, listOf(first, second), listOf(first, second), emptyList()).description(0)
+        val resetToDefaultText = profileReviewText(timedClockOnly, base, listOf(first, second), listOf(first, second), emptyList()).description(0)
         assertTrue(resetToDefaultText, resetToDefaultText.contains("• Screen rest: 15 min (Clock only) -> Off"))
 
         // saveAmbient: optimistic concurrency, SessionUndo collapsing, revision rotation + cache invalidation.
@@ -632,7 +632,7 @@ class LayoutProfileRegressionTest {
             fun preview(sent: HomeProfile): String {
                 val imported = LayoutProfile.read(ByteArrayInputStream(LayoutProfile.encode(sent)))
                 val proposed = imported.propose(stored, installed)
-                return ProfileScreen.Proposal(stored, proposed, targets, targets, emptyList()).description(0)
+                return profileReviewText(stored, proposed, targets, targets, emptyList()).description(0)
             }
             val base = stored.copy(order = stored.effectiveOrder(installed))
 
@@ -664,7 +664,7 @@ class LayoutProfileRegressionTest {
         // Single-field diff
         val gladeProfile = HomeProfile(order = listOf(a, b), appearance = HomeAppearance(HomeTheme.GLADE, HomeColorMode.DARK))
         val lumenProfile = gladeProfile.copy(appearance = gladeProfile.appearance.copy(theme = HomeTheme.LUMEN))
-        val singleDiff = ProfileScreen.Proposal(gladeProfile, lumenProfile, listOf(first, second), listOf(first, second), emptyList()).description(0)
+        val singleDiff = profileReviewText(gladeProfile, lumenProfile, listOf(first, second), listOf(first, second), emptyList()).description(0)
         assertTrue(singleDiff, singleDiff.contains("Changes from current TV layout:"))
         assertTrue(singleDiff, singleDiff.contains("• Theme: Glade -> Lumen"))
         assertTrue(
@@ -681,7 +681,7 @@ class LayoutProfileRegressionTest {
             order = listOf(b, a, "com.example.absent/com.example.absent.Entry"),
             appearance = HomeAppearance(HomeTheme.HEARTH, HomeColorMode.LIGHT, HomeLayout.LIST, RailPosition.RIGHT, PanelPlacement.RAIL),
         )
-        val multiDiff = ProfileScreen.Proposal(
+        val multiDiff = profileReviewText(
             multiBefore, multiAfter, listOf(first, second), listOf(second, first), listOf("com.example.absent/com.example.absent.Entry"),
         ).description(0)
         assertTrue(multiDiff, multiDiff.contains("• Theme: Lumen -> Hearth"))
@@ -694,12 +694,12 @@ class LayoutProfileRegressionTest {
         assertTrue(multiDiff, multiDiff.contains("Unavailable:"))
 
         // Identical profile
-        val identical = ProfileScreen.Proposal(lumenProfile, lumenProfile, listOf(first, second), listOf(first, second), emptyList()).description(0)
+        val identical = profileReviewText(lumenProfile, lumenProfile, listOf(first, second), listOf(first, second), emptyList()).description(0)
         assertTrue(identical, identical.contains("This file matches the current TV layout."))
         assertFalse(identical, identical.contains("Changes from current TV layout:"))
 
         // Added, updated, unchanged, and removed panels
-        val addedPanel = ProfileScreen.Proposal(
+        val addedPanel = profileReviewText(
             lumenProfile,
             lumenProfile.copy(panels = listOf(agenda)),
             listOf(first, second),
@@ -709,7 +709,7 @@ class LayoutProfileRegressionTest {
         assertTrue(addedPanel, addedPanel.contains("• Office agenda · agenda · GET every 30s (added)"))
         assertTrue(addedPanel, addedPanel.contains("http://192.168.50.20:8080/agenda.json"))
 
-        val updatedAndRemoved = ProfileScreen.Proposal(
+        val updatedAndRemoved = profileReviewText(
             lumenProfile.copy(panels = listOf(agenda, status)),
             lumenProfile.copy(panels = listOf(agendaV2)),
             listOf(first, second),
@@ -721,7 +721,7 @@ class LayoutProfileRegressionTest {
         assertTrue(updatedAndRemoved, updatedAndRemoved.contains("• Office status · chips · GET every 60s (removed)"))
         assertTrue(updatedAndRemoved, updatedAndRemoved.contains("http://192.168.50.20:8080/chips.json"))
 
-        val removedAll = ProfileScreen.Proposal(
+        val removedAll = profileReviewText(
             lumenProfile.copy(panels = listOf(agenda)),
             lumenProfile,
             listOf(first, second),
@@ -739,19 +739,14 @@ class LayoutProfileRegressionTest {
         val installedThree = listOf(first, second, third)
         val hiddenBefore = HomeProfile(order = listOf(a, b, c), hidden = setOf(a, missingOld))
         val hiddenAfter = HomeProfile(order = listOf(a, b, c), hidden = setOf(b, c, missingNew))
-        val hiddenOnly = ProfileScreen.Proposal(
+        val hiddenOnly = profileReviewText(
             current = hiddenBefore,
             proposed = hiddenAfter,
             before = listOf(second, third),
             after = listOf(first),
             unavailable = emptyList(),
             installed = installedThree,
-            hiddenDiff = HiddenAppsDiff.compute(
-                currentHidden = hiddenBefore.hidden,
-                proposedHidden = hiddenAfter.hidden,
-                installedIds = setOf(a, b, c),
-                importedHiddenOrder = listOf(c, b, missingNew),
-            ),
+            hiddenOrder = listOf(c, b, missingNew),
         )
         val hiddenOnlyText = hiddenOnly.description(0)
         assertTrue(hiddenOnlyText, hiddenOnlyText.contains("• Hidden apps: 2 -> 3"))
@@ -772,7 +767,7 @@ class LayoutProfileRegressionTest {
         // Identical profile with hidden apps in different JSON array order
         val sameHiddenA = HomeProfile(order = listOf(a, b), hidden = linkedSetOf(a, b))
         val sameHiddenB = HomeProfile(order = listOf(a, b), hidden = linkedSetOf(b, a))
-        val identicalHidden = ProfileScreen.Proposal(
+        val identicalHidden = profileReviewText(
             current = sameHiddenA,
             proposed = sameHiddenB,
             before = emptyList(),
@@ -784,7 +779,7 @@ class LayoutProfileRegressionTest {
         assertTrue(identicalHidden, identicalHidden.contains("All 2 installed apps will be hidden from Home."))
 
         // Reset diff from hidden state
-        val resetProposal = ProfileScreen.Proposal(
+        val resetProposal = profileReviewText(
             current = HomeProfile(order = listOf(a, b), appearance = daylight, hidden = setOf(a)),
             proposed = HomeProfile(),
             before = listOf(second),
@@ -796,12 +791,6 @@ class LayoutProfileRegressionTest {
         assertTrue(resetProposal, resetProposal.contains("  Show on Home: First App"))
         assertTrue(resetProposal, resetProposal.contains("1. First App  (was hidden)"))
 
-        // Proposal.matches detects unavailableHidden changes
-        val withDifferentMissing = hiddenOnly.copy(
-            hiddenDiff = hiddenOnly.hiddenDiff.copy(unavailableHidden = listOf("com.vendor/com.vendor.Other")),
-        )
-        assertFalse(hiddenOnly.matches(withDifferentMissing))
-
         // Shown-only diff: promote installed standard app + unavailable standard app, and stop showing old ones
         val stdKey = "com.tailscale.ipn/com.tailscale.ipn.MainActivity"
         val stdApp = target(stdKey, "Tailscale", kind = AppKind.STANDARD)
@@ -809,19 +798,14 @@ class LayoutProfileRegressionTest {
         val stdMissingNew = "org.fdroid.fdroid/org.fdroid.fdroid.MainActivity"
         val shownBefore = HomeProfile(order = listOf(a, b, stdKey), shown = setOf(stdMissingOld))
         val shownAfter = HomeProfile(order = listOf(a, b, stdKey), shown = setOf(stdKey, stdMissingNew))
-        val shownProposal = ProfileScreen.Proposal(
+        val shownProposal = profileReviewText(
             current = shownBefore,
             proposed = shownAfter,
             before = listOf(first, second),
             after = listOf(first, second, stdApp),
             unavailable = emptyList(),
             installed = listOf(first, second, stdApp),
-            shownDiff = ShownAppsDiff.compute(
-                currentShown = shownBefore.shown,
-                proposedShown = shownAfter.shown,
-                installedIds = setOf(a, b, stdKey),
-                importedShownOrder = listOf(stdKey, stdMissingNew),
-            ),
+            shownOrder = listOf(stdKey, stdMissingNew),
         )
         val shownText = shownProposal.description(0)
         assertTrue(shownText, shownText.contains("• Shown apps: 1 -> 2"))
@@ -832,7 +816,7 @@ class LayoutProfileRegressionTest {
         assertTrue(shownText, shownText.contains("Unavailable shown:\n$stdMissingNew"))
 
         // Unchanged non-empty shown appears in Unchanged line when another field changes
-        val unchangedShown = ProfileScreen.Proposal(
+        val unchangedShown = profileReviewText(
             current = HomeProfile(order = listOf(a, stdKey), shown = setOf(stdKey)),
             proposed = HomeProfile(order = listOf(a, stdKey), appearance = HomeAppearance(HomeTheme.HEARTH), shown = setOf(stdKey)),
             before = listOf(first, stdApp),
@@ -843,7 +827,7 @@ class LayoutProfileRegressionTest {
         assertTrue(unchangedShown, unchangedShown.contains("Shown apps (1)"))
 
         // Removing an installed promoted standard app reports Hide on Home
-        val unpromoteText = ProfileScreen.Proposal(
+        val unpromoteText = profileReviewText(
             current = HomeProfile(order = listOf(a, stdKey), shown = setOf(stdKey)),
             proposed = HomeProfile(order = listOf(a, stdKey)),
             before = listOf(first, stdApp),
@@ -853,12 +837,6 @@ class LayoutProfileRegressionTest {
         ).description(0)
         assertTrue(unpromoteText, unpromoteText.contains("• Shown apps: 1 -> 0"))
         assertTrue(unpromoteText, unpromoteText.contains("  Hide on Home: Tailscale"))
-
-        // Proposal.matches detects unavailableShown changes
-        val withDifferentMissingShown = shownProposal.copy(
-            shownDiff = shownProposal.shownDiff.copy(unavailableShown = listOf("org.other/org.other.Main")),
-        )
-        assertFalse(shownProposal.matches(withDifferentMissingShown))
     }
 
     @Test fun shownSchemaValidationRoundTripAndSaveVisibilityWorkEndToEnd() = withStore { store, _, _ ->
@@ -1881,14 +1859,13 @@ class LayoutProfileRegressionTest {
         // Fleet review header renders provenance lines cleanly in Proposal.description().
         val nextDoc = fleetDoc.copy(meta = fleetDoc.meta?.copy(revision = "2026-12-18.2"))
         val header = FleetProfile.reviewHeader(fleetDoc, nextDoc, DeviceIdentity("office", "lushan"))
-        val proposalText = ProfileScreen.Proposal(
+        val proposalText = profileReviewText(
             current = HomeProfile(),
             proposed = FleetProfile.resolve(nextDoc, DeviceIdentity("office", "lushan")),
             before = emptyList(),
             after = emptyList(),
             unavailable = emptyList(),
             fleetHeader = header,
-            proposedDocument = nextDoc,
         ).description(0)
         assertTrue(proposalText, proposalText.contains("Profile: fernandez-household, revision 2026-12-18.1 -> 2026-12-18.2"))
         assertTrue(proposalText, proposalText.contains("This TV: office (matched by name and codename)"))
@@ -1917,7 +1894,7 @@ class LayoutProfileRegressionTest {
             ),
         )
         val keys = proposed.resolvedKeys(installed)
-        val reviewText = ProfileScreen.Proposal(
+        val reviewText = profileReviewText(
             current = current,
             proposed = proposed,
             before = listOf(first, second, netflixApp),
@@ -1936,7 +1913,7 @@ class LayoutProfileRegressionTest {
         assertTrue(reviewText, reviewText.contains("  pkg:example.tv -> $a (exact key takes precedence)"))
 
         // Reversing tv: hide -> show reports adds count and marks promoted TV apps as (new app).
-        val reverseText = ProfileScreen.Proposal(
+        val reverseText = profileReviewText(
             current = proposed,
             proposed = current,
             before = listOf(stdApp, netflixApp),
@@ -1949,7 +1926,7 @@ class LayoutProfileRegressionTest {
         assertTrue(reverseText, reverseText.contains("1. First App  (new app)"))
 
         // Unchanged non-default newApps appears in Unchanged line when another field changes.
-        val themeOnlyOnV4 = ProfileScreen.Proposal(
+        val themeOnlyOnV4 = profileReviewText(
             current = proposed,
             proposed = proposed.copy(appearance = HomeAppearance(HomeTheme.HEARTH)),
             before = listOf(stdApp, netflixApp),
@@ -1961,7 +1938,7 @@ class LayoutProfileRegressionTest {
         assertTrue(themeOnlyOnV4, themeOnlyOnV4.contains("New apps (TV hide, standard show, start)"))
 
         // TvNameChange unchanged summary message replaces generic file-match copy.
-        val tvNameUnchanged = ProfileScreen.Proposal(
+        val tvNameUnchanged = profileReviewText(
             current = current,
             proposed = current,
             before = listOf(first, second, netflixApp),

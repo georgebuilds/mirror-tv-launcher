@@ -2,6 +2,7 @@ package com.georgebuilds.tvhome.pilot
 
 import com.georgebuilds.tvhome.core.HomePageLayout
 import com.georgebuilds.tvhome.core.HomeProfile
+import com.georgebuilds.tvhome.core.ProfileReviewOrder
 import com.georgebuilds.tvhome.core.HomeSection
 import com.georgebuilds.tvhome.core.HomeSections
 import com.georgebuilds.tvhome.core.ItemConfig
@@ -125,8 +126,8 @@ class HomeMoveStepTest {
                 HomeSection("games", "Games", listOf("input:hdmi/1")),
             ),
         )
-        assertEquals(listOf("pkg:com.a", "pkg:com.missing", "input:hdmi/1"), orderedTargetsOf(sectioned))
-        assertEquals(listOf("pkg:com.z"), orderedTargetsOf(HomeProfile(order = listOf("pkg:com.z"))))
+        assertEquals(listOf("pkg:com.a", "pkg:com.missing", "input:hdmi/1"), ProfileReviewOrder.effective(sectioned).targets)
+        assertEquals(listOf("pkg:com.z"), ProfileReviewOrder.effective(HomeProfile(order = listOf("pkg:com.z"))).targets)
 
         assertFalse(HomeProfile().usesLocalNetwork())
         assertFalse(

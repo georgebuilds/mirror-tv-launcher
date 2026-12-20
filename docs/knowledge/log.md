@@ -1,5 +1,9 @@
 # Activity log
 
+## 2026-12-20
+
+- Moved profile proposal and comparison logic into the Kotlin core. [Layout review](layout-profile.md) and the phone's [Profile Sync connection test](profile-sync.md) share comparison data while preserving their input order and override rules. Added JVM coverage for profile and catalog differences, preview freshness, and local and remote proposals, plus an Android TV check of the live phone test route.
+
 ## 2026-12-19
 
 - Fixed **Edit on your phone** flattening a fleet TV's profile: a send from the editor (marked with an `X-Mirror-Editor: 1` header, so file and `curl` uploads are never treated as phone edits) without fleet fields is now diffed against this TV's resolved profile (`FleetProfile.phoneEditPatch`, which keeps the stored order unless the phone moved something) and stored like a couch edit (`LayoutStore.applyPatch`), so `$schema`, `meta` and other TVs' overlays survive and, with Profile Sync on, `active.document` stays the synced file while the edit becomes a device-local override. Fleet files and file or `curl` uploads still replace the profile, and a draft kept after cancelling review keeps the whole document the phone sent. Added `:core` JVM and instrumentation cases in [offline layout profiles](layout-profile.md) and [fleet profiles](fleet-profile.md).

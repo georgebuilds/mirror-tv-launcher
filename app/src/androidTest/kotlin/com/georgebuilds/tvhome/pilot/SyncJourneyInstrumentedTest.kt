@@ -53,7 +53,7 @@ class SyncJourneyInstrumentedTest {
     private var profile: ProfileScreen? = null
     private var server: LoopbackSyncFeedServer? = null
 
-    private class LoopbackSyncFeedServer : AutoCloseable {
+    internal class LoopbackSyncFeedServer : AutoCloseable {
         private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val running = AtomicBoolean(true)
         val body = AtomicReference("{}")

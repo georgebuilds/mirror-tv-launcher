@@ -266,7 +266,7 @@ class TvInputsRegressionTest {
                 absentInputKey to ItemConfig(label = "Retro"),
             ),
         )
-        val proposal = ProfileScreen.Proposal(
+        val proposal = profileReviewText(
             current = current,
             proposed = proposed,
             before = listOf(appTarget, hdmi1Default, tunerDefault.copy(label = "Old Tuner")),
@@ -287,7 +287,7 @@ class TvInputsRegressionTest {
         assertTrue(text, text.contains("Unavailable labels:\n$absentInputKey -> Retro"))
 
         // Unchanged custom labels shown only when non-empty
-        val sameLabelsProposal = ProfileScreen.Proposal(
+        val sameLabelsProposal = profileReviewText(
             current = proposed,
             proposed = proposed.copy(appearance = proposed.appearance.copy(theme = HomeTheme.HEARTH)),
             before = listOf(hdmi1Ps5, tunerAntenna, appTarget),
@@ -297,11 +297,6 @@ class TvInputsRegressionTest {
         )
         assertTrue(sameLabelsProposal.description(0).contains("Custom labels (3)"))
 
-        // matches() catches unavailable label changes
-        val changedUnavailable = proposal.copy(
-            labelsDiff = proposal.labelsDiff.copy(unavailableLabels = listOf("input:com.oem/.Other/HW1")),
-        )
-        assertFalse(proposal.matches(changedUnavailable))
     }
 
     @Test fun liveInputCallbackUpdatesForegroundHomeAndClampsFocusOnRemoval() {
