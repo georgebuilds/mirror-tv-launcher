@@ -2,6 +2,8 @@
 
 ## 2026-12-21
 
+- Moved [strict LAN panel declarations](layout-profile.md#lan-panels) into the Kotlin core for complete profiles and device overlays. Panel feeds share the existing field and text rules through the same Android cursor. Added JVM coverage for declaration order, numeric typing, limits, and validation precedence.
+
 - Moved [strict Home layout and item customization decoding](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) into the Kotlin core for complete profiles and device overlays. Added JVM coverage for ordered targets, section validation, header and item resets, thumbnail rules, limits, and diagnostic order.
 
 - Moved [strict appearance and schedule decoding](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) into the Kotlin core for complete profiles and device overlays. Added JVM cases for style resets, weekday and time validation, overlapping windows, and validation order. The Android TV schedule transition test starts from a profile decoded by the strict reader.
