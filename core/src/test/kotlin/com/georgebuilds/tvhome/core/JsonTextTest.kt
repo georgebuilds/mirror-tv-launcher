@@ -42,4 +42,26 @@ class JsonTextTest {
     fun rejectsAValueItCannotEncode() {
         assertFailsWith<IllegalArgumentException> { JsonText.encode(1.5) }
     }
+
+    @Test
+    fun keepsProfileIndentationAndEscapesIncludingSlashes() {
+        val values = mapOf(
+            "values" to listOf("\"\\/\b\t\n\u000c\r\u0000é📺", null, emptyMap<String, Any>(), emptyList<Any>()),
+            "after" to false,
+        )
+        assertEquals(
+            """
+                {
+                  "values": [
+                    "\"\\\/\b\t\n\f\r\u0000é📺",
+                    null,
+                    {},
+                    []
+                  ],
+                  "after": false
+                }
+            """.trimIndent(),
+            JsonText.encodeProfile(values),
+        )
+    }
 }

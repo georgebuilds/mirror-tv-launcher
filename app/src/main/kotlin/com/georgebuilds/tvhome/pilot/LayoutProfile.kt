@@ -23,6 +23,7 @@ import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.ItemConfig
 import com.georgebuilds.tvhome.core.ItemPatch
+import com.georgebuilds.tvhome.core.LayoutProfileJson
 import com.georgebuilds.tvhome.core.NewAppPosition
 import com.georgebuilds.tvhome.core.NewAppVisibility
 import com.georgebuilds.tvhome.core.NewAppsPolicy
@@ -88,245 +89,25 @@ internal object LayoutProfile {
     private fun resolveShadow(value: String): TileShadow =
         TileShadow.of(value) ?: throw IllegalArgumentException("Unknown tile shadow.")
 
-    // ---- Serialization (canonical unified v1) ----
-
-    private fun newAppsJson(policy: NewAppsPolicy): JSONObject = JSONObject()
-        .put("tv", policy.tv.value)
-        .put("standard", policy.standard.value)
-        .put("position", policy.position.value)
-
-    private fun screenRestJson(rest: AmbientConfig): JSONObject = JSONObject()
-        .put("idleMinutes", rest.idleMinutes)
-        .put("showClock", rest.showClock)
-        .put("showPanels", rest.showPanels)
-
-    private fun screenRestPatchJson(patch: ScreenRestPatch): JSONObject = JSONObject().apply {
-        patch.idleMinutes?.let { put("idleMinutes", it) }
-        patch.showClock?.let { put("showClock", it) }
-        patch.showPanels?.let { put("showPanels", it) }
+    // The slot envelope uses platform JSON objects. Map entries retain explicit reset nulls.
+    private fun Map<*, *>.toJsonObject(): JSONObject = JSONObject().also { obj ->
+        for ((key, value) in this) obj.put(key as String, jsonValue(value))
     }
 
-    private fun headerJson(header: HomeHeader): JSONObject = JSONObject().apply {
-        header.title?.let { put("title", it) }
-        if (!header.showTitle) put("showTitle", false)
-        header.subtitle?.let { put("subtitle", it) }
-        if (!header.showSubtitle) put("showSubtitle", false)
+    private fun jsonValue(value: Any?): Any = when (value) {
+        null -> JSONObject.NULL
+        is Map<*, *> -> value.toJsonObject()
+        is List<*> -> JSONArray().also { arr -> value.forEach { arr.put(jsonValue(it)) } }
+        else -> value
     }
 
-    private fun headerPatchJson(patch: HomeHeaderPatch): JSONObject = JSONObject().apply {
-        when (val t = patch.title) {
-            FieldPatch.Inherit -> Unit
-            FieldPatch.Clear -> put("title", JSONObject.NULL)
-            is FieldPatch.Set -> put("title", t.value)
-        }
-        patch.showTitle?.let { put("showTitle", it) }
-        when (val s = patch.subtitle) {
-            FieldPatch.Inherit -> Unit
-            FieldPatch.Clear -> put("subtitle", JSONObject.NULL)
-            is FieldPatch.Set -> put("subtitle", s.value)
-        }
-        patch.showSubtitle?.let { put("showSubtitle", it) }
-    }
+    fun patchDocument(patch: ProfilePatch): JSONObject = LayoutProfileJson.patchDocument(patch).toJsonObject()
 
-    private fun sectionJson(section: HomeSection): JSONObject = JSONObject()
-        .put("id", section.id)
-        .put("title", section.title)
-        .apply { section.showLabels?.let { put("showLabels", it) } }
-        .put("items", JSONArray(section.items))
-
-    private fun thumbnailJsonValue(spec: ThumbnailSpec): Any = if (spec.isShorthand) {
-        spec.source
-    } else {
-        JSONObject()
-            .put("source", spec.source)
-            .put("fit", spec.fit.value)
-            .apply { spec.background?.let { put("background", it) } }
-    }
-
-    private fun itemConfigJson(cfg: ItemConfig): JSONObject = JSONObject().apply {
-        cfg.label?.let { put("label", it) }
-        cfg.thumbnail?.let { put("thumbnail", thumbnailJsonValue(it)) }
-        cfg.showLabel?.let { put("showLabel", it) }
-    }
-
-    private fun itemsJson(items: Map<String, ItemConfig>): JSONObject {
-        val map = JSONObject()
-        for ((key, value) in items.toSortedMap()) {
-            if (!value.isEmpty) map.put(key, itemConfigJson(value))
-        }
-        return map
-    }
-
-    private fun itemPatchJsonValue(patch: ItemPatch): Any {
-        if (patch.clearsAll) return JSONObject.NULL
-        return JSONObject().apply {
-            when (val l = patch.label) {
-                FieldPatch.Inherit -> Unit
-                FieldPatch.Clear -> put("label", JSONObject.NULL)
-                is FieldPatch.Set -> put("label", l.value)
-            }
-            when (val t = patch.thumbnail) {
-                FieldPatch.Inherit -> Unit
-                FieldPatch.Clear -> put("thumbnail", JSONObject.NULL)
-                is FieldPatch.Set -> put("thumbnail", thumbnailJsonValue(t.value))
-            }
-            when (val s = patch.showLabel) {
-                FieldPatch.Inherit -> Unit
-                FieldPatch.Clear -> put("showLabel", JSONObject.NULL)
-                is FieldPatch.Set -> put("showLabel", s.value)
-            }
-        }
-    }
-
-    private fun scheduleJson(windows: List<ScheduleWindow>): JSONArray = JSONArray().apply {
-        for (window in windows) {
-            put(
-                JSONObject().apply {
-                    put("id", window.id)
-                    if (window.days != ScheduleDay.ALL) {
-                        put("days", JSONArray(ScheduleDay.entries.filter { it in window.days }.map { it.value }))
-                    }
-                    put("from", window.fromText)
-                    put("to", window.toText)
-                    val setObj = JSONObject().apply {
-                        window.set.theme?.let { put("theme", it.value) }
-                        window.set.colorMode?.let { put("colorMode", it.value) }
-                        window.set.screenRest?.takeUnless { it.isEmpty }?.let { put("screenRest", screenRestPatchJson(it)) }
-                    }
-                    put("set", setObj)
-                },
-            )
-        }
-    }
-
-    fun patchDocument(patch: ProfilePatch): JSONObject = JSONObject().apply {
-        val homeObj = JSONObject().apply {
-            patch.order?.let { put("order", JSONArray(it)) }
-            patch.sections?.let { put("sections", JSONArray(it.map(::sectionJson))) }
-            when (val sf = patch.startFocus) {
-                FieldPatch.Inherit -> Unit
-                FieldPatch.Clear -> put("startFocus", JSONObject.NULL)
-                is FieldPatch.Set -> put("startFocus", sf.value)
-            }
-            patch.header?.takeUnless { it.isEmpty }?.let { put("header", headerPatchJson(it)) }
-            patch.hidden?.let { put("hidden", JSONArray(it.sorted())) }
-            patch.shown?.let { put("shown", JSONArray(it.sorted())) }
-            patch.newApps?.let { put("newApps", newAppsJson(it)) }
-        }
-        if (homeObj.length() > 0) put("home", homeObj)
-
-        patch.items?.takeIf { it.isNotEmpty() }?.let { items ->
-            val itemsObj = JSONObject()
-            for ((key, value) in items.toSortedMap()) {
-                itemsObj.put(key, itemPatchJsonValue(value))
-            }
-            put("items", itemsObj)
-        }
-
-        val appObj = JSONObject().apply {
-            patch.theme?.let { put("theme", it.value) }
-            patch.colorMode?.let { put("colorMode", it.value) }
-            patch.layout?.let { put("layout", it.value) }
-            patch.railPosition?.let { put("railPosition", it.value) }
-            patch.panelPlacement?.let { put("panelPlacement", it.value) }
-            patch.font?.let { put("font", if (it == HomeFont.THEME_DEFAULT) JSONObject.NULL else it.value) }
-            val tilesObj = JSONObject().apply {
-                patch.tileRadius?.let { put("radius", if (it == TileCornerRadius.THEME_DEFAULT) JSONObject.NULL else it.value) }
-                patch.tileShadow?.let { put("shadow", if (it == TileShadow.THEME_DEFAULT) JSONObject.NULL else it.value) }
-                patch.tileLabels?.let { put("showLabels", it) }
-            }
-            if (tilesObj.length() > 0) put("tiles", tilesObj)
-        }
-        if (appObj.length() > 0) put("appearance", appObj)
-
-        patch.panels?.let { put("panels", JSONArray(it.map(PanelJson::document))) }
-        patch.screenRest?.takeUnless { it.isEmpty }?.let { put("screenRest", screenRestPatchJson(it)) }
-        patch.schedule?.let { put("schedule", scheduleJson(it)) }
-    }
-
-    private fun overlayDocument(overlay: DeviceOverlay): JSONObject {
-        val matchObj = JSONObject().apply {
-            overlay.match.tvName?.let { put("tvName", it) }
-            overlay.match.deviceCodename?.let { put("deviceCodename", it) }
-        }
-        return JSONObject()
-            .put("id", overlay.id)
-            .put("match", matchObj)
-            .put("set", patchDocument(overlay.set))
-    }
-
-    fun document(doc: FleetDocument): JSONObject {
-        val profile = doc.base
-        val homeObj = JSONObject().apply {
-            if (profile.sections.isNotEmpty()) {
-                put("sections", JSONArray(profile.sections.map(::sectionJson)))
-            } else if (profile.order.isNotEmpty()) {
-                put("order", JSONArray(profile.order))
-            }
-            profile.startFocus?.let { put("startFocus", it) }
-            if (!profile.header.isDefault) put("header", headerJson(profile.header))
-            if (profile.hidden.isNotEmpty()) put("hidden", JSONArray(profile.hidden.sorted()))
-            if (profile.shown.isNotEmpty()) put("shown", JSONArray(profile.shown.sorted()))
-            if (!profile.newApps.isDefault) put("newApps", newAppsJson(profile.newApps))
-        }
-        val appearanceObj = JSONObject()
-            .put("theme", profile.appearance.theme.value)
-            .put("colorMode", profile.appearance.colorMode.value)
-            .put("layout", profile.appearance.layout.value)
-            .put("railPosition", profile.appearance.railPosition.value)
-            .apply {
-                if (profile.appearance.panelPlacement != PanelPlacement.TOP) {
-                    put("panelPlacement", profile.appearance.panelPlacement.value)
-                }
-                if (profile.appearance.font != HomeFont.THEME_DEFAULT) {
-                    put("font", profile.appearance.font.value)
-                }
-                if (!profile.appearance.tiles.isDefault) {
-                    val tilesObj = JSONObject().apply {
-                        if (profile.appearance.tiles.radius != TileCornerRadius.THEME_DEFAULT) {
-                            put("radius", profile.appearance.tiles.radius.value)
-                        }
-                        if (profile.appearance.tiles.shadow != TileShadow.THEME_DEFAULT) {
-                            put("shadow", profile.appearance.tiles.shadow.value)
-                        }
-                        if (!profile.appearance.tiles.showLabels) {
-                            put("showLabels", false)
-                        }
-                    }
-                    if (tilesObj.length() > 0) put("tiles", tilesObj)
-                }
-            }
-
-        return JSONObject()
-            .apply { doc.schemaUrl?.let { put("\$schema", it) } }
-            .put("version", CANONICAL_PROFILE_VERSION)
-            .apply {
-                val meta = doc.meta
-                if (meta != null && !meta.isEmpty) {
-                    val metaObj = JSONObject().apply {
-                        meta.name?.let { put("name", it) }
-                        meta.revision?.let { put("revision", it) }
-                        meta.source?.let { put("source", it) }
-                    }
-                    put("meta", metaObj)
-                }
-            }
-            .apply { if (homeObj.length() > 0) put("home", homeObj) }
-            .apply {
-                val itemsObj = itemsJson(profile.items)
-                if (itemsObj.length() > 0) put("items", itemsObj)
-            }
-            .put("appearance", appearanceObj)
-            .apply { if (profile.panels.isNotEmpty()) put("panels", JSONArray(profile.panels.map(PanelJson::document))) }
-            .apply { if (!profile.screenRest.isDefault) put("screenRest", screenRestJson(profile.screenRest)) }
-            .apply { if (profile.schedule.isNotEmpty()) put("schedule", scheduleJson(profile.schedule)) }
-            .apply { if (doc.devices.isNotEmpty()) put("devices", JSONArray(doc.devices.map(::overlayDocument))) }
-    }
+    fun document(doc: FleetDocument): JSONObject = LayoutProfileJson.document(doc).toJsonObject()
 
     fun document(profile: HomeProfile): JSONObject = document(FleetDocument(base = profile))
 
-    fun encode(doc: FleetDocument): ByteArray =
-        (document(doc).toString(2) + "\n").toByteArray(Charsets.UTF_8)
+    fun encode(doc: FleetDocument): ByteArray = LayoutProfileJson.encode(doc)
 
     fun encode(profile: HomeProfile): ByteArray = encode(FleetDocument(base = profile))
 

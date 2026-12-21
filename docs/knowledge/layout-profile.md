@@ -78,6 +78,8 @@ The Kotlin core compares the effective profiles and supplies change data, unavai
 
 ## Package targets, `newApps`, and fleet manifests in unified v1
 
+The Kotlin core's `LayoutProfileJson` writes the canonical documents used in file exports, phone drafts, and saved layout slots. It also writes the partial patches used in device overlays and in the slot's local override, preserving explicit JSON nulls for resets. The app reads external files, phone uploads, and Profile Sync payloads through strict `LayoutProfile.read()` validation. The layout store uses `LayoutProfile.readStoredDocument()` and `readStoredPatch()` to interpret saved slots with their compatible defaults.
+
 Unified version 1 (`"version": 1`) is the single canonical profile schema emitted on export and validated on import (`LayoutProfile.read()`). Every profile carries the grouped domain structure (`home`, `items`, `appearance`, `panels`, `screenRest`, `schedule`, and `devices`) and supports package targets and `newApps` without version-gating:
 
 - **Canonical v1 export**: Mirror always exports `"version": 1` with grouped domains, omitting default optional blocks (`home.header`, `home.newApps`, `appearance.panelPlacement` when `"top"`, theme-inherited `appearance.font`, `appearance.tiles.radius`, and `appearance.tiles.shadow`, empty `appearance.tiles`, default `screenRest`, empty `panels`/`schedule`/`devices`) so exported profiles stay concise and round-trip cleanly against the published v1 JSON Schema.
