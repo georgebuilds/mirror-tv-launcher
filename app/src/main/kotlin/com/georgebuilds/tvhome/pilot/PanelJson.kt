@@ -2,11 +2,13 @@ package com.georgebuilds.tvhome.pilot
 
 import android.util.JsonReader
 import android.util.JsonToken
-import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelTemplate
 import com.georgebuilds.tvhome.core.ProfileJsonInput
 import com.georgebuilds.tvhome.core.ProfileLabels
+import com.georgebuilds.tvhome.core.ProfilePanelJson
+import com.georgebuilds.tvhome.core.ProfilePanelJson.plain
+import com.georgebuilds.tvhome.core.ProfilePanelJson.readFields
 import com.georgebuilds.tvhome.core.RemoteUrlPolicy
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,46 +30,8 @@ internal object PanelJson {
     // A numeric canonical host never needs DNS. The shared policy restricts the URL grammar before HTTP.
     fun source(value: String): String = RemoteUrlPolicy.panelSource(value)
 
-    private fun fields(reader: JsonReader, names: Set<String>, numeric: String? = null): Map<String, String> {
-        val result = mutableMapOf<String, String>()
-        reader.beginObject()
-        while (reader.hasNext()) {
-            val name = reader.nextName()
-            require(!FleetProfile.isCredentialKey(name)) { "Credential fields are not allowed in profile files." }
-            require(name in names && name !in result) { "Unknown or duplicate panel field." }
-            require(reader.peek() == if (name == numeric) JsonToken.NUMBER else JsonToken.STRING)
-            result[name] = reader.nextString()
-        }
-        reader.endObject()
-        return result
-    }
-
-    private fun Map<String, String>.plain(name: String, max: Int): String = getValue(name).also {
-        require(it.isNotBlank() && it.length <= max && it.codePoints().noneMatch { point ->
-            Character.isISOControl(point) || Character.getType(point) in setOf(
-                Character.FORMAT.toInt(), Character.SURROGATE.toInt(),
-                Character.LINE_SEPARATOR.toInt(), Character.PARAGRAPH_SEPARATOR.toInt())
-        }) { "Invalid panel text." }
-    }
-
-    fun panels(reader: JsonReader): List<HookPanel> {
-        val panels = mutableListOf<HookPanel>()
-        reader.beginArray()
-        while (reader.hasNext()) {
-            require(panels.size < 2) { "Use at most two panels." }
-            val obj = fields(reader, setOf("id", "title", "template", "source", "refreshSeconds"), "refreshSeconds")
-            val id = obj.getValue("id")
-            require(id.matches(idPattern) && panels.none { it.id == id })
-            val interval = obj.getValue("refreshSeconds").toInt()
-            require(interval in 30..900)
-            val title = obj.plain("title", 32)
-            val template = PanelTemplate.entries.firstOrNull { it.value == obj["template"] }
-                ?: throw IllegalArgumentException("Unknown panel template.")
-            panels += HookPanel(id, title, template, source(obj.getValue("source")), interval)
-        }
-        reader.endArray()
-        return panels
-    }
+    fun panels(reader: JsonReader): List<HookPanel> =
+        ProfilePanelJson.readPanels(AndroidProfileJsonTokens(reader))
 
     fun readStoredPanels(array: JSONArray): List<HookPanel> {
         val panels = mutableListOf<HookPanel>()
@@ -92,6 +56,7 @@ internal object PanelJson {
         val json = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
         ProfileJsonInput.checkStrings(json)
         return JsonReader(json.reader()).use { reader ->
+            val tokens = AndroidProfileJsonTokens(reader)
             reader.beginObject()
             require(reader.nextName() == "items")
             reader.beginArray()
@@ -100,11 +65,11 @@ internal object PanelJson {
                 require(items.size < 3)
                 items += when (template) {
                     PanelTemplate.AGENDA -> {
-                        val obj = fields(reader, setOf("time", "title", "status"))
+                        val obj = readFields(tokens, setOf("time", "title", "status"))
                         PanelItem.Agenda(obj.plain("time", 12), obj.plain("title", 48), obj.plain("status", 16))
                     }
                     PanelTemplate.CHIPS -> {
-                        val obj = fields(reader, setOf("label", "value", "tone"))
+                        val obj = readFields(tokens, setOf("label", "value", "tone"))
                         val tone = obj["tone"]
                         require(tone == null || tone in setOf("neutral", "good", "attention"))
                         PanelItem.Chip(obj.plain("label", 24), obj.plain("value", 32), tone)
