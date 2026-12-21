@@ -5,6 +5,7 @@ import android.util.JsonToken
 import com.georgebuilds.tvhome.core.FleetProfile
 import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelTemplate
+import com.georgebuilds.tvhome.core.ProfileJsonInput
 import com.georgebuilds.tvhome.core.ProfileLabels
 import com.georgebuilds.tvhome.core.RemoteUrlPolicy
 import org.json.JSONArray
@@ -89,7 +90,7 @@ internal object PanelJson {
     fun feed(template: PanelTemplate, bytes: ByteArray): List<PanelItem> {
         require(bytes.size <= MAX_BYTES)
         val json = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
-        LayoutProfile.checkStrings(json)
+        ProfileJsonInput.checkStrings(json)
         return JsonReader(json.reader()).use { reader ->
             reader.beginObject()
             require(reader.nextName() == "items")

@@ -4,7 +4,6 @@ import android.util.JsonReader
 import android.util.JsonToken
 import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.AppearanceSchedule
-import com.georgebuilds.tvhome.core.CANONICAL_PROFILE_VERSION
 import com.georgebuilds.tvhome.core.DeviceMatch
 import com.georgebuilds.tvhome.core.DeviceOverlay
 import com.georgebuilds.tvhome.core.FieldPatch
@@ -29,6 +28,9 @@ import com.georgebuilds.tvhome.core.NewAppVisibility
 import com.georgebuilds.tvhome.core.NewAppsPolicy
 import com.georgebuilds.tvhome.core.PanelPlacement
 import com.georgebuilds.tvhome.core.ProfileImport
+import com.georgebuilds.tvhome.core.ProfileJsonInput
+import com.georgebuilds.tvhome.core.ProfileJsonInput.Field
+import com.georgebuilds.tvhome.core.ProfileJsonInput.rejectCredentialKey
 import com.georgebuilds.tvhome.core.ProfileLabels
 import com.georgebuilds.tvhome.core.ProfileMeta
 import com.georgebuilds.tvhome.core.ProfilePatch
@@ -47,19 +49,9 @@ import com.georgebuilds.tvhome.core.TileCornerRadius
 import com.georgebuilds.tvhome.core.TileShadow
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.nio.ByteBuffer
 
 internal object LayoutProfile {
-    private const val MAX_BYTES = 512 * 1024
-
-    private fun rejectCredentialKey(field: String) {
-        require(!FleetProfile.isCredentialKey(field)) {
-            "Credential fields are not allowed in profile files."
-        }
-    }
-
     private fun resolveTheme(value: String): HomeTheme =
         HomeTheme.entries.firstOrNull { it.value == value }
             ?: throw IllegalArgumentException("Unknown theme.")
@@ -437,25 +429,6 @@ internal object LayoutProfile {
     }
 
     // ---- Strict External Input Validation (JsonReader) ----
-
-    internal fun checkStrings(source: String) {
-        var quoted = false
-        var i = 0
-        while (i < source.length) {
-            val ch = source[i++]
-            if (ch == '"') quoted = !quoted
-            else if (quoted && ch == '\\') {
-                require(i < source.length) { "Incomplete JSON escape." }
-                val escape = source[i++]
-                if (escape == 'u') {
-                    require(i + 4 <= source.length && source.substring(i, i + 4).all { it in "0123456789abcdefABCDEF" }) {
-                        "Invalid Unicode escape."
-                    }
-                    i += 4
-                } else require(escape in "\"\\/bfnrt") { "Invalid JSON escape." }
-            } else if (quoted) require(ch >= ' ') { "Unexpected control character." }
-        }
-    }
 
     private fun readTargetList(reader: JsonReader, allowInput: Boolean, label: String): LinkedHashSet<String> {
         require(reader.peek() == JsonToken.BEGIN_ARRAY) { "Expected a $label array." }
@@ -1048,43 +1021,6 @@ internal object LayoutProfile {
         return windows
     }
 
-    private fun readMeta(reader: JsonReader): ProfileMeta {
-        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a meta object." }
-        var name: String? = null
-        var revision: String? = null
-        var source: String? = null
-        val seen = mutableSetOf<String>()
-        reader.beginObject()
-        while (reader.hasNext()) {
-            val field = reader.nextName()
-            rejectCredentialKey(field)
-            require(seen.add(field)) { "Duplicate meta field: $field." }
-            when (field) {
-                "name" -> {
-                    require(reader.peek() == JsonToken.STRING) { "Expected a meta name string." }
-                    val value = reader.nextString()
-                    require(FleetProfile.isValidMetaText(value)) { "Invalid meta name." }
-                    name = value
-                }
-                "revision" -> {
-                    require(reader.peek() == JsonToken.STRING) { "Expected a meta revision string." }
-                    val value = reader.nextString()
-                    require(FleetProfile.isValidMetaText(value)) { "Invalid meta revision." }
-                    revision = value
-                }
-                "source" -> {
-                    require(reader.peek() == JsonToken.STRING) { "Expected a meta source string." }
-                    val value = reader.nextString()
-                    require(FleetProfile.isValidMetaSource(value)) { "Invalid meta source." }
-                    source = value
-                }
-                else -> throw IllegalArgumentException("Unexpected meta field: $field.")
-            }
-        }
-        reader.endObject()
-        return ProfileMeta(name = name, revision = revision, source = source)
-    }
-
     private fun readDeviceMatch(reader: JsonReader): DeviceMatch {
         require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a device match object." }
         var tvName: String? = null
@@ -1204,20 +1140,7 @@ internal object LayoutProfile {
     }
 
     fun read(stream: InputStream): ProfileImport {
-        val bytes = ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        while (true) {
-            val count = stream.read(buffer)
-            if (count < 0) break
-            require(bytes.size() + count <= MAX_BYTES) { "File exceeds 512 KiB." }
-            bytes.write(buffer, 0, count)
-        }
-        val source = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
-        checkStrings(source)
-
-        var version = 0
-        var schemaUrl: String? = null
-        var meta: ProfileMeta? = null
+        val source = ProfileJsonInput.readSource(stream)
         var parsedHome: ParsedHome? = null
         var itemPatches = linkedMapOf<String, ItemPatch>()
         var parsedApp: ParsedAppearance? = null
@@ -1225,40 +1148,18 @@ internal object LayoutProfile {
         var screenRestPatch: ScreenRestPatch? = null
         var schedule = emptyList<ScheduleWindow>()
         var devices = emptyList<DeviceOverlay>()
-        val fields = mutableSetOf<String>()
 
-        JsonReader(source.reader()).use { reader ->
-            reader.beginObject()
-            while (reader.hasNext()) {
-                val field = reader.nextName()
-                rejectCredentialKey(field)
-                require(fields.add(field)) { "Duplicate profile field: $field." }
+        val envelope = JsonReader(source.reader()).use { reader ->
+            ProfileJsonInput.readEnvelope(AndroidProfileJsonTokens(reader)) { field ->
                 when (field) {
-                    "\$schema" -> {
-                        require(reader.peek() == JsonToken.STRING) { "Expected a schema URL string." }
-                        val value = reader.nextString()
-                        require(FleetProfile.isValidSchemaUrl(value)) { "Invalid schema URL." }
-                        schemaUrl = value
-                    }
-                    "version" -> {
-                        require(reader.peek() == JsonToken.NUMBER) { "Expected profile version 1." }
-                        require(reader.nextString() == "1") { "Expected profile version 1." }
-                        version = CANONICAL_PROFILE_VERSION
-                    }
-                    "meta" -> meta = readMeta(reader)
-                    "home" -> parsedHome = readHome(reader, allowNull = false)
-                    "items" -> itemPatches = readItemsPatchMap(reader, allowNull = false)
-                    "appearance" -> parsedApp = readAppearance(reader)
-                    "panels" -> panels = PanelJson.panels(reader)
-                    "screenRest" -> screenRestPatch = readScreenRestPatch(reader)
-                    "schedule" -> schedule = readSchedule(reader)
-                    "devices" -> devices = readDevices(reader)
-                    else -> throw IllegalArgumentException("Unexpected profile field: $field.")
+                    Field.HOME -> parsedHome = readHome(reader, allowNull = false)
+                    Field.ITEMS -> itemPatches = readItemsPatchMap(reader, allowNull = false)
+                    Field.APPEARANCE -> parsedApp = readAppearance(reader)
+                    Field.PANELS -> panels = PanelJson.panels(reader)
+                    Field.SCREEN_REST -> screenRestPatch = readScreenRestPatch(reader)
+                    Field.SCHEDULE -> schedule = readSchedule(reader)
+                    Field.DEVICES -> devices = readDevices(reader)
                 }
-            }
-            reader.endObject()
-            require(version == CANONICAL_PROFILE_VERSION && reader.peek() == JsonToken.END_DOCUMENT) {
-                "Incomplete profile."
             }
         }
 
@@ -1298,8 +1199,8 @@ internal object LayoutProfile {
             screenRest = screenRest,
             schedule = schedule,
             newApps = parsedHome?.newApps ?: NewAppsPolicy(),
-            schemaUrl = schemaUrl,
-            meta = meta?.takeUnless { it.isEmpty },
+            schemaUrl = envelope.schemaUrl,
+            meta = envelope.meta?.takeUnless { it.isEmpty },
             devices = devices,
         )
 
