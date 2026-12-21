@@ -2,6 +2,8 @@
 
 ## 2026-12-20
 
+- Moved [strict profile input and document header validation](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) into the Kotlin core. File imports, LAN uploads, and Profile Sync share the bounded UTF-8 and envelope checks through the existing Android token cursor. Added JVM coverage for decoding, schema and version policy, metadata, and validation order.
+
 - Moved [canonical layout profile and override writing](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) into the Kotlin core. File exports, phone drafts, and saved layouts use the same v1 writer. Added JVM coverage for default omission, explicit resets, ordering, and saved-layout round trips, and extended the TV schema corpus check to compare the export formatting with Android JSON.
 
 - Extracted the [Profile Sync menu status and Connect preview](profile-sync.md) from Layout profile. Profile Sync checks the proposed source separately from local layout I/O, cancels superseded previews, and checks ownership again before Apply. Added Android TV coverage for Connect Apply, Cancel, local edits during a slow fetch, and superseded and stale previews.
