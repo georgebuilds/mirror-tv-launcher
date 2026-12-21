@@ -35,7 +35,6 @@ import com.georgebuilds.tvhome.core.ProfileAppearanceJson.resolveTheme
 import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.ProfileJsonInput
 import com.georgebuilds.tvhome.core.ProfileJsonReader
-import com.georgebuilds.tvhome.core.ProfileJsonInput.Field
 import com.georgebuilds.tvhome.core.ProfileMeta
 import com.georgebuilds.tvhome.core.ProfilePatch
 import com.georgebuilds.tvhome.core.RailPosition
