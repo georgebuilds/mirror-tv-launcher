@@ -131,6 +131,51 @@ class ProfileJsonInputTest {
         assertEquals(failure, caught)
     }
 
+    @Test fun readsScreenRestFieldsWithoutFillingDefaultsOrConsumingTheNextToken() {
+        assertEquals(ScreenRestPatch(), ProfileJsonInput.readScreenRestPatch(root()))
+        for (minutes in listOf(0, 5, 10, 15, 30)) {
+            val cursor = root(
+                member("showPanels"), bool(true),
+                member("idleMinutes"), number(minutes.toString()),
+                member("showClock"), bool(false),
+                trailing = Token.NAME,
+            )
+            assertEquals(ScreenRestPatch(minutes, false, true), ProfileJsonInput.readScreenRestPatch(cursor))
+            assertEquals(Token.NAME, cursor.peek())
+        }
+        assertEquals(
+            ScreenRestPatch(showPanels = false),
+            ProfileJsonInput.readScreenRestPatch(root(member("showPanels"), bool(false))),
+        )
+    }
+
+    @Test fun requiresAnObjectAndTheExactScreenRestPrimitiveTypes() {
+        assertScreenRestRejected("Expected a screenRest object.", Cursor(listOf(tok(Token.NULL))))
+        for (value in listOf(word("5"), number("1"), number("5.0"), number("5e0"), tok(Token.NULL))) {
+            assertScreenRestRejected("Unsupported screenRest idleMinutes.", root(member("idleMinutes"), value))
+        }
+        assertScreenRestRejected(
+            "Expected boolean for showClock.",
+            root(member("showClock"), word("false"), member("idleMinutes"), number("1")),
+        )
+        assertScreenRestRejected("Expected boolean for showPanels.", root(member("showPanels"), tok(Token.NULL)))
+    }
+
+    @Test fun rejectsDuplicateCredentialAndUnknownScreenRestFieldsBeforeTheirValues() {
+        assertScreenRestRejected(
+            "Duplicate screenRest field: idleMinutes.",
+            root(member("idleMinutes"), number("5"), member("idleMinutes")),
+        )
+        assertScreenRestRejected("Credential fields are not allowed in profile files.", root(member("ToKeN")))
+        assertScreenRestRejected("Unexpected screenRest field: idle.", root(member("idle")))
+    }
+
+    private fun assertScreenRestRejected(message: String, cursor: Cursor) {
+        assertEquals(message, assertFailsWith<IllegalArgumentException> {
+            ProfileJsonInput.readScreenRestPatch(cursor)
+        }.message)
+    }
+
     private fun read(cursor: Cursor): ProfileJsonInput.Envelope =
         ProfileJsonInput.readEnvelope(cursor) { error("Unexpected delegated member $it") }
 
@@ -148,6 +193,7 @@ class ProfileJsonInputTest {
     private fun member(text: String) = Lexeme(Token.NAME, text)
     private fun word(text: String) = Lexeme(Token.STRING, text)
     private fun number(text: String) = Lexeme(Token.NUMBER, text)
+    private fun bool(value: Boolean) = Lexeme(Token.BOOLEAN, value.toString())
     private data class Lexeme(val token: Token, val text: String = "")
 
     // Scripted token tape isolates profile policy from Android's tokenization.
@@ -171,6 +217,8 @@ class ProfileJsonInputTest {
             assertTrue(token == Token.STRING || token == Token.NUMBER)
             return take(token)
         }
+
+        override fun nextBoolean(): Boolean = take(Token.BOOLEAN).toBooleanStrict()
 
         private fun take(token: Token): String {
             assertEquals(token, peek())

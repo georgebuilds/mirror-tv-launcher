@@ -29,4 +29,6 @@ internal class AndroidProfileJsonTokens(private val reader: JsonReader) : Tokens
     }
 
     override fun nextString(): String = reader.nextString()
+
+    override fun nextBoolean(): Boolean = reader.nextBoolean()
 }

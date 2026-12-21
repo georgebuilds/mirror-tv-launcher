@@ -20,6 +20,7 @@ object ProfileJsonInput {
         fun nextName(): String
         fun peek(): Token
         fun nextString(): String
+        fun nextBoolean(): Boolean
     }
 
     data class Envelope(val schemaUrl: String?, val meta: ProfileMeta?)
@@ -104,6 +105,45 @@ object ProfileJsonInput {
             "Incomplete profile."
         }
         return Envelope(schemaUrl, meta)
+    }
+
+    /** Read the explicit Screen Rest fields. The caller handles defaults and any enclosing rule. */
+    fun readScreenRestPatch(reader: Tokens): ScreenRestPatch {
+        require(reader.peek() == Token.BEGIN_OBJECT) { "Expected a screenRest object." }
+        var idleMinutes: Int? = null
+        var showClock: Boolean? = null
+        var showPanels: Boolean? = null
+        val seen = mutableSetOf<String>()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val field = reader.nextName()
+            rejectCredentialKey(field)
+            require(seen.add(field)) { "Duplicate screenRest field: $field." }
+            when (field) {
+                "idleMinutes" -> {
+                    require(reader.peek() == Token.NUMBER) { "Unsupported screenRest idleMinutes." }
+                    idleMinutes = when (reader.nextString()) {
+                        "0" -> 0
+                        "5" -> 5
+                        "10" -> 10
+                        "15" -> 15
+                        "30" -> 30
+                        else -> throw IllegalArgumentException("Unsupported screenRest idleMinutes.")
+                    }
+                }
+                "showClock" -> {
+                    require(reader.peek() == Token.BOOLEAN) { "Expected boolean for showClock." }
+                    showClock = reader.nextBoolean()
+                }
+                "showPanels" -> {
+                    require(reader.peek() == Token.BOOLEAN) { "Expected boolean for showPanels." }
+                    showPanels = reader.nextBoolean()
+                }
+                else -> throw IllegalArgumentException("Unexpected screenRest field: $field.")
+            }
+        }
+        reader.endObject()
+        return ScreenRestPatch(idleMinutes = idleMinutes, showClock = showClock, showPanels = showPanels)
     }
 
     private fun readMeta(reader: Tokens): ProfileMeta {
