@@ -14,6 +14,8 @@ object ProfileJsonInput {
 
     /** The cursor preserves member order, duplicates and the text of numeric tokens. */
     interface Tokens {
+        fun beginArray()
+        fun endArray()
         fun beginObject()
         fun endObject()
         fun hasNext(): Boolean
@@ -21,6 +23,7 @@ object ProfileJsonInput {
         fun peek(): Token
         fun nextString(): String
         fun nextBoolean(): Boolean
+        fun nextNull()
     }
 
     data class Envelope(val schemaUrl: String?, val meta: ProfileMeta?)

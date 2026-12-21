@@ -7,6 +7,10 @@ import com.georgebuilds.tvhome.core.ProfileJsonInput.Tokens
 
 /** Adapts the existing Android cursor without consuming or buffering any additional tokens. */
 internal class AndroidProfileJsonTokens(private val reader: JsonReader) : Tokens {
+    override fun beginArray() = reader.beginArray()
+
+    override fun endArray() = reader.endArray()
+
     override fun beginObject() = reader.beginObject()
 
     override fun endObject() = reader.endObject()
@@ -31,4 +35,6 @@ internal class AndroidProfileJsonTokens(private val reader: JsonReader) : Tokens
     override fun nextString(): String = reader.nextString()
 
     override fun nextBoolean(): Boolean = reader.nextBoolean()
+
+    override fun nextNull() = reader.nextNull()
 }

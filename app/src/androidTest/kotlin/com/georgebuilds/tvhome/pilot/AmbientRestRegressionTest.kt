@@ -124,14 +124,16 @@ class AmbientRestRegressionTest {
     @Test fun scheduledThemeChangesTheRestTypefaceAndRebuildsHomeOnWake() {
         val boundary = ZonedDateTime.now().plusMinutes(3).withSecond(0).withNano(0)
         val from = boundary.hour * 60 + boundary.minute
-        resetStore(HomeProfile(
+        val profile = HomeProfile(
             order = listOf(fixtureKey),
             screenRest = AmbientConfig(showPanels = false),
             schedule = listOf(ScheduleWindow(
                 "day", fromMinutes = from, toMinutes = (from + 60) % 1440,
                 set = SchedulePatch(theme = HomeTheme.HEARTH, colorMode = HomeColorMode.LIGHT),
             )),
-        ))
+        )
+        val imported = LayoutProfile.read(LayoutProfile.encode(profile).inputStream())
+        resetStore(imported.toFleetDocument().base)
         val screen = openHome()
         try {
             waitOnUi("Home ready before the scheduled transition") { screen.completedRefreshCount > 0 }
