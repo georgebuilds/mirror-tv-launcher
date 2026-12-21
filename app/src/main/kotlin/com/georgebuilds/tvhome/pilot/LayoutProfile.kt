@@ -884,43 +884,8 @@ internal object LayoutProfile {
         )
     }
 
-    private fun readScreenRestPatch(reader: JsonReader): ScreenRestPatch {
-        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Expected a screenRest object." }
-        var idleMinutes: Int? = null
-        var showClock: Boolean? = null
-        var showPanels: Boolean? = null
-        val seen = mutableSetOf<String>()
-        reader.beginObject()
-        while (reader.hasNext()) {
-            val field = reader.nextName()
-            rejectCredentialKey(field)
-            require(seen.add(field)) { "Duplicate screenRest field: $field." }
-            when (field) {
-                "idleMinutes" -> {
-                    require(reader.peek() == JsonToken.NUMBER) { "Unsupported screenRest idleMinutes." }
-                    idleMinutes = when (reader.nextString()) {
-                        "0" -> 0
-                        "5" -> 5
-                        "10" -> 10
-                        "15" -> 15
-                        "30" -> 30
-                        else -> throw IllegalArgumentException("Unsupported screenRest idleMinutes.")
-                    }
-                }
-                "showClock" -> {
-                    require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for showClock." }
-                    showClock = reader.nextBoolean()
-                }
-                "showPanels" -> {
-                    require(reader.peek() == JsonToken.BOOLEAN) { "Expected boolean for showPanels." }
-                    showPanels = reader.nextBoolean()
-                }
-                else -> throw IllegalArgumentException("Unexpected screenRest field: $field.")
-            }
-        }
-        reader.endObject()
-        return ScreenRestPatch(idleMinutes = idleMinutes, showClock = showClock, showPanels = showPanels)
-    }
+    private fun readScreenRestPatch(reader: JsonReader): ScreenRestPatch =
+        ProfileJsonInput.readScreenRestPatch(AndroidProfileJsonTokens(reader))
 
     private fun readSchedule(reader: JsonReader): List<ScheduleWindow> {
         require(reader.peek() == JsonToken.BEGIN_ARRAY) { "Expected a schedule array." }

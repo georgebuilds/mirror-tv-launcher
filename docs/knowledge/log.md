@@ -2,6 +2,8 @@
 
 ## 2026-12-20
 
+- Moved [strict Screen Rest field decoding](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) into the Kotlin core. Complete profiles, device overlays, and schedule windows share the same decoder through the Android token cursor. Added JVM coverage for exact timer tokens, booleans, omitted fields, and validation order.
+
 - Moved [strict profile input and document header validation](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) into the Kotlin core. File imports, LAN uploads, and Profile Sync share the bounded UTF-8 and envelope checks through the existing Android token cursor. Added JVM coverage for decoding, schema and version policy, metadata, and validation order.
 
 - Moved [canonical layout profile and override writing](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) into the Kotlin core. File exports, phone drafts, and saved layouts use the same v1 writer. Added JVM coverage for default omission, explicit resets, ordering, and saved-layout round trips, and extended the TV schema corpus check to compare the export formatting with Android JSON.
