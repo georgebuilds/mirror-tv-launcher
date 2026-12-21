@@ -2,13 +2,19 @@ package com.georgebuilds.tvhome.core
 
 import com.georgebuilds.tvhome.core.ProfileJsonInput.Field
 import com.georgebuilds.tvhome.core.ProfileJsonInput.Token
+import com.georgebuilds.tvhome.core.ProfileTokenFixtures.Cursor
+import com.georgebuilds.tvhome.core.ProfileTokenFixtures.Lexeme
+import com.georgebuilds.tvhome.core.ProfileTokenFixtures.bool
+import com.georgebuilds.tvhome.core.ProfileTokenFixtures.member
+import com.georgebuilds.tvhome.core.ProfileTokenFixtures.number
+import com.georgebuilds.tvhome.core.ProfileTokenFixtures.tok
+import com.georgebuilds.tvhome.core.ProfileTokenFixtures.word
 import java.io.ByteArrayInputStream
 import java.nio.charset.MalformedInputException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 class ProfileJsonInputTest {
     @Test fun boundsBytesBeforeDecodingAndDoesNotCloseTheCallerStream() {
@@ -188,41 +194,4 @@ class ProfileJsonInputTest {
 
     private fun root(vararg tokens: Lexeme, trailing: Token = Token.END_DOCUMENT): Cursor =
         Cursor(listOf(tok(Token.BEGIN_OBJECT), *tokens, tok(Token.END_OBJECT), tok(trailing)))
-
-    private fun tok(token: Token) = Lexeme(token)
-    private fun member(text: String) = Lexeme(Token.NAME, text)
-    private fun word(text: String) = Lexeme(Token.STRING, text)
-    private fun number(text: String) = Lexeme(Token.NUMBER, text)
-    private fun bool(value: Boolean) = Lexeme(Token.BOOLEAN, value.toString())
-    private data class Lexeme(val token: Token, val text: String = "")
-
-    // Scripted token tape isolates profile policy from Android's tokenization.
-    private class Cursor(private val tokens: List<Lexeme>) : ProfileJsonInput.Tokens {
-        private var index = 0
-
-        override fun beginObject() {
-            take(Token.BEGIN_OBJECT)
-        }
-
-        override fun endObject() {
-            take(Token.END_OBJECT)
-        }
-
-        override fun hasNext(): Boolean = peek() != Token.END_OBJECT
-        override fun nextName(): String = take(Token.NAME)
-        override fun peek(): Token = tokens[index].token
-
-        override fun nextString(): String {
-            val token = peek()
-            assertTrue(token == Token.STRING || token == Token.NUMBER)
-            return take(token)
-        }
-
-        override fun nextBoolean(): Boolean = take(Token.BOOLEAN).toBooleanStrict()
-
-        private fun take(token: Token): String {
-            assertEquals(token, peek())
-            return tokens[index++].text
-        }
-    }
 }
