@@ -10,6 +10,7 @@ import com.georgebuilds.tvhome.core.ProfileTokenFixtures.word
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 
 class ProfileDeviceJsonTest {
     @Test fun decodedOverlaysUseFirstMatchAndRequireBothIdentityFieldsWhenPresent() {
@@ -21,6 +22,9 @@ class ProfileDeviceJsonTest {
         assertEquals(listOf("by-codename", "specific", "by-name"), overlays.map { it.id })
         val document = FleetDocument(devices = overlays)
         val den = DeviceIdentity("den", "Emulator-1")
+        val nameAndCodename = overlays[1].match
+        assertFalse(nameAndCodename.matches(den.copy(tvName = null)))
+        assertFalse(nameAndCodename.matches(den.copy(tvName = "office")))
         assertEquals(HomeTheme.HEARTH, FleetProfile.resolve(document, den).appearance.theme)
         assertEquals(HomeTheme.GLADE, FleetProfile.resolve(document.copy(devices = overlays.drop(1)), den).appearance.theme)
         assertEquals(HomeTheme.FILAMENT, FleetProfile.resolve(document, den.copy(deviceCodename = "Other")).appearance.theme)
