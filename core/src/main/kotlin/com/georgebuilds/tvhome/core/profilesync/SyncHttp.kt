@@ -2,7 +2,7 @@ package com.georgebuilds.tvhome.core.profilesync
 
 /** HTTP rules shared by every provider: size cap, encoding, validators and status mapping. */
 object SyncHttp {
-    /** The same cap as the strict profile parser (`LayoutProfile.MAX_BYTES`). */
+    /** Matches the limit enforced by [com.georgebuilds.tvhome.core.ProfileJsonInput.readSource]. */
     const val MAX_BYTES = 512 * 1024
     const val MAX_HEADER_VALUE_LENGTH = 256
     const val DEFAULT_RATE_LIMIT_WAIT_MS = 60_000L
