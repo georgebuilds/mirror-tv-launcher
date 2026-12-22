@@ -1,6 +1,5 @@
 package com.georgebuilds.tvhome.pilot
 
-import android.util.JsonReader
 import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.AppearanceSchedule
 import com.georgebuilds.tvhome.core.DeviceMatch
@@ -33,7 +32,6 @@ import com.georgebuilds.tvhome.core.ProfileAppearanceJson.resolveRail
 import com.georgebuilds.tvhome.core.ProfileAppearanceJson.resolveShadow
 import com.georgebuilds.tvhome.core.ProfileAppearanceJson.resolveTheme
 import com.georgebuilds.tvhome.core.ProfileImport
-import com.georgebuilds.tvhome.core.ProfileJsonInput
 import com.georgebuilds.tvhome.core.ProfileJsonReader
 import com.georgebuilds.tvhome.core.ProfileMeta
 import com.georgebuilds.tvhome.core.ProfilePatch
@@ -406,10 +404,5 @@ internal object LayoutProfile {
             else -> parse(obj.getString(key))
         }
 
-    fun read(stream: InputStream): ProfileImport {
-        val source = ProfileJsonInput.readSource(stream)
-        return JsonReader(source.reader()).use { reader ->
-            ProfileJsonReader.read(AndroidProfileJsonTokens(reader))
-        }
-    }
+    fun read(stream: InputStream): ProfileImport = ProfileJsonReader.read(stream, ::AndroidProfileJsonTokens)
 }
