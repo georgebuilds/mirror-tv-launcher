@@ -8,11 +8,61 @@ import com.georgebuilds.tvhome.core.ProfileTokenFixtures.member
 import com.georgebuilds.tvhome.core.ProfileTokenFixtures.number
 import com.georgebuilds.tvhome.core.ProfileTokenFixtures.tok
 import com.georgebuilds.tvhome.core.ProfileTokenFixtures.word
+import java.io.ByteArrayInputStream
+import java.io.Closeable
+import java.nio.charset.CharacterCodingException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class ProfileJsonReaderTest {
+    @Test fun streamReaderSuppliesTheValidatedSourceAndClosesOnlyTheCursor() {
+        val source = "\uFEFF\r\n{\"version\":1,\"meta\":{\"name\":\"Café\\u0020TV\"}}"
+        val stream = TrackedInput(source.toByteArray())
+        val cursor = CloseableCursor(obj(version(), field("meta", obj(text("name", "Café TV")))) + tok(Token.END_DOCUMENT))
+
+        val imported = ProfileJsonReader.read(stream) {
+            assertEquals(source, it.readText())
+            cursor
+        }
+
+        assertEquals(ProfileMeta(name = "Café TV"), imported.meta)
+        assertEquals(1, cursor.closes)
+        assertEquals(0, stream.closes)
+    }
+
+    @Test fun streamReaderReportsRawInputErrorsBeforeOpeningTheCursor() {
+        val malformedEscape = """{"unknown":0,"meta":{"name":"\q"}}"""
+        val stream = TrackedInput(malformedEscape.toByteArray())
+        val failure = assertFailsWith<IllegalArgumentException> {
+            ProfileJsonReader.read<CloseableCursor>(stream) { error("Cursor opened before raw escape validation") }
+        }
+        assertEquals("Invalid JSON escape.", failure.message)
+        assertEquals(0, stream.closes)
+
+        assertFailsWith<CharacterCodingException> {
+            ProfileJsonReader.read<CloseableCursor>(byteArrayOf(0xc3.toByte(), 0x28).inputStream()) {
+                error("Cursor opened before UTF-8 decoding")
+            }
+        }
+
+        val oversized = ByteArray(512 * 1024 + 1) { 0xff.toByte() }
+        val limitFailure = assertFailsWith<IllegalArgumentException> {
+            ProfileJsonReader.read<CloseableCursor>(oversized.inputStream()) { error("Cursor opened before the size check") }
+        }
+        assertEquals("File exceeds 512 KiB.", limitFailure.message)
+    }
+
+    @Test fun streamReaderClosesTheCursorWhenDecodingFails() {
+        val stream = TrackedInput("""{"version":2}""".toByteArray())
+        val cursor = CloseableCursor(obj(version("2")) + tok(Token.END_DOCUMENT))
+        val failure = assertFailsWith<IllegalArgumentException> { ProfileJsonReader.read(stream) { cursor } }
+
+        assertEquals("Expected profile version 1.", failure.message)
+        assertEquals(1, cursor.closes)
+        assertEquals(0, stream.closes)
+    }
+
     @Test fun omittedAndEmptyGroupsAssembleTheSameDefaults() {
         assertEquals(ProfileImport(), read(version()))
         assertEquals(
@@ -192,6 +242,20 @@ class ProfileJsonReaderTest {
     private fun read(vararg members: List<Lexeme>) = ProfileJsonReader.read(Cursor(obj(*members) + tok(Token.END_DOCUMENT)))
     private fun reject(message: String, vararg members: List<Lexeme>) =
         assertEquals(message, assertFailsWith<IllegalArgumentException> { read(*members) }.message)
+
+    private class TrackedInput(bytes: ByteArray) : ByteArrayInputStream(bytes) {
+        var closes = 0
+            private set
+
+        override fun close() { closes++ }
+    }
+
+    private class CloseableCursor(tokens: List<Lexeme>) : ProfileJsonInput.Tokens by Cursor(tokens), Closeable {
+        var closes = 0
+            private set
+
+        override fun close() { closes++ }
+    }
 
     private companion object {
         const val APP = "com.example/com.example.Main"

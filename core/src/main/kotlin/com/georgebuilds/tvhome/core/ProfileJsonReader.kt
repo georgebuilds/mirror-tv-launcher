@@ -4,9 +4,17 @@ import com.georgebuilds.tvhome.core.ProfileAppearanceJson.ParsedAppearance
 import com.georgebuilds.tvhome.core.ProfileHomeJson.ParsedHome
 import com.georgebuilds.tvhome.core.ProfileJsonInput.Field
 import com.georgebuilds.tvhome.core.ProfileJsonInput.Tokens
+import java.io.Closeable
+import java.io.InputStream
+import java.io.Reader
 
 /** Decodes a complete strict v1 profile from the caller's JSON token stream. */
 object ProfileJsonReader {
+    /** Validate raw input before opening the cursor, then close the cursor after decoding. The caller owns [stream]. */
+    fun <Cursor> read(stream: InputStream, openTokens: (Reader) -> Cursor): ProfileImport
+        where Cursor : Tokens, Cursor : Closeable =
+        openTokens(ProfileJsonInput.readSource(stream).reader()).use { read(it) }
+
     fun read(reader: Tokens): ProfileImport {
         var parsedHome: ParsedHome? = null
         var itemPatches = linkedMapOf<String, ItemPatch>()

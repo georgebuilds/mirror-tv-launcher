@@ -2,6 +2,8 @@
 
 ## 2026-12-21
 
+- Moved the [strict profile stream entry point](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) into Kotlin core. It validates source bytes before opening the token cursor and closes the cursor on success or failure. The Android adapter still tokenizes the source.
+
 - Moved [complete strict profile decoding and resolved overlay checks](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) into the Kotlin core. Android supplies the existing cursor and the app keeps the compatible stored reader.
 
 - Moved [strict device overlay decoding](fleet-profile.md#fleet-manifest-fields-in-unified-v1) into the Kotlin core. Added JVM coverage for overlapping matches, grouped patches and validation order. The app still assembles the full profile and validates each resolved overlay.

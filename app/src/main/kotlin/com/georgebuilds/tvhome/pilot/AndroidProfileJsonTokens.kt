@@ -4,9 +4,15 @@ import android.util.JsonReader
 import android.util.JsonToken
 import com.georgebuilds.tvhome.core.ProfileJsonInput.Token
 import com.georgebuilds.tvhome.core.ProfileJsonInput.Tokens
+import java.io.Closeable
+import java.io.Reader
 
 /** Adapts the existing Android cursor without consuming or buffering any additional tokens. */
-internal class AndroidProfileJsonTokens(private val reader: JsonReader) : Tokens {
+internal class AndroidProfileJsonTokens(private val reader: JsonReader) : Tokens, Closeable {
+    constructor(source: Reader) : this(JsonReader(source))
+
+    override fun close() = reader.close()
+
     override fun beginArray() = reader.beginArray()
 
     override fun endArray() = reader.endArray()
