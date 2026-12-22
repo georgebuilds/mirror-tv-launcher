@@ -246,8 +246,8 @@ def run():
     finally:
         try:
             tv.adb("install", "-r", SIDELOAD_APK)
-            # Reinstall the fixture, but leave the UI alone if a hierarchy read may still be running.
-            if not isinstance(failure, tv.HierarchyCleanupUnconfirmed):
+            # Cancellation can leave a hierarchy read running in the guest.
+            if not isinstance(failure, (KeyboardInterrupt, tv.HierarchyCleanupUnconfirmed)):
                 # Reset layout back to clean default so downstream suites start cleanly.
                 layout.restart()
                 layout.profiles_menu()
