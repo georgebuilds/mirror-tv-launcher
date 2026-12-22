@@ -19,47 +19,81 @@ SETUP_IDS = (
 DUMP = "/data/local/tmp/tvhome-app-return.xml"
 
 
-def adb(*args):
-    return subprocess.check_output(["adb", *args], text=True, timeout=300 if args[0] == "install" else 90).strip()
+def adb(*args, timeout=None):
+    if timeout is None:
+        timeout = 300 if args[0] == "install" else 90
+    return subprocess.check_output(["adb", *args], text=True, timeout=timeout).strip()
 
 
 def press(key):
     adb("shell", "input", "keyevent", key)
 
 
-def resumed_activity():
-    activities = adb("shell", "dumpsys", "activity", "activities")
+def activity_component(line):
+    match = re.search(r"\bu\d+ ([\w.]+/[\w.$]+)", line)
+    return match[1] if match else None
+
+
+def resumed_component(activities):
     for line in activities.splitlines():
-        if re.search(r"\b(?:mResumedActivity|topResumedActivity|ResumedActivity):", line):
-            match = re.search(r"\bu\d+ (\S+/\S+)", line)
-            if match:
-                return match[1]
+        if re.search(r"\b(?:mResumedActivity|topResumedActivity|ResumedActivity)[:=]", line):
+            if component := activity_component(line):
+                return component
     return None
 
 
-def wait_for(read, matches, description):
+def resumed_activity():
+    return resumed_component(adb("shell", "dumpsys", "activity", "activities"))
+
+
+def wait_for(read, matches, description, *, deadline=None):
     observed = None
-    deadline = time.monotonic() + 30
+    if deadline is None:
+        deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         observed = read()
         if matches(observed):
             return observed
-        time.sleep(0.5)
+        time.sleep(min(0.5, max(0, deadline - time.monotonic())))
     raise AssertionError(f"Expected {description}. Last observation: {observed!r}")
 
 
-def window_nodes():
+class HierarchyUnavailable(RuntimeError):
+    pass
+
+
+def window_nodes(*, timeout=None):
     try:
-        adb("shell", "rm", "-f", DUMP)
-        adb("shell", "uiautomator", "dump", DUMP)
-        window = ET.fromstring(adb("exec-out", "cat", DUMP))
-    except (ET.ParseError, subprocess.CalledProcessError):
-        return ()
-    return window.iter("node")
+        if timeout is None:
+            adb("shell", "rm", "-f", DUMP)
+            adb("shell", "uiautomator", "dump", DUMP)
+            output = adb("exec-out", "cat", DUMP)
+        else:
+            # A per-read file keeps an earlier timed-out dump out of the next observation.
+            path = f"{DUMP}.{time.monotonic_ns()}"
+            output = adb("shell", f"trap 'rm -f {path}' EXIT; "
+                         f"uiautomator dump {path} >/dev/null 2>&1; "
+                         f"if [ -s {path} ]; then cat {path}; fi",
+                         timeout=timeout)
+        nodes = list(ET.fromstring(output).iter("node"))
+        if nodes:
+            return nodes
+        unavailable = "empty hierarchy"
+    except ET.ParseError:
+        unavailable = "missing or invalid hierarchy"
+    except subprocess.TimeoutExpired:
+        if timeout is None:
+            raise
+        unavailable = "hierarchy read timed out"
+    except subprocess.CalledProcessError:
+        unavailable = "hierarchy command failed"
+    if timeout is not None:
+        raise HierarchyUnavailable(unavailable)
+    return ()
 
 
-def home_tiles():
-    return [node for node in window_nodes()
+def home_tiles(*, timeout=None):
+    return [node for node in window_nodes(timeout=timeout)
             if node.get("package") == PILOT and node.get("focusable") == "true"
             and node.get("content-desc") and node.get("resource-id") not in SETUP_IDS]
 
@@ -77,8 +111,8 @@ def home_tile_label(node):
     return "Layout profile" if label.startswith("Layout profile, ") else label
 
 
-def selected_row():
-    return next((home_tile_label(node) for node in home_tiles()
+def selected_row(*, timeout=None):
+    return next((home_tile_label(node) for node in home_tiles(timeout=timeout)
                  if node.get("focused") == "true"), None)
 
 

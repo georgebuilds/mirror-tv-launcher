@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 _spec = importlib.util.spec_from_file_location("tv_return", Path(__file__).with_name("test-tv-app-return.py"))
 tv = importlib.util.module_from_spec(_spec)
@@ -83,9 +84,60 @@ def order(state, first, second):
 
 
 def restart():
+    old_pids = tv.adb("shell", f"pidof {tv.PILOT} || true").split()
     tv.adb("shell", "am", "force-stop", tv.PILOT)
-    tv.adb("shell", "am", "start", "-W", "-n", PILOT_ACTIVITY)
-    tv.wait_for(tv.selected_row, lambda x: x == tv.SETTINGS_ROW, "settings selected on restart")
+    launch = tv.adb("shell", "am", "start", "-W", "-n", PILOT_ACTIVITY)
+    launch_status = re.search(r"(?mi)^Status: (ok|timeout|error)$", launch)
+    # Android can report a launch timeout while Home is on its way to gaining focus.
+    deadline = time.monotonic() + 30
+    state = None
+    hierarchy = "not read"
+
+    def observe_focus():
+        nonlocal state, hierarchy
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return "deadline reached before checking launcher readiness"
+        try:
+            runtime = tv.adb("shell", f"printf 'pid='; pidof {tv.PILOT} || echo; "
+                             "dumpsys activity activities; dumpsys window | grep mCurrentFocus || true",
+                             timeout=min(8, remaining))
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+            return "launcher readiness unavailable"
+        pid_line, _, activity_window_dump = runtime.partition("\n")
+        pids = pid_line.removeprefix("pid=").split()
+        activity = tv.resumed_component(activity_window_dump)
+        window = next((tv.activity_component(line) for line in activity_window_dump.splitlines()
+                       if "mCurrentFocus=" in line), None)
+        state = {"pids": pids, "resumed": activity, "window": window}
+        if (not pids or not set(pids).isdisjoint(old_pids) or activity != PILOT_ACTIVITY
+                or window not in (PILOT_ACTIVITY, f"{tv.PILOT}/{tv.PILOT}.HomeScreen")):
+            return "new launcher process with focused Home window not ready"
+
+        started = time.monotonic()
+        remaining = deadline - started
+        if remaining <= 0:
+            return "deadline reached before reading the hierarchy"
+        try:
+            row = tv.selected_row(timeout=min(10, remaining))
+            if row == tv.SETTINGS_ROW:
+                result = row
+            elif row is None:
+                result = "no focused Home tile"
+            else:
+                result = "another Home tile focused"
+        except tv.HierarchyUnavailable as unavailable:
+            result = str(unavailable)
+        hierarchy = f"{result} after {time.monotonic() - started:.2f}s"
+        return result
+
+    try:
+        tv.wait_for(observe_focus, lambda value: value == tv.SETTINGS_ROW,
+                    "settings selected on restart", deadline=deadline)
+    except AssertionError as failure:
+        status = launch_status[1] if launch_status else "unreported"
+        raise AssertionError(f"{failure} Launch status {status}. Previous PIDs {old_pids}. "
+                             f"Last launcher state {state}. Last hierarchy {hierarchy}.") from None
 
 
 def screen():
