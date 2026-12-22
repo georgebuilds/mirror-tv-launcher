@@ -410,12 +410,17 @@ internal object LayoutProfile {
     fun read(stream: InputStream): ProfileImport = try {
         ProfileJsonReader.read(stream)
     } catch (failure: MalformedProfileJsonException) {
-        // Preserve the exception the Android reader exposed when rewinding a final slash.
-        val previous = if (failure.terminalSlash) {
-            val reportedLength = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.O) 512 else 1024
-            ArrayIndexOutOfBoundsException("length=$reportedLength; index=-1")
-        } else {
+        // The legacy messages were observed on API 26 and 36 reference emulators.
+        val reportedLength = when {
+            !failure.terminalSlash -> null
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.O -> 512
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.BAKLAVA -> 1024
+            else -> null
+        }
+        val previous = if (reportedLength == null) {
             MalformedJsonException(failure.message)
+        } else {
+            ArrayIndexOutOfBoundsException("length=$reportedLength; index=-1")
         }
         throw previous.apply { initCause(failure) }
     }

@@ -34,10 +34,19 @@ class SchemaCorpusParityTest {
         assertEquals("Use JsonReader.setLenient(true) to accept malformed JSON at line 1 column 45", failure?.message)
 
         val slash = runCatching { LayoutProfile.read("""{"version":/""".byteInputStream()) }.exceptionOrNull()
-        assertTrue(slash is ArrayIndexOutOfBoundsException)
         when (Build.VERSION.SDK_INT) {
-            26 -> assertEquals("length=512; index=-1", slash?.message)
-            36 -> assertEquals("length=1024; index=-1", slash?.message)
+            26 -> {
+                assertTrue(slash is ArrayIndexOutOfBoundsException)
+                assertEquals("length=512; index=-1", slash?.message)
+            }
+            36 -> {
+                assertTrue(slash is ArrayIndexOutOfBoundsException)
+                assertEquals("length=1024; index=-1", slash?.message)
+            }
+            else -> {
+                assertTrue(slash is MalformedJsonException)
+                assertEquals("Unexpected slash at end of input at line 1 column 13", slash?.message)
+            }
         }
     }
 
