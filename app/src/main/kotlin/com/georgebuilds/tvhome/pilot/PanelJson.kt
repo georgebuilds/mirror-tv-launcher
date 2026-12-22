@@ -6,7 +6,6 @@ import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.PanelTemplate
 import com.georgebuilds.tvhome.core.ProfileJsonInput
 import com.georgebuilds.tvhome.core.ProfileLabels
-import com.georgebuilds.tvhome.core.ProfilePanelJson
 import com.georgebuilds.tvhome.core.ProfilePanelJson.plain
 import com.georgebuilds.tvhome.core.ProfilePanelJson.readFields
 import com.georgebuilds.tvhome.core.RemoteUrlPolicy
@@ -29,9 +28,6 @@ internal object PanelJson {
 
     // A numeric canonical host never needs DNS. The shared policy restricts the URL grammar before HTTP.
     fun source(value: String): String = RemoteUrlPolicy.panelSource(value)
-
-    fun panels(reader: JsonReader): List<HookPanel> =
-        ProfilePanelJson.readPanels(AndroidProfileJsonTokens(reader))
 
     fun readStoredPanels(array: JSONArray): List<HookPanel> {
         val panels = mutableListOf<HookPanel>()

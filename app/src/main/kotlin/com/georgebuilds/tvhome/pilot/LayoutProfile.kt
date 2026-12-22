@@ -16,9 +16,7 @@ import com.georgebuilds.tvhome.core.HomeHeaderPatch
 import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeSection
-import com.georgebuilds.tvhome.core.HomeSections
 import com.georgebuilds.tvhome.core.HomeTheme
-import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.ItemConfig
 import com.georgebuilds.tvhome.core.ItemPatch
 import com.georgebuilds.tvhome.core.LayoutProfileJson
@@ -26,8 +24,6 @@ import com.georgebuilds.tvhome.core.NewAppPosition
 import com.georgebuilds.tvhome.core.NewAppVisibility
 import com.georgebuilds.tvhome.core.NewAppsPolicy
 import com.georgebuilds.tvhome.core.PanelPlacement
-import com.georgebuilds.tvhome.core.ProfileAppearanceJson
-import com.georgebuilds.tvhome.core.ProfileAppearanceJson.ParsedAppearance
 import com.georgebuilds.tvhome.core.ProfileAppearanceJson.resolveColorMode
 import com.georgebuilds.tvhome.core.ProfileAppearanceJson.resolveFont
 import com.georgebuilds.tvhome.core.ProfileAppearanceJson.resolveLayout
@@ -36,12 +32,9 @@ import com.georgebuilds.tvhome.core.ProfileAppearanceJson.resolveRadius
 import com.georgebuilds.tvhome.core.ProfileAppearanceJson.resolveRail
 import com.georgebuilds.tvhome.core.ProfileAppearanceJson.resolveShadow
 import com.georgebuilds.tvhome.core.ProfileAppearanceJson.resolveTheme
-import com.georgebuilds.tvhome.core.ProfileDeviceJson
-import com.georgebuilds.tvhome.core.ProfileHomeJson
-import com.georgebuilds.tvhome.core.ProfileHomeJson.ParsedHome
 import com.georgebuilds.tvhome.core.ProfileImport
 import com.georgebuilds.tvhome.core.ProfileJsonInput
-import com.georgebuilds.tvhome.core.ProfileJsonInput.Field
+import com.georgebuilds.tvhome.core.ProfileJsonReader
 import com.georgebuilds.tvhome.core.ProfileMeta
 import com.georgebuilds.tvhome.core.ProfilePatch
 import com.georgebuilds.tvhome.core.RailPosition
@@ -49,9 +42,7 @@ import com.georgebuilds.tvhome.core.ScheduleDay
 import com.georgebuilds.tvhome.core.SchedulePatch
 import com.georgebuilds.tvhome.core.ScheduleWindow
 import com.georgebuilds.tvhome.core.ScreenRestPatch
-import com.georgebuilds.tvhome.core.TargetResolver
 import com.georgebuilds.tvhome.core.ThumbnailFit
-import com.georgebuilds.tvhome.core.ThumbnailRules
 import com.georgebuilds.tvhome.core.ThumbnailSpec
 import com.georgebuilds.tvhome.core.TileAppearance
 import com.georgebuilds.tvhome.core.TileCornerRadius
@@ -408,14 +399,6 @@ internal object LayoutProfile {
         )
     }
 
-    // ---- Strict External Input Validation (JsonReader) ----
-
-    private fun readHome(reader: JsonReader, allowNull: Boolean): ParsedHome =
-        ProfileHomeJson.readHome(AndroidProfileJsonTokens(reader), allowNull)
-
-    private fun readItemsPatchMap(reader: JsonReader, allowNull: Boolean): LinkedHashMap<String, ItemPatch> =
-        ProfileHomeJson.readItemsPatchMap(AndroidProfileJsonTokens(reader), allowNull)
-
     private fun <T> storedStyle(obj: JSONObject?, key: String, reset: T, parse: (String) -> T): T? =
         when {
             obj == null || !obj.has(key) -> null
@@ -423,99 +406,10 @@ internal object LayoutProfile {
             else -> parse(obj.getString(key))
         }
 
-    private fun readAppearance(reader: JsonReader, allowReset: Boolean = false): ParsedAppearance =
-        ProfileAppearanceJson.readAppearance(AndroidProfileJsonTokens(reader), allowReset)
-
-    private fun readScreenRestPatch(reader: JsonReader): ScreenRestPatch =
-        ProfileJsonInput.readScreenRestPatch(AndroidProfileJsonTokens(reader))
-
-    private fun readSchedule(reader: JsonReader): List<ScheduleWindow> =
-        ProfileAppearanceJson.readSchedule(AndroidProfileJsonTokens(reader))
-
     fun read(stream: InputStream): ProfileImport {
         val source = ProfileJsonInput.readSource(stream)
-        var parsedHome: ParsedHome? = null
-        var itemPatches = linkedMapOf<String, ItemPatch>()
-        var parsedApp: ParsedAppearance? = null
-        var panels = emptyList<HookPanel>()
-        var screenRestPatch: ScreenRestPatch? = null
-        var schedule = emptyList<ScheduleWindow>()
-        var devices = emptyList<DeviceOverlay>()
-
-        val envelope = JsonReader(source.reader()).use { reader ->
-            ProfileJsonInput.readEnvelope(AndroidProfileJsonTokens(reader)) { field ->
-                when (field) {
-                    Field.HOME -> parsedHome = readHome(reader, allowNull = false)
-                    Field.ITEMS -> itemPatches = readItemsPatchMap(reader, allowNull = false)
-                    Field.APPEARANCE -> parsedApp = readAppearance(reader)
-                    Field.PANELS -> panels = PanelJson.panels(reader)
-                    Field.SCREEN_REST -> screenRestPatch = readScreenRestPatch(reader)
-                    Field.SCHEDULE -> schedule = readSchedule(reader)
-                    Field.DEVICES -> devices = ProfileDeviceJson.readDevices(AndroidProfileJsonTokens(reader))
-                }
-            }
+        return JsonReader(source.reader()).use { reader ->
+            ProfileJsonReader.read(AndroidProfileJsonTokens(reader))
         }
-
-        val items = linkedMapOf<String, ItemConfig>()
-        for ((key, patch) in itemPatches) {
-            val resolved = patch.applyTo(null)
-            if (resolved != null) items[key] = resolved
-        }
-
-        val appearance = HomeAppearance(
-            theme = parsedApp?.theme ?: HomeTheme.LUMEN,
-            colorMode = parsedApp?.colorMode ?: HomeColorMode.DARK,
-            layout = parsedApp?.layout ?: HomeLayout.GRID,
-            railPosition = parsedApp?.railPosition ?: RailPosition.LEFT,
-            panelPlacement = parsedApp?.panelPlacement ?: PanelPlacement.TOP,
-            font = parsedApp?.font ?: HomeFont.THEME_DEFAULT,
-            tiles = TileAppearance(
-                radius = parsedApp?.tileRadius ?: TileCornerRadius.THEME_DEFAULT,
-                shadow = parsedApp?.tileShadow ?: TileShadow.THEME_DEFAULT,
-                showLabels = parsedApp?.tileLabels ?: true,
-            ),
-        )
-        val screenRest = screenRestPatch?.applyTo(AmbientConfig.DEFAULT) ?: AmbientConfig.DEFAULT
-        val header = parsedHome?.header?.applyTo(HomeHeader.DEFAULT) ?: HomeHeader.DEFAULT
-        val startFocus = (parsedHome?.startFocus as? FieldPatch.Set)?.value
-
-        val imported = ProfileImport(
-            order = parsedHome?.order.orEmpty(),
-            sections = parsedHome?.sections.orEmpty(),
-            startFocus = startFocus,
-            header = header,
-            appearance = appearance,
-            panels = panels,
-            hidden = parsedHome?.hidden?.toList().orEmpty(),
-            shown = parsedHome?.shown?.toList().orEmpty(),
-            items = items.toMap(),
-            screenRest = screenRest,
-            schedule = schedule,
-            newApps = parsedHome?.newApps ?: NewAppsPolicy(),
-            schemaUrl = envelope.schemaUrl,
-            meta = envelope.meta?.takeUnless { it.isEmpty },
-            devices = devices,
-        )
-
-        // Validate every overlay resolves cleanly (section startFocus, hidden/shown, thumbnail count <= 64).
-        val baseProfile = imported.toFleetDocument().base
-        for (overlay in devices) {
-            val resolved = FleetProfile.apply(baseProfile, overlay.set)
-            require(resolved.hidden.none { it in resolved.shown }) {
-                "Device overlay ${overlay.id} puts a target in both hidden and shown."
-            }
-            require(!TargetResolver.hasPackageConflict(resolved.hidden, resolved.shown)) {
-                "Device overlay ${overlay.id} has a package conflict between hidden and shown."
-            }
-            if (resolved.startFocus != null) {
-                require(HomeSections.isValidStartFocus(resolved.startFocus!!, resolved.sections)) {
-                    "Device overlay ${overlay.id} startFocus references an unknown section."
-                }
-            }
-            require(resolved.thumbnails.size <= ThumbnailRules.MAX_THUMBNAILS) {
-                "Device overlay ${overlay.id} exceeds ${ThumbnailRules.MAX_THUMBNAILS} custom thumbnails."
-            }
-        }
-        return imported
     }
 }
