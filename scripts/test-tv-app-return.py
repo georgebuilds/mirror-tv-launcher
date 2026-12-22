@@ -18,7 +18,9 @@ SETUP_IDS = (
 )
 DUMP = "/data/local/tmp/tvhome-app-return.xml"
 GUEST_DUMP_SECONDS = 15  # Android waits up to 10 seconds for idle before serializing.
-HIERARCHY_READ_SECONDS = GUEST_DUMP_SECONDS + 3  # ADB startup and output transport.
+MIN_GUEST_DUMP_SECONDS = 12  # Keep time for startup and serialization after the idle wait.
+ADB_TRANSPORT_SECONDS = 3
+HIERARCHY_READ_SECONDS = GUEST_DUMP_SECONDS + ADB_TRANSPORT_SECONDS
 
 
 def adb(*args, timeout=None):
@@ -70,12 +72,13 @@ class HierarchyCleanupUnconfirmed(RuntimeError):
 
 def bounded_hierarchy(timeout):
     path = f"{DUMP}.{time.monotonic_ns()}"
+    guest_seconds = min(GUEST_DUMP_SECONDS, int(timeout - ADB_TRANSPORT_SECONDS))
     # Both TV images' uiautomator launchers exec app_process. Toybox waits for
     # that child and reports an expiry via -v, with different exit codes on 26 and 36.
     command = f"""
 trap '' HUP
 trap 'rm -f {path} {path}.status' EXIT
-timeout -v -s KILL {GUEST_DUMP_SECONDS} sh -c 'exec uiautomator dump "$1" >/dev/null 2>&1' dump {path} 2>{path}.status
+timeout -v -s KILL {guest_seconds} sh -c 'exec uiautomator dump "$1" >/dev/null 2>&1' dump {path} 2>{path}.status
 status=$?
 if [ "$status" -ne 0 ]; then
     if grep -Eq '^(timeout pid [0-9]+ signal 9|timeout: sending signal KILL to command )' {path}.status; then

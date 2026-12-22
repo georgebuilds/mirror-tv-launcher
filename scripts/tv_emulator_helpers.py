@@ -115,11 +115,11 @@ def restart():
             return "new launcher process with focused Home window not ready"
 
         started = time.monotonic()
-        remaining = deadline - started
-        if remaining < tv.HIERARCHY_READ_SECONDS:
+        read_seconds = min(tv.HIERARCHY_READ_SECONDS, int(deadline - started))
+        if read_seconds < tv.MIN_GUEST_DUMP_SECONDS + tv.ADB_TRANSPORT_SECONDS:
             raise AssertionError("Restart observation budget cannot fit a complete hierarchy read.")
         try:
-            row = tv.selected_row(timeout=tv.HIERARCHY_READ_SECONDS)
+            row = tv.selected_row(timeout=read_seconds)
             if row == tv.SETTINGS_ROW:
                 result = row
             elif row is None:
@@ -130,17 +130,22 @@ def restart():
             result = str(unavailable)
         except tv.HierarchyCleanupUnconfirmed as unconfirmed:
             hierarchy = f"{unconfirmed} after {time.monotonic() - started:.2f}s"
-            raise AssertionError("Stopped restart observation before another hierarchy read.") from None
-        hierarchy = f"{result} after {time.monotonic() - started:.2f}s"
+            raise
+        observed_at = time.monotonic()
+        hierarchy = f"{result} after {observed_at - started:.2f}s"
+        if observed_at >= deadline:
+            raise AssertionError("Restart observation deadline reached.")
         return result
 
     try:
         tv.wait_for(observe_focus, lambda value: value == tv.SETTINGS_ROW,
                     "settings selected on restart", deadline=deadline)
-    except AssertionError as failure:
+    except (AssertionError, tv.HierarchyCleanupUnconfirmed) as failure:
         status = launch_status[1] if launch_status else "unreported"
-        raise AssertionError(f"{failure} Launch status {status}. Previous PIDs {old_pids}. "
-                             f"Last launcher state {state}. Last hierarchy {hierarchy}.") from None
+        summary = ("Stopped restart observation before another hierarchy read."
+                   if isinstance(failure, tv.HierarchyCleanupUnconfirmed) else str(failure))
+        raise type(failure)(f"{summary} Launch status {status}. Previous PIDs {old_pids}. "
+                            f"Last launcher state {state}. Last hierarchy {hierarchy}.") from None
 
 
 def screen():
