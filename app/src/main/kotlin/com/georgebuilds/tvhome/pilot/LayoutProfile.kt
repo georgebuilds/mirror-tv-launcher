@@ -1,5 +1,7 @@
 package com.georgebuilds.tvhome.pilot
 
+import android.os.Build
+import android.util.MalformedJsonException
 import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.AppearanceSchedule
 import com.georgebuilds.tvhome.core.DeviceMatch
@@ -19,6 +21,7 @@ import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.ItemConfig
 import com.georgebuilds.tvhome.core.ItemPatch
 import com.georgebuilds.tvhome.core.LayoutProfileJson
+import com.georgebuilds.tvhome.core.MalformedProfileJsonException
 import com.georgebuilds.tvhome.core.NewAppPosition
 import com.georgebuilds.tvhome.core.NewAppVisibility
 import com.georgebuilds.tvhome.core.NewAppsPolicy
@@ -404,5 +407,16 @@ internal object LayoutProfile {
             else -> parse(obj.getString(key))
         }
 
-    fun read(stream: InputStream): ProfileImport = ProfileJsonReader.read(stream, ::AndroidProfileJsonTokens)
+    fun read(stream: InputStream): ProfileImport = try {
+        ProfileJsonReader.read(stream)
+    } catch (failure: MalformedProfileJsonException) {
+        // Preserve the exception the Android reader exposed when rewinding a final slash.
+        val previous = if (failure.terminalSlash) {
+            val reportedLength = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.O) 512 else 1024
+            ArrayIndexOutOfBoundsException("length=$reportedLength; index=-1")
+        } else {
+            MalformedJsonException(failure.message)
+        }
+        throw previous.apply { initCause(failure) }
+    }
 }

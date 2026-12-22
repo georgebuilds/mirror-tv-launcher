@@ -2,6 +2,10 @@
 
 Mirror TV Launcher bundles four static TrueType font pairs in `app/src/main/res/font/` for optional TV UI typography (`appearance.font`). All bundled fonts are licensed under the SIL Open Font License, Version 1.1 (SIL OFL 1.1).
 
+## Profile JSON cursor
+
+`core/src/main/kotlin/com/georgebuilds/tvhome/core/StrictProfileJsonTokens.kt` adapts the strict tokenization behavior of [AOSP JsonReader](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r1/core/java/android/util/JsonReader.java). Copyright 2010 The Android Open Source Project. The adaptation uses Kotlin, the profile token interface and standard JVM types. It omits lenient mode, value skipping, numeric conversions and Android's string pool. It is distributed under the [Apache License, Version 2.0](licenses/Apache-2.0.txt).
+
 ## Bundled Fonts
 
 ### Atkinson Hyperlegible Next

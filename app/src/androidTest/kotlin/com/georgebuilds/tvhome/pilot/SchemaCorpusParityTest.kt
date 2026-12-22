@@ -1,5 +1,7 @@
 package com.georgebuilds.tvhome.pilot
 
+import android.os.Build
+import android.util.MalformedJsonException
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -24,6 +26,20 @@ class SchemaCorpusParityTest {
 
     private fun readAssetBytes(path: String): ByteArray =
         testAssets.open(path).use { it.readBytes() }
+
+    @Test fun lexicalDiagnosticsRemainCompatibleWithTheAndroidReader() {
+        val boolean = """{"version":1,"screenRest":{"showClock":falſe}}"""
+        val failure = runCatching { LayoutProfile.read(boolean.byteInputStream()) }.exceptionOrNull()
+        assertTrue(failure is MalformedJsonException)
+        assertEquals("Use JsonReader.setLenient(true) to accept malformed JSON at line 1 column 45", failure?.message)
+
+        val slash = runCatching { LayoutProfile.read("""{"version":/""".byteInputStream()) }.exceptionOrNull()
+        assertTrue(slash is ArrayIndexOutOfBoundsException)
+        when (Build.VERSION.SDK_INT) {
+            26 -> assertEquals("length=512; index=-1", slash?.message)
+            36 -> assertEquals("length=1024; index=-1", slash?.message)
+        }
+    }
 
     @Test fun publishedSchemaAssetDeclaresDraft202012AndCanonicalId() {
         val raw = readAssetBytes("mirror-profile.v1.json").toString(Charsets.UTF_8)
