@@ -116,10 +116,10 @@ def restart():
 
         started = time.monotonic()
         remaining = deadline - started
-        if remaining <= 0:
-            return "deadline reached before reading the hierarchy"
+        if remaining < tv.HIERARCHY_READ_SECONDS:
+            raise AssertionError("Restart observation budget cannot fit a complete hierarchy read.")
         try:
-            row = tv.selected_row(timeout=min(10, remaining))
+            row = tv.selected_row(timeout=tv.HIERARCHY_READ_SECONDS)
             if row == tv.SETTINGS_ROW:
                 result = row
             elif row is None:
@@ -128,6 +128,9 @@ def restart():
                 result = "another Home tile focused"
         except tv.HierarchyUnavailable as unavailable:
             result = str(unavailable)
+        except tv.HierarchyCleanupUnconfirmed as unconfirmed:
+            hierarchy = f"{unconfirmed} after {time.monotonic() - started:.2f}s"
+            raise AssertionError("Stopped restart observation before another hierarchy read.") from None
         hierarchy = f"{result} after {time.monotonic() - started:.2f}s"
         return result
 
