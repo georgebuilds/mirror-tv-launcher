@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -69,6 +70,7 @@ def run():
     layout.EVIDENCE.mkdir(parents=True, exist_ok=True)
     tv.adb("install", "-r", SIDELOAD_APK)
 
+    failure = None
     try:
         # 1. Seed a clean v3 profile (no shown entries, no hidden entries) and verify fresh Home hides standard/hybrid apps cleanly.
         layout.restart()
@@ -238,15 +240,25 @@ def run():
             "Menu/App info launch, and uninstall neighbor clamp verified.",
             flush=True,
         )
+    except BaseException as error:
+        failure = error
+        raise
     finally:
-        tv.adb("install", "-r", SIDELOAD_APK)
-        # Reset layout back to clean default so downstream suites start cleanly.
-        layout.restart()
-        layout.profiles_menu()
-        layout.choose("Reset to default layout")
-        layout.profile_case("sideload-cleanup-reset", lambda s: [t.lower() for t in s["focused"]] == ["cancel"])
-        layout.applies()
-        tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "clean reset after sideload suite")
+        try:
+            tv.adb("install", "-r", SIDELOAD_APK)
+            # Cancellation can leave a hierarchy read running in the guest.
+            if not isinstance(failure, (KeyboardInterrupt, tv.HierarchyCleanupUnconfirmed)):
+                # Reset layout back to clean default so downstream suites start cleanly.
+                layout.restart()
+                layout.profiles_menu()
+                layout.choose("Reset to default layout")
+                layout.profile_case("sideload-cleanup-reset", lambda s: [t.lower() for t in s["focused"]] == ["cancel"])
+                layout.applies()
+                tv.wait_for(tv.resumed_activity, lambda a: a == layout.PILOT_ACTIVITY, "clean reset after sideload suite")
+        except Exception as cleanup_error:
+            if failure is None:
+                raise
+            print(f"Sideload cleanup failed: {cleanup_error}", file=sys.stderr)
 
 
 if __name__ == "__main__":

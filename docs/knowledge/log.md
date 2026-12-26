@@ -1,5 +1,9 @@
 # Activity log
 
+## 2026-12-22
+
+- Moved [strict profile tokenization](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) to a JVM cursor that preserves Android's lexical behavior. The app retains its previous malformed-JSON exception at the file, LAN and Sync boundary.
+
 ## 2026-12-21
 
 - Moved the [strict profile stream entry point](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) into Kotlin core. It validates source bytes before opening the token cursor and closes the cursor on success or failure. The Android adapter still tokenizes the source.

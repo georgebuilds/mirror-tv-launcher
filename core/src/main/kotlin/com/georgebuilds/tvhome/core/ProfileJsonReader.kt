@@ -8,10 +8,12 @@ import java.io.Closeable
 import java.io.InputStream
 import java.io.Reader
 
-/** Decodes a complete strict v1 profile from the caller's JSON token stream. */
+/** Decodes a complete strict v1 profile. */
 object ProfileJsonReader {
+    fun read(stream: InputStream): ProfileImport = read(stream, ::StrictProfileJsonTokens)
+
     /** Validate raw input before opening the cursor, then close the cursor after decoding. The caller owns [stream]. */
-    fun <Cursor> read(stream: InputStream, openTokens: (Reader) -> Cursor): ProfileImport
+    internal fun <Cursor> read(stream: InputStream, openTokens: (Reader) -> Cursor): ProfileImport
         where Cursor : Tokens, Cursor : Closeable =
         openTokens(ProfileJsonInput.readSource(stream).reader()).use { read(it) }
 

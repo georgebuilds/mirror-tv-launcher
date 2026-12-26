@@ -17,49 +17,125 @@ SETUP_IDS = (
     f"{PILOT}:id/home_setup_skip",
 )
 DUMP = "/data/local/tmp/tvhome-app-return.xml"
+GUEST_DUMP_SECONDS = 15  # Android waits up to 10 seconds for idle before serializing.
+MIN_GUEST_DUMP_SECONDS = 12  # Keep time for startup and serialization after the idle wait.
+ADB_TRANSPORT_SECONDS = 3
+HIERARCHY_READ_SECONDS = GUEST_DUMP_SECONDS + ADB_TRANSPORT_SECONDS
 
 
-def adb(*args):
-    return subprocess.check_output(["adb", *args], text=True, timeout=300 if args[0] == "install" else 90).strip()
+def adb(*args, timeout=None):
+    if timeout is None:
+        timeout = 300 if args[0] == "install" else 90
+    return subprocess.check_output(["adb", *args], text=True, timeout=timeout).strip()
 
 
 def press(key):
     adb("shell", "input", "keyevent", key)
 
 
-def resumed_activity():
-    activities = adb("shell", "dumpsys", "activity", "activities")
+def activity_component(line):
+    match = re.search(r"\bu\d+ ([\w.]+/[\w.$]+)", line)
+    return match[1] if match else None
+
+
+def resumed_component(activities):
     for line in activities.splitlines():
-        if re.search(r"\b(?:mResumedActivity|topResumedActivity|ResumedActivity):", line):
-            match = re.search(r"\bu\d+ (\S+/\S+)", line)
-            if match:
-                return match[1]
+        if re.search(r"\b(?:mResumedActivity|topResumedActivity|ResumedActivity)[:=]", line):
+            if component := activity_component(line):
+                return component
     return None
 
 
-def wait_for(read, matches, description):
+def resumed_activity():
+    return resumed_component(adb("shell", "dumpsys", "activity", "activities"))
+
+
+def wait_for(read, matches, description, *, deadline=None):
     observed = None
-    deadline = time.monotonic() + 30
+    if deadline is None:
+        deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         observed = read()
         if matches(observed):
             return observed
-        time.sleep(0.5)
+        time.sleep(min(0.5, max(0, deadline - time.monotonic())))
     raise AssertionError(f"Expected {description}. Last observation: {observed!r}")
 
 
-def window_nodes():
+class HierarchyUnavailable(RuntimeError):
+    pass
+
+
+class HierarchyCleanupUnconfirmed(RuntimeError):
+    pass
+
+
+def bounded_hierarchy(timeout):
+    path = f"{DUMP}.{time.monotonic_ns()}"
+    guest_seconds = min(GUEST_DUMP_SECONDS, int(timeout - ADB_TRANSPORT_SECONDS))
+    # Both TV images' uiautomator launchers exec app_process. Toybox waits for
+    # that child and reports an expiry via -v, with different exit codes on 26 and 36.
+    command = f"""
+trap '' HUP
+trap 'rm -f {path} {path}.status' EXIT
+timeout -v -s KILL {guest_seconds} sh -c 'exec uiautomator dump "$1" >/dev/null 2>&1' dump {path} 2>{path}.status
+status=$?
+if [ "$status" -ne 0 ]; then
+    if grep -Eq '^(timeout pid [0-9]+ signal 9|timeout: sending signal KILL to command )' {path}.status; then
+        result=expired
+    else
+        result=failed:$status
+    fi
+elif [ -s {path} ]; then
+    exec 3<{path}
+    result=ok
+else
+    result=missing
+fi
+rm -f {path} {path}.status || exit 1
+trap - EXIT
+if [ "$result" = ok ]; then cat <&3 || exit 1; fi
+printf '\\ncompleted:%s\\n' "$result"
+"""
     try:
-        adb("shell", "rm", "-f", DUMP)
-        adb("shell", "uiautomator", "dump", DUMP)
-        window = ET.fromstring(adb("exec-out", "cat", DUMP))
-    except (ET.ParseError, subprocess.CalledProcessError):
-        return ()
-    return window.iter("node")
+        output = adb("shell", command, timeout=timeout)
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+        raise HierarchyCleanupUnconfirmed("ADB hierarchy result lost before guest cleanup was confirmed") from None
+    xml, _, completed = output.rpartition("\n")
+    if completed == "completed:ok":
+        return xml
+    if completed == "completed:expired":
+        raise HierarchyUnavailable("guest hierarchy timed out")
+    if completed == "completed:missing":
+        raise HierarchyUnavailable("missing hierarchy")
+    if failure := re.fullmatch(r"completed:failed:([0-9]+)", completed):
+        raise HierarchyUnavailable(f"guest hierarchy command failed (exit {failure[1]})")
+    raise HierarchyCleanupUnconfirmed("ADB hierarchy result did not confirm guest cleanup")
 
 
-def home_tiles():
-    return [node for node in window_nodes()
+def window_nodes(*, timeout=None):
+    try:
+        if timeout is None:
+            adb("shell", "rm", "-f", DUMP)
+            adb("shell", "uiautomator", "dump", DUMP)
+            output = adb("exec-out", "cat", DUMP)
+        else:
+            output = bounded_hierarchy(timeout)
+        nodes = list(ET.fromstring(output).iter("node"))
+        if nodes:
+            return nodes
+        unavailable = "empty hierarchy"
+    except ET.ParseError:
+        unavailable = "missing or invalid hierarchy"
+    except subprocess.CalledProcessError:
+        unavailable = "hierarchy command failed"
+    if timeout is not None:
+        raise HierarchyUnavailable(unavailable)
+    return ()
+
+
+def home_tiles(*, timeout=None):
+    return [node for node in window_nodes(timeout=timeout)
             if node.get("package") == PILOT and node.get("focusable") == "true"
             and node.get("content-desc") and node.get("resource-id") not in SETUP_IDS]
 
@@ -77,8 +153,8 @@ def home_tile_label(node):
     return "Layout profile" if label.startswith("Layout profile, ") else label
 
 
-def selected_row():
-    return next((home_tile_label(node) for node in home_tiles()
+def selected_row(*, timeout=None):
+    return next((home_tile_label(node) for node in home_tiles(timeout=timeout)
                  if node.get("focused") == "true"), None)
 
 
