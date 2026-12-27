@@ -5,6 +5,9 @@ plugins {
 kotlin {
     jvmToolchain(21)
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    // JaCoCo 0.8.16 recognizes the exhaustive when bytecode used with Kotlin's 2.4 API.
+    // Remove the API pin once JaCoCo 0.8.17 with Kotlin 2.5 filtering is stable.
+    compilerOptions.apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_4)
 }
 java {
     sourceCompatibility = JavaVersion.VERSION_17
@@ -27,7 +30,7 @@ tasks.jacocoTestCoverageVerification {
             for (metric in listOf("LINE", "BRANCH")) {
                 limit {
                     counter = metric
-                    minimum = BigDecimal.ONE
+                    minimum = BigDecimal("1.0000")
                 }
             }
         }

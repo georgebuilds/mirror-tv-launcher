@@ -22,6 +22,8 @@ See [offline layout profiles](layout-profile.md), [household fleet profiles](fle
 
 Mirror builds with Kotlin 2.5.0, the Android Gradle Plugin (AGP) 9.4.1, Gradle 9.6.1, and Temurin 21. AGP supplies built-in Kotlin for the Android modules, and `:core` applies the Kotlin JVM plugin. The build uses SDK Platform 37.0 and Build Tools 36.0.0, targets API 37, and supports Android TV from API 26. [Kotlin compatibility](https://kotlinlang.org/docs/gradle-configure-project.html) · [AGP compatibility](https://developer.android.com/build/releases/agp-9-4-0-release-notes)
 
+The JVM module targets Kotlin's 2.4 library API while using JaCoCo 0.8.16. That API setting selects the exhaustive `when` bytecode that JaCoCo 0.8.16 recognizes, so the core still enforces 100% line and branch coverage. JaCoCo tracks support for the newer bytecode in 0.8.17. [JaCoCo coverage filter](https://github.com/jacoco/jacoco/pull/2384)
+
 Pilot CI checks the packaged SDK floor and target for both flavors in debug and release. It builds the unsigned FOSS and Play release APKs again from the same Git tree in a separate directory with the build cache disabled, then compares their SHA-256 checksums.
 
 The optional LAN reader uses Square's [OkHttp](https://square.github.io/okhttp/) 5.3.2 and its [Okio](https://square.github.io/okio/) dependency under Apache License 2.0. Gradle resolves these libraries from Maven Central. The panel views, contracts and fixtures are original project code.
