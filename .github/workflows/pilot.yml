@@ -48,8 +48,9 @@ jobs:
         shell: bash
         run: |
           sha256sum app/build/outputs/apk/{foss,play}/release/*-unsigned.apk | tee "$RUNNER_TEMP/mirror-release.sha256"
-          mkdir "$RUNNER_TEMP/mirror-rebuild"
-          git archive HEAD | tar -x -C "$RUNNER_TEMP/mirror-rebuild"
+          # AGP reads .git/HEAD to embed the release APK's source revision.
+          git clone --no-checkout . "$RUNNER_TEMP/mirror-rebuild"
+          git -C "$RUNNER_TEMP/mirror-rebuild" checkout --detach "$(git rev-parse HEAD)"
           cd "$RUNNER_TEMP/mirror-rebuild"
           ./gradlew --no-build-cache :app:assembleRelease
           sha256sum --check "$RUNNER_TEMP/mirror-release.sha256"

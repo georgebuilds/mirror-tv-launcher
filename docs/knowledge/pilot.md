@@ -24,7 +24,7 @@ Mirror builds with Kotlin 2.5.0, the Android Gradle Plugin (AGP) 9.4.1, Gradle 9
 
 The JVM module targets Kotlin's 2.4 library API while using JaCoCo 0.8.16. That API setting selects the exhaustive `when` bytecode that JaCoCo 0.8.16 recognizes, so the core still enforces 100% line and branch coverage. JaCoCo tracks support for the newer bytecode in 0.8.17. [JaCoCo coverage filter](https://github.com/jacoco/jacoco/pull/2384)
 
-Pilot CI checks the packaged SDK floor and target for both flavors in debug and release. It builds the unsigned FOSS and Play release APKs again from the same Git tree in a separate directory with the build cache disabled, then compares their SHA-256 checksums.
+Pilot CI checks the packaged SDK floor and target for both flavors in debug and release. It builds the unsigned FOSS and Play release APKs again with the build cache disabled in a fresh Git clone at the same commit, then compares their SHA-256 checksums. The clone retains the source revision that AGP embeds in release APKs.
 
 The optional LAN reader uses Square's [OkHttp](https://square.github.io/okhttp/) 5.3.2 and its [Okio](https://square.github.io/okio/) dependency under Apache License 2.0. Gradle resolves these libraries from Maven Central. The panel views, contracts and fixtures are original project code.
 
