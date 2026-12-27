@@ -31,7 +31,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Test, lint and assemble the pilot
-        run: ./gradlew :core:check :core:jacocoTestReport :app:testFossDebugUnitTest :app:testPlayDebugUnitTest :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug
+        run: ./gradlew --no-build-cache :core:check :core:jacocoTestReport :app:testFossDebugUnitTest :app:testPlayDebugUnitTest :app:lintFossDebug :app:lintPlayDebug :app:assembleFossDebug :app:assemblePlayDebug :app:assembleRelease :test-fixture:assembleDebug :test-sideload-fixture:assembleDebug
       - name: Test the phone editor in Node and headless Chrome
         run: |
           ./gradlew :core:writeEditorFixture
@@ -44,6 +44,16 @@ jobs:
           fail_ci_if_error: false
       - name: Inspect debug and release APKs
         run: python3 scripts/check-variant-apks.py
+      - name: Verify unsigned release APK reproducibility
+        shell: bash
+        run: |
+          sha256sum app/build/outputs/apk/{foss,play}/release/*-unsigned.apk | tee "$RUNNER_TEMP/mirror-release.sha256"
+          # AGP reads .git/HEAD to embed the release APK's source revision.
+          git clone --no-checkout . "$RUNNER_TEMP/mirror-rebuild"
+          git -C "$RUNNER_TEMP/mirror-rebuild" checkout --detach "$(git rev-parse HEAD)"
+          cd "$RUNNER_TEMP/mirror-rebuild"
+          ./gradlew --no-build-cache :app:assembleRelease
+          sha256sum --check "$RUNNER_TEMP/mirror-release.sha256"
       - name: Validate profile JSON Schema and fixture corpus
         run: python3 scripts/validate-profile-schema.py
       - name: Verify knowledge

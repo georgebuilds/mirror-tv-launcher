@@ -84,6 +84,10 @@ for flavor, build_type, apk in VARIANTS:
     def dump(*args):
         return subprocess.check_output([aapt, "dump", *args], text=True)
 
+    badging = dump("badging", apk).splitlines()
+    for sdk in ("sdkVersion:'26'", "targetSdkVersion:'37'"):
+        assert sdk in badging, f"{apk}: missing {sdk} in packaged SDK bounds"
+
     manifest = dump("xmltree", apk, "AndroidManifest.xml")
     for category in ("DEFAULT", "HOME", "LEANBACK_LAUNCHER"):
         assert f'"android.intent.category.{category}"' in manifest, f"{apk}: missing category {category}"
