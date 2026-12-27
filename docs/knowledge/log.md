@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- Prepared [GitHub APK release staging](release.md) for version 0.1.0 and added API 26 install and update checks with a disposable signer. The first public APK release requires physical phone browser verification and approved custody of the dedicated release key.
+
 - Updated the [pilot build toolchain](pilot.md#build-toolchain) to Kotlin 2.5.0, Android Gradle Plugin 9.4.1, and Gradle 9.6.1. The JVM module targets the Kotlin library API supported by the stable JaCoCo coverage filter. CI checks the packaged Android SDK bounds and compares both unsigned release APKs against a fresh build of the same Git revision.
 
 ## 2026-12-22

@@ -9,8 +9,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1-dev"
+        versionCode = 2
+        versionName = "0.1.0"
     }
     flavorDimensions += "distribution"
     productFlavors {
