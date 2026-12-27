@@ -1,5 +1,9 @@
 # Activity log
 
+## 2026-12-27
+
+- Updated the [pilot build toolchain](pilot.md#build-toolchain) to Kotlin 2.5.0, Android Gradle Plugin 9.4.1, and Gradle 9.6.1. CI checks the packaged Android SDK bounds and compares both unsigned release APKs against a fresh build in a separate directory.
+
 ## 2026-12-22
 
 - Moved [strict profile tokenization](layout-profile.md#package-targets-newapps-and-fleet-manifests-in-unified-v1) to a JVM cursor that preserves Android's lexical behavior. The app retains its previous malformed-JSON exception at the file, LAN and Sync boundary.
