@@ -18,6 +18,7 @@ profile = tv.PILOT + "/.ProfileScreen"
 fixture = tv.FIXTURE + "/.FixtureScreen"
 SETUP_PRIMARY_ID = tv.SETUP_IDS[0]
 SETUP_SKIP_ID = tv.SETUP_IDS[1]
+HOME_BUTTON_MENU_MAX_STEPS = 25
 
 VIEW_LINE_RE = re.compile(
     r"\{[0-9a-fA-F]+\s+([VIG])\S+\s+(\S+)\s+[^}]*\s+(?:app|com\.georgebuilds\.tvhome\.pilot):id/([A-Za-z0-9_]+)(?:\s+[^}]*)?\}"
@@ -95,7 +96,7 @@ def check_menu(status, open_settings=True):
             lambda views: views.get("home_button_row_on", (None, False))[0] == "V",
             "On status row in Layout profile",
         )
-        for _ in range(18):
+        for _ in range(HOME_BUTTON_MENU_MAX_STEPS):
             if top_activity_views(profile).get("home_button_row_on") == ("V", True):
                 break
             tv.press("KEYCODE_DPAD_DOWN")
@@ -106,7 +107,7 @@ def check_menu(status, open_settings=True):
             return next((node.get("text") for node in tv.window_nodes()
                          if node.get("selected") == "true" and node.get("text")), None)
 
-        for _ in range(18):
+        for _ in range(HOME_BUTTON_MENU_MAX_STEPS):
             if selected() == label:
                 break
             tv.press("KEYCODE_DPAD_DOWN")
