@@ -1,16 +1,19 @@
 package com.georgebuilds.tvhome.pilot
 
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Shader
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.widget.LinearLayout
 import android.widget.TextView
 import com.georgebuilds.tvhome.core.AmbientConfig
 import com.georgebuilds.tvhome.core.FleetDocument
@@ -300,18 +303,42 @@ class WallpaperJourneyTest {
             assertSame(panel, subtitle.parent)
             title.textSize = 46f
         }
-        for (direction in listOf(View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL)) {
-            instrumentation.runOnMainSync { live.surface.layoutDirection = direction }
-            waitOnUi("Header panel follows the start edge and fits both lines") {
-                val onStart = if (direction == View.LAYOUT_DIRECTION_LTR) {
-                    panel.left == live.surface.paddingLeft
-                } else {
-                    panel.right == live.surface.width - live.surface.paddingRight
+        val applicationInfo = live.applicationInfo
+        val originalFlags = applicationInfo.flags
+        try {
+            instrumentation.runOnMainSync {
+                applicationInfo.flags = originalFlags or ApplicationInfo.FLAG_SUPPORTS_RTL
+            }
+            for (direction in listOf(View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL)) {
+                for (gravity in listOf(Gravity.START, Gravity.CENTER_HORIZONTAL, Gravity.END)) {
+                    instrumentation.runOnMainSync {
+                        live.surface.layoutDirection = direction
+                        val params = panel.layoutParams as LinearLayout.LayoutParams
+                        params.gravity = gravity
+                        panel.layoutParams = params
+                    }
+                    waitOnUi("Header panel follows alignment and fits both lines") {
+                        val start = live.surface.paddingLeft
+                        val end = live.surface.width - live.surface.paddingRight
+                        val aligned = when (Gravity.getAbsoluteGravity(gravity, direction) and Gravity.HORIZONTAL_GRAVITY_MASK) {
+                            Gravity.LEFT -> panel.left == start
+                            Gravity.RIGHT -> panel.right == end
+                            else -> abs(panel.left + panel.right - start - end) <= 1
+                        }
+                        panel.layoutDirection == direction && aligned && panel.paddingTop > 0 &&
+                            panel.paddingTop == panel.paddingBottom && panel.paddingTop == panel.paddingLeft &&
+                            panel.paddingLeft == panel.paddingRight && panel.width < end - start &&
+                            title.width == subtitle.width && title.bottom <= subtitle.top
+                    }
                 }
-                onStart && panel.paddingTop > 0 && panel.paddingTop == panel.paddingBottom &&
-                    panel.paddingTop == panel.paddingLeft && panel.paddingLeft == panel.paddingRight &&
-                    panel.width < live.surface.width - live.surface.paddingLeft - live.surface.paddingRight &&
-                    title.width == subtitle.width && title.bottom <= subtitle.top
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                applicationInfo.flags = originalFlags
+                live.surface.layoutDirection = View.LAYOUT_DIRECTION_LTR
+                val params = panel.layoutParams as LinearLayout.LayoutParams
+                params.gravity = Gravity.START
+                panel.layoutParams = params
             }
         }
         for ((showTitle, showSubtitle) in listOf(false to true, true to false, false to false)) {
