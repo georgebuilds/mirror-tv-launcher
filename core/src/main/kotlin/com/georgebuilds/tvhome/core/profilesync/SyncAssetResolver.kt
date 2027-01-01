@@ -6,7 +6,7 @@ import com.georgebuilds.tvhome.core.ThumbnailSource
 import java.net.URI
 
 /**
- * Pure request builder for custom app thumbnails.
+ * Pure request builder for custom profile images.
  *
  * Repo-relative paths inherit the active [SyncSource] and its [SyncSecret] strictly on the same
  * repository or HTTP origin. RFC 1918 LAN thumbnail URLs never receive credentials.
@@ -68,10 +68,11 @@ object SyncAssetResolver {
         previous: HttpCall,
         reply: HttpReply,
         attempt: SyncAttempt,
+        maxBytes: Int = SyncHttp.MAX_BYTES,
     ): ProviderStep = when (source) {
-        is GitHubSource -> nextSimple(reply, attempt)
-        is HttpSource -> nextSimple(reply, attempt)
-        is GitLabSource -> nextGitLabAsset(source, assetPath, previous, reply, attempt)
+        is GitHubSource -> nextSimple(reply, attempt, maxBytes)
+        is HttpSource -> nextSimple(reply, attempt, maxBytes)
+        is GitLabSource -> nextGitLabAsset(source, assetPath, previous, reply, attempt, maxBytes)
     }
 
     /**
@@ -138,9 +139,10 @@ object SyncAssetResolver {
         previous: HttpCall,
         reply: HttpReply,
         attempt: SyncAttempt,
+        maxBytes: Int,
     ): ProviderStep {
         if (previous.method == "GET") {
-            return if (reply.code == 200) SyncHttp.fetched(reply) else SyncHttp.failed(reply, attempt.nowMs)
+            return if (reply.code == 200) SyncHttp.fetched(reply, maxBytes) else SyncHttp.failed(reply, attempt.nowMs)
         }
         return when (reply.code) {
             304 -> SyncHttp.notModified(reply, attempt.validators)
@@ -194,8 +196,8 @@ object SyncAssetResolver {
         return ProviderStep.Request(HttpCall("GET", assetUrl, headers))
     }
 
-    private fun nextSimple(reply: HttpReply, attempt: SyncAttempt): ProviderStep = when (reply.code) {
-        200 -> SyncHttp.fetched(reply)
+    private fun nextSimple(reply: HttpReply, attempt: SyncAttempt, maxBytes: Int): ProviderStep = when (reply.code) {
+        200 -> SyncHttp.fetched(reply, maxBytes)
         304 -> SyncHttp.notModified(reply, attempt.validators)
         else -> SyncHttp.failed(reply, attempt.nowMs)
     }

@@ -1,0 +1,28 @@
+# scope, wallpaper JSON, TV validity, optional normalized editor dimPercent when TV rejects the token
+base	{"source":"assets/wallpaper.webp"}	1
+base	{"source":"assets/room/A.JPG","dimPercent":0}	1
+base	{"source":"assets/bright.png","dimPercent":100}	1
+base	{"source":"assets/example.jpeg","dimPercent":55}	1
+overlay	{"source":"assets/office.webp","dimPercent":25}	1
+overlay	null	1
+base	null	0
+base	[]	0
+base	{}	0
+base	{"source":23}	0
+base	{"source":"wallpaper.png"}	0
+base	{"source":"https://images.example.com/wallpaper.png"}	0
+base	{"source":"http://192.168.1.4/wallpaper.png"}	0
+base	{"source":"local:0123456789abcdef"}	0
+base	{"source":"assets/../wallpaper.png"}	0
+base	{"source":"assets/./wallpaper.png"}	0
+base	{"source":"assets//wallpaper.png"}	0
+base	{"source":"assets/flower.svg"}	0
+base	{"source":"assets/wallpaper.webp","dimPercent":-1}	0
+base	{"source":"assets/wallpaper.webp","dimPercent":101}	0
+base	{"source":"assets/wallpaper.webp","dimPercent":1.5}	0
+base	{"source":"assets/wallpaper.webp","dimPercent":55.0}	0	55
+base	{"source":"assets/wallpaper.webp","dimPercent":5.5e1}	0	55
+base	{"source":"assets/wallpaper.webp","dimPercent":"55"}	0
+base	{"source":"assets/wallpaper.webp","dimPercent":null}	0
+base	{"source":"assets/wallpaper.webp","fit":"contain"}	0
+overlay	{"source":"assets/wallpaper.webp","token":"secret"}	0

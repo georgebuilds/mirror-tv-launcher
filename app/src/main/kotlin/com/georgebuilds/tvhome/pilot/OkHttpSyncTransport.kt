@@ -32,6 +32,7 @@ internal class OkHttpSyncTransport internal constructor(
     private val maxBytes: Int = SyncHttp.MAX_BYTES,
 ) {
     constructor() : this(defaultClient, SyncHttp.MAX_BYTES)
+    constructor(maxBytes: Int) : this(defaultClient, maxBytes)
 
     internal class CancellationHandle {
         private val lock = Any()

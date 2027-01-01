@@ -183,14 +183,7 @@ internal class ThumbnailFetcher internal constructor(
                     nowMs = nowMs,
                     allowDebugLoopback = allowDebugLoopback,
                 )
-                var step = SyncAssetResolver.startRepoAsset(source, parsed.raw, attempt)
-                var hops = 0
-                while (step is ProviderStep.Request && hops < 3) {
-                    hops++
-                    val call = step.call
-                    val reply = runCatching { transport(call) }.getOrNull() ?: return AssetOutcome.FAILED
-                    step = SyncAssetResolver.nextRepoAsset(source, parsed.raw, call, reply, attempt)
-                }
+                val step = fetchSyncImage(source, parsed.raw, attempt, transport)
                 handleTerminalStep(step, cacheKey, pinnedKeys)
             }
         }

@@ -51,8 +51,8 @@ internal object ThumbnailDecoder {
      * Sniffs magic bytes and rejects animated PNG (`acTL`), animated WebP (`VP8X` bit 1),
      * GIF, SVG, BMP, HEIF/AVIF, and unrecognized formats.
      */
-    fun detectFormat(bytes: ByteArray): ImageFormat? {
-        if (bytes.size < 12 || bytes.size > ThumbnailRules.MAX_BYTES) return null
+    fun detectFormat(bytes: ByteArray, maxBytes: Int = ThumbnailRules.MAX_BYTES): ImageFormat? {
+        if (bytes.size < 12 || bytes.size > maxBytes) return null
 
         // PNG: 8-byte signature + chunk walk checking for APNG acTL before IDAT.
         if (matchesPrefix(bytes, PNG_MAGIC)) {

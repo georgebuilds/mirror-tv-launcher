@@ -2,6 +2,8 @@ package com.georgebuilds.tvhome.pilot
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -38,18 +40,23 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStreamReader
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -67,14 +74,21 @@ class SyncJourneyInstrumentedTest {
     private var profile: ProfileScreen? = null
     private var server: LoopbackSyncFeedServer? = null
 
-    internal class LoopbackSyncFeedServer : AutoCloseable {
+    internal class LoopbackSyncFeedServer(private val concurrent: Boolean = false) : AutoCloseable {
         private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val running = AtomicBoolean(true)
         val body = AtomicReference("{}")
         val etag = AtomicReference<String?>(null)
         val requests = CopyOnWriteArrayList<Pair<String, String?>>()
+        val assets = ConcurrentHashMap<String, ByteArray>()
         val holdResponse = AtomicReference<CountDownLatch?>()
         val firstResponseDone = CountDownLatch(1)
+        class AssetGate {
+            val started = CountDownLatch(1)
+            val release = CountDownLatch(1)
+        }
+        val holdNextAsset = AtomicReference<AssetGate?>()
+        private val responses by lazy { Executors.newFixedThreadPool(2) }
 
         val url: String get() = "http://127.0.0.1:${socket.localPort}/fleet.json"
 
@@ -85,50 +99,65 @@ class SyncJourneyInstrumentedTest {
                 } catch (_: Exception) {
                     break
                 }
-                try {
-                    client.use { conn ->
-                        conn.soTimeout = 5_000
-                        val reader = BufferedReader(InputStreamReader(conn.getInputStream(), Charsets.ISO_8859_1))
-                        val requestLine = reader.readLine() ?: return@use
-                        val path = requestLine.split(' ').getOrNull(1).orEmpty()
-                        var ifNoneMatch: String? = null
-                        while (true) {
-                            val line = reader.readLine() ?: break
-                            if (line.isEmpty()) break
-                            if (line.startsWith("If-None-Match:", ignoreCase = true)) {
-                                ifNoneMatch = line.substringAfter(':').trim()
-                            }
-                        }
-                        requests += path to ifNoneMatch
-                        holdResponse.get()?.await(20, TimeUnit.SECONDS)
-                        val currentEtag = etag.get()
-                        val out = conn.getOutputStream()
-                        if (currentEtag != null && ifNoneMatch == currentEtag) {
-                            val head = "HTTP/1.1 304 Not Modified\r\nETag: $currentEtag\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                            out.write(head.toByteArray(Charsets.ISO_8859_1))
-                        } else {
-                            val bytes = body.get().toByteArray(Charsets.UTF_8)
-                            val headers = buildString {
-                                append("HTTP/1.1 200 OK\r\n")
-                                append("Content-Type: application/json\r\n")
-                                if (currentEtag != null) append("ETag: $currentEtag\r\n")
-                                append("Content-Length: ${bytes.size}\r\n")
-                                append("Connection: close\r\n\r\n")
-                            }
-                            out.write(headers.toByteArray(Charsets.ISO_8859_1))
-                            out.write(bytes)
-                        }
-                        out.flush()
-                    }
-                } catch (_: IOException) {
-                    // The preview can cancel the connection while the fixture is withholding the response.
-                } finally {
-                    firstResponseDone.countDown()
-                }
+                if (concurrent) responses.execute { serve(client) } else serve(client)
             }
         }.apply {
             isDaemon = true
             start()
+        }
+
+        private fun serve(client: Socket) {
+            try {
+                client.use { conn ->
+                    conn.soTimeout = 5_000
+                    val reader = BufferedReader(InputStreamReader(conn.getInputStream(), Charsets.ISO_8859_1))
+                    val requestLine = reader.readLine() ?: return@use
+                    val path = requestLine.split(' ').getOrNull(1).orEmpty()
+                    var ifNoneMatch: String? = null
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("If-None-Match:", ignoreCase = true)) {
+                            ifNoneMatch = line.substringAfter(':').trim()
+                        }
+                    }
+                    requests += path to ifNoneMatch
+                    holdResponse.get()?.await(20, TimeUnit.SECONDS)
+                    val currentEtag = etag.get()
+                    val out = conn.getOutputStream()
+                    if (path.startsWith("/assets/")) {
+                        val image = assets[path]
+                        holdNextAsset.getAndSet(null)?.let { gate ->
+                            gate.started.countDown()
+                            gate.release.await(15, TimeUnit.SECONDS)
+                        }
+                        val status = if (image != null) "200 OK" else "404 Not Found"
+                        out.write("HTTP/1.1 $status\r\nContent-Length: ${image?.size ?: 0}\r\nConnection: close\r\n\r\n".toByteArray())
+                        image?.let(out::write)
+                    } else if (currentEtag != null && ifNoneMatch == currentEtag) {
+                        val head = "HTTP/1.1 304 Not Modified\r\nETag: $currentEtag\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        out.write(head.toByteArray(Charsets.ISO_8859_1))
+                    } else {
+                        val bytes = body.get().toByteArray(Charsets.UTF_8)
+                        val headers = buildString {
+                            append("HTTP/1.1 200 OK\r\n")
+                            append("Content-Type: application/json\r\n")
+                            if (currentEtag != null) append("ETag: $currentEtag\r\n")
+                            append("Content-Length: ${bytes.size}\r\n")
+                            append("Connection: close\r\n\r\n")
+                        }
+                        out.write(headers.toByteArray(Charsets.ISO_8859_1))
+                        out.write(bytes)
+                    }
+                    out.flush()
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (_: IOException) {
+                // The preview can cancel the connection while the fixture is withholding the response.
+            } finally {
+                firstResponseDone.countDown()
+            }
         }
 
         override fun close() {
@@ -136,6 +165,7 @@ class SyncJourneyInstrumentedTest {
             holdResponse.get()?.countDown()
             runCatching { socket.close() }
             thread.join(2_000)
+            if (concurrent) responses.shutdownNow()
         }
     }
 
@@ -290,6 +320,49 @@ class SyncJourneyInstrumentedTest {
         assertEquals(before.active, applied.undo)
         assertEquals(HttpSource(feed.url).identity(), store.appliedRemote()?.sourceIdentity)
         waitOnUi("Home did not show the reviewed office overlay") { orderInHome(openingHome, ID_B, ID_A) }
+    }
+
+    @Test fun reconnectingAndAcceptingIdenticalBytesRestoresTheCachedWallpaper() {
+        val feed = checkNotNull(server)
+        val revision = "wallpaper-reconnect"
+        val document = JSONObject(fleetDoc(revision, listOf(ID_A, ID_B)))
+        document.getJSONObject("appearance").put("wallpaper", JSONObject().put("source", "assets/reconnect.png"))
+        feed.body.set(document.toString())
+        feed.etag.set("\"reconnect\"")
+        val image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        try {
+            image.eraseColor(Color.BLUE)
+            val bytes = ByteArrayOutputStream()
+            assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, bytes))
+            feed.assets["/assets/reconnect.png"] = bytes.toByteArray()
+        } finally {
+            image.recycle()
+        }
+        val live = openFreshHome().also { home = it }
+        val coordinator = ProfileSyncCoordinator.get(context)
+        val store = LayoutStore(context)
+        fun connect() {
+            val screen = openProfileFromHome(live).also { profile = it }
+            seekProfileRowById(screen, R.id.profile_sync_source)
+            sendConnect(screen, feed.url)
+            waitForConnectReview(screen, revision)
+            applyFromReviewDialog(screen, live)
+            profile = null
+        }
+        connect()
+        waitOnUi("The accepted profile displays its fetched wallpaper") { live.surface.background is WallpaperBackdrop }
+        val fingerprint = store.appliedRemote()?.fingerprint
+        assertEquals(GitBlob.sha1(feed.body.get().toByteArray()), fingerprint)
+        assertTrue(coordinator.disconnect(keepOverrides = true))
+        assertNull(store.state().activeSlot.wallpaperSourceKey)
+        waitOnUi("Disconnect shows the theme") { live.surface.background is HomeBackdrop }
+        feed.assets.clear()
+        val requestsBefore = feed.requests.size
+        connect()
+        waitOnUi("Accepting the unchanged file reauthorizes the cached image") { live.surface.background is WallpaperBackdrop }
+        assertEquals(fingerprint, store.appliedRemote()?.fingerprint)
+        assertEquals(WallpaperCache.sourceKey(HttpSource(feed.url)), store.state().activeSlot.wallpaperSourceKey)
+        assertTrue(feed.requests.drop(requestsBefore).any { it.first == "/fleet.json" && it.second == null })
     }
 
     @Test fun slowConnectLeavesLocalEditsAvailableAndCannotReplaceALaterReview() {

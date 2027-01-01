@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.text.TextUtils
 import android.view.Gravity
@@ -106,9 +107,15 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private var moving = false
     private var rebuilding = false
     private var thumbBindGen = 0
+    private var wallpaperBitmap: WallpaperBitmap? = null
 
     private val title = text(30f, bold = true)
     private val hint = text(15f)
+    private val headerPanel = LinearLayout(context).apply {
+        orientation = VERTICAL
+        addView(title, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(hint, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
     private val sectionHeader = text(14f, bold = true).apply {
         id = R.id.home_section_header
         visibility = GONE
@@ -157,8 +164,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         orientation = VERTICAL
         clipChildren = false
         clipToPadding = false
-        addView(title)
-        addView(hint)
+        addView(headerPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(setupCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         body.layoutDirection = View.LAYOUT_DIRECTION_LTR
         addView(panelRow)
@@ -174,15 +180,13 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             val widthSpec = MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.AT_MOST)
             val exactWidthSpec = MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.EXACTLY)
             val unspecified = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-            title.measure(exactWidthSpec, unspecified)
-            hint.measure(exactWidthSpec, unspecified)
+            headerPanel.measure(if (background is WallpaperBackdrop) widthSpec else exactWidthSpec, unspecified)
             setupCard.measure(exactWidthSpec, unspecified)
             panelRow.measure(exactWidthSpec, unspecified)
             counter.measure(widthSpec, unspecified)
             val availableHeight = (MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom).coerceAtLeast(0)
-            val titleH = if (title.visibility == GONE) 0 else title.measuredHeight
-            val hintH = if (hint.visibility == GONE) 0 else hint.measuredHeight
-            val headerAndFooter = titleH + hintH + counter.measuredHeight + dp(12)
+            val headerHeight = if (headerPanel.visibility == GONE) 0 else headerPanel.measuredHeight
+            val headerAndFooter = headerHeight + counter.measuredHeight + dp(12)
             val cardHeight = setupCard.measuredHeight + dp(8)
             val topPanelsHeight = if (panelRow.childCount > 0) panelRow.measuredHeight else 0
             val fits = HomeSetupSpace.fits(
@@ -244,6 +248,48 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private fun pillBackground(fill: Int, radiusDp: Int = 4) = GradientDrawable().apply {
         cornerRadius = dp(radiusDp).toFloat()
         setColor(fill)
+    }
+
+    fun setWallpaper(bitmap: WallpaperBitmap?) {
+        if (bitmap === wallpaperBitmap) return
+        wallpaperBitmap = bitmap
+        updateBackdrop()
+        decorate()
+    }
+
+    private fun updateBackdrop() {
+        val bitmap = wallpaperBitmap
+        val wallpaper = currentAppearance.wallpaper
+        val visible = bitmap != null && wallpaper != null
+        val previous = background
+        if (bitmap != null && wallpaper != null) {
+            val current = background as? WallpaperBackdrop
+            if (current?.image !== bitmap || current.base != palette.background || current.dimPercent != wallpaper.dimPercent) {
+                background = WallpaperBackdrop(bitmap, palette.background, wallpaper.dimPercent)
+            }
+        } else {
+            HomeBackdrop.applyTo(this, currentAppearance, palette)
+        }
+        if (!visible && previous !is WallpaperBackdrop) return
+        headerPanel.background = if (visible) {
+            pillBackground(palette.background, currentAppearance.effectiveCorners.outerDp)
+        } else null
+        val headerInset = if (visible) dp(8) else 0
+        headerPanel.setPadding(headerInset, headerInset, headerInset, headerInset)
+        (headerPanel.layoutParams as LayoutParams).apply {
+            width = if (visible) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
+        }.also { headerPanel.layoutParams = it }
+        for (label in listOf(sectionHeader, counter)) {
+            // Keep the text on a theme surface even when dimming is set to zero.
+            label.background = if (visible) pillBackground(palette.background) else null
+            label.setPadding(if (visible) dp(8) else 0, 0, if (visible) dp(8) else 0, 0)
+            val params = label.layoutParams as? LayoutParams ?: continue
+            if (label !== sectionHeader) {
+                params.width = if (visible) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
+                params.gravity = if (label === counter && visible) Gravity.END else Gravity.START
+                label.layoutParams = params
+            }
+        }
     }
 
     private fun art(
@@ -627,6 +673,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 hint.visibility = GONE
             }
         }
+        headerPanel.visibility = if (title.visibility == VISIBLE || hint.visibility == VISIBLE) VISIBLE else GONE
     }
 
     private fun decorate() {
@@ -637,7 +684,15 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             val selected = index == focus
             val outerDp = if (tile.isAppTile) tileRadius.outerDp else 8
             val innerDp = if (tile.isAppTile) tileRadius.innerDp else 4
-            tile.view.background = surface(tile.fill, selected, radiusDp = outerDp)
+            val tileSurface = surface(tile.fill, selected, radiusDp = outerDp)
+            tile.view.background = if (selected && background is WallpaperBackdrop) {
+                val edge = dp(2)
+                LayerDrawable(arrayOf(pillBackground(palette.background, outerDp), tileSurface)).apply {
+                    setLayerInset(1, edge, edge, edge, edge)
+                }
+            } else {
+                tileSurface
+            }
             if (tile.isAppTile) {
                 val elevDp = if (selected) tileShadow.focusDp else tileShadow.restDp
                 tile.view.elevation = dp(elevDp).toFloat()
@@ -807,7 +862,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         val insetX = (screen.widthPixels * .05).toInt()
         val insetY = (screen.heightPixels * .05).toInt()
         setPadding(insetX, insetY, insetX, insetY)
-        HomeBackdrop.applyTo(this, appearance, palette)
+        updateBackdrop()
 
         HomeTypography.applyTo(title, appearance.effectiveFont, bold = true)
         HomeTypography.applyTo(hint, appearance.effectiveFont, bold = false)

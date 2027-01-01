@@ -18,6 +18,7 @@ import com.georgebuilds.tvhome.core.HomeLayout
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeSection
 import com.georgebuilds.tvhome.core.HomeTheme
+import com.georgebuilds.tvhome.core.HomeWallpaper
 import com.georgebuilds.tvhome.core.ItemConfig
 import com.georgebuilds.tvhome.core.ItemPatch
 import com.georgebuilds.tvhome.core.LayoutProfileJson
@@ -245,6 +246,7 @@ internal object LayoutProfile {
         val appObj = document.optJSONObject("appearance")
         val tilesObj = appObj?.optJSONObject("tiles")
         val appearance = HomeAppearance(
+            wallpaper = appObj?.optJSONObject("wallpaper")?.let(::readStoredWallpaper),
             theme = appObj?.optString("theme", "lumen")?.let { resolveTheme(it.ifEmpty { "lumen" }) } ?: HomeTheme.LUMEN,
             colorMode = appObj?.optString("colorMode", "dark")?.let { resolveColorMode(it.ifEmpty { "dark" }) } ?: HomeColorMode.DARK,
             layout = appObj?.optString("layout", "grid")?.let { resolveLayout(it.ifEmpty { "grid" }) } ?: HomeLayout.GRID,
@@ -354,11 +356,19 @@ internal object LayoutProfile {
             } else {
                 null
             },
+            wallpaper = when {
+                appObj == null || !appObj.has("wallpaper") -> FieldPatch.Inherit
+                appObj.isNull("wallpaper") -> FieldPatch.Clear
+                else -> FieldPatch.Set(readStoredWallpaper(appObj.getJSONObject("wallpaper")))
+            },
             panels = panels,
             screenRest = screenRest,
             schedule = schedule,
         )
     }
+
+    private fun readStoredWallpaper(obj: JSONObject) =
+        HomeWallpaper(obj.getString("source"), obj.optInt("dimPercent", HomeWallpaper.DEFAULT_DIM_PERCENT))
 
     fun readStoredDocument(document: JSONObject): FleetDocument {
         val schemaUrl = if (document.has("\$schema") && !document.isNull("\$schema")) {

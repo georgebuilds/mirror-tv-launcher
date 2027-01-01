@@ -722,6 +722,31 @@ class ProfileSyncRegressionTest {
         assertEquals(HomeColorMode.LIGHT, state.active.appearance.colorMode)
     }
 
+    @Test fun screenOffDoesNotWaitForTheCommitLock() = withHarness { h, _ ->
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val handled = CountDownLatch(1)
+        val committer = Thread {
+            h.coordinator.changeConfiguration {
+                held.countDown()
+                release.await(15, TimeUnit.SECONDS)
+            }
+        }.apply { start() }
+        val screenOff = Thread {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { h.coordinator.onScreenOff() }
+            handled.countDown()
+        }
+        try {
+            assertTrue(held.await(5, TimeUnit.SECONDS))
+            screenOff.start()
+            assertTrue("The main thread waited for the sync commit lock", handled.await(5, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            committer.join(5_000L)
+            screenOff.join(5_000L)
+        }
+    }
+
     @Test fun screenOffDuringReconcileCancelsThePullButKeepsTheUpdateToReplay() {
         val gate = AtomicReference<Pair<CountDownLatch, CountDownLatch>?>(null)
         withHarness(
