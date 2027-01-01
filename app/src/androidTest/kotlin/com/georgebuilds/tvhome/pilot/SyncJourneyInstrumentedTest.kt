@@ -49,6 +49,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -73,6 +74,7 @@ class SyncJourneyInstrumentedTest {
         val body = AtomicReference("{}")
         val etag = AtomicReference<String?>(null)
         val requests = CopyOnWriteArrayList<Pair<String, String?>>()
+        val assets = ConcurrentHashMap<String, ByteArray>()
         val holdResponse = AtomicReference<CountDownLatch?>()
         val firstResponseDone = CountDownLatch(1)
 
@@ -103,7 +105,12 @@ class SyncJourneyInstrumentedTest {
                         holdResponse.get()?.await(20, TimeUnit.SECONDS)
                         val currentEtag = etag.get()
                         val out = conn.getOutputStream()
-                        if (currentEtag != null && ifNoneMatch == currentEtag) {
+                        if (path.startsWith("/assets/")) {
+                            val image = assets[path]
+                            val status = if (image != null) "200 OK" else "404 Not Found"
+                            out.write("HTTP/1.1 $status\r\nContent-Length: ${image?.size ?: 0}\r\nConnection: close\r\n\r\n".toByteArray())
+                            image?.let(out::write)
+                        } else if (currentEtag != null && ifNoneMatch == currentEtag) {
                             val head = "HTTP/1.1 304 Not Modified\r\nETag: $currentEtag\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                             out.write(head.toByteArray(Charsets.ISO_8859_1))
                         } else {

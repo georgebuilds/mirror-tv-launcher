@@ -201,6 +201,19 @@ class EditorParityTest {
     }
 
     @Test
+    fun wallpaperRulesMatchTheSharedTable() {
+        for ((scope, value, valid) in rows("wallpaper.tsv")) {
+            val appearance = """"appearance":{"wallpaper":$value}"""
+            val profile = if (scope == "base") {
+                """{"version":1,$appearance}"""
+            } else {
+                """{"version":1,"devices":[{"id":"den","match":{"tvName":"den"},"set":{$appearance}}]}"""
+            }
+            assertEquals(valid == "1", runCatching { ProfileJsonReader.read(profile.byteInputStream()) }.isSuccess, profile)
+        }
+    }
+
+    @Test
     fun headerRulesMatchTheSharedTable() {
         for (row in rows("header.tsv")) {
             val kind = row[0]

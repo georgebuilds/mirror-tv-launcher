@@ -81,6 +81,7 @@ object ProfileDeviceJson {
             tileRadius = parsedApp?.tileRadius,
             tileShadow = parsedApp?.tileShadow,
             tileLabels = parsedApp?.tileLabels,
+            wallpaper = parsedApp?.wallpaper ?: FieldPatch.Inherit,
             panels = panels,
             screenRest = screenRest?.takeUnless { it.isEmpty },
             schedule = schedule,

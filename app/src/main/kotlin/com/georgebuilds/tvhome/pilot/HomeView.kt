@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.text.TextUtils
 import android.view.Gravity
@@ -106,6 +107,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private var moving = false
     private var rebuilding = false
     private var thumbBindGen = 0
+    private var wallpaperBitmap: Bitmap? = null
 
     private val title = text(30f, bold = true)
     private val hint = text(15f)
@@ -244,6 +246,39 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private fun pillBackground(fill: Int, radiusDp: Int = 4) = GradientDrawable().apply {
         cornerRadius = dp(radiusDp).toFloat()
         setColor(fill)
+    }
+
+    fun setWallpaper(bitmap: Bitmap?) {
+        if (bitmap === wallpaperBitmap) return
+        wallpaperBitmap = bitmap
+        updateBackdrop()
+        decorate()
+    }
+
+    private fun updateBackdrop() {
+        val bitmap = wallpaperBitmap
+        val wallpaper = currentAppearance.wallpaper
+        val visible = bitmap != null && wallpaper != null
+        val previous = background
+        if (bitmap != null && wallpaper != null) {
+            val current = background as? WallpaperBackdrop
+            if (current?.bitmap === bitmap && current.base == palette.background && current.dimPercent == wallpaper.dimPercent) return
+            background = WallpaperBackdrop(bitmap, palette.background, wallpaper.dimPercent)
+        } else {
+            HomeBackdrop.applyTo(this, currentAppearance, palette)
+        }
+        if (!visible && previous !is WallpaperBackdrop) return
+        for (label in listOf(title, hint, sectionHeader, counter)) {
+            // Keep the text on a theme surface even when dimming is set to zero.
+            label.background = if (visible) pillBackground(palette.background) else null
+            label.setPadding(if (visible) dp(8) else 0, 0, if (visible) dp(8) else 0, 0)
+            val params = label.layoutParams as? LayoutParams ?: continue
+            if (label !== sectionHeader) {
+                params.width = if (visible) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
+                params.gravity = if (label === counter && visible) Gravity.END else Gravity.START
+                label.layoutParams = params
+            }
+        }
     }
 
     private fun art(
@@ -637,7 +672,15 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             val selected = index == focus
             val outerDp = if (tile.isAppTile) tileRadius.outerDp else 8
             val innerDp = if (tile.isAppTile) tileRadius.innerDp else 4
-            tile.view.background = surface(tile.fill, selected, radiusDp = outerDp)
+            val tileSurface = surface(tile.fill, selected, radiusDp = outerDp)
+            tile.view.background = if (selected && background is WallpaperBackdrop) {
+                val edge = dp(2)
+                LayerDrawable(arrayOf(pillBackground(palette.background, outerDp), tileSurface)).apply {
+                    setLayerInset(1, edge, edge, edge, edge)
+                }
+            } else {
+                tileSurface
+            }
             if (tile.isAppTile) {
                 val elevDp = if (selected) tileShadow.focusDp else tileShadow.restDp
                 tile.view.elevation = dp(elevDp).toFloat()
@@ -807,7 +850,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         val insetX = (screen.widthPixels * .05).toInt()
         val insetY = (screen.heightPixels * .05).toInt()
         setPadding(insetX, insetY, insetX, insetY)
-        HomeBackdrop.applyTo(this, appearance, palette)
+        updateBackdrop()
 
         HomeTypography.applyTo(title, appearance.effectiveFont, bold = true)
         HomeTypography.applyTo(hint, appearance.effectiveFont, bold = false)

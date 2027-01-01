@@ -56,6 +56,7 @@ class ProfileComparisonTest {
         val appearance = HomeAppearance(
             HomeTheme.HEARTH, HomeColorMode.LIGHT, HomeLayout.LIST, RailPosition.RIGHT, PanelPlacement.RAIL,
             HomeFont.LITERATA, TileAppearance(TileCornerRadius.SOFT, TileShadow.SUBTLE, showLabels = false),
+            wallpaper = HomeWallpaper("assets/wallpaper.webp"),
         )
         val changed = scheduled.copy(
             appearance = appearance, startFocus = a.key, header = HomeHeader(title = "Home"),

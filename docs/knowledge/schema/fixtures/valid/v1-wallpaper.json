@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "appearance": {
+    "wallpaper": {"source": "assets/wallpaper.webp"}
+  },
+  "devices": [
+    {"id": "office", "match": {"tvName": "office"}, "set": {"appearance": {"wallpaper": {"source": "assets/office.jpg", "dimPercent": 35}}}},
+    {"id": "bedroom", "match": {"tvName": "bedroom"}, "set": {"appearance": {"wallpaper": null}}}
+  ]
+}

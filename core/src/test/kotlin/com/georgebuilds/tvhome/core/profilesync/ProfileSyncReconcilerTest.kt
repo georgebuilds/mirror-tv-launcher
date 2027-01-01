@@ -552,7 +552,7 @@ class ProfileSyncReconcilerTest {
     @Test fun keyLabelsSummariesAndReviewHeaderAreDeterministic() {
         val allSummary = ProfileSyncReconciler.summarizeKeys(ProfileKey.entries.toSet())
         assertEquals(
-            "Order, Sections, Start focus, Header, Hidden apps, Shown apps, New apps, Item details, Theme, Mode, Layout, Rail, Panel placement, Font, Tile corners, Tile shadow, Tile labels, Panels, Screen rest, Schedule",
+            "Order, Sections, Start focus, Header, Hidden apps, Shown apps, New apps, Item details, Theme, Mode, Layout, Rail, Panel placement, Font, Tile corners, Tile shadow, Tile labels, Wallpaper, Panels, Screen rest, Schedule",
             allSummary,
         )
         assertEquals("Order, Theme", ProfileSyncReconciler.summarizeKeys(setOf(ProfileKey.THEME, ProfileKey.ORDER)))

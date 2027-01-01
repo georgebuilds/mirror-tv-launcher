@@ -144,6 +144,11 @@ object LayoutProfileJson {
             patch.railPosition?.let { put("railPosition", it.value) }
             patch.panelPlacement?.let { put("panelPlacement", it.value) }
             patch.font?.let { put("font", if (it == HomeFont.THEME_DEFAULT) null else it.value) }
+            when (val wallpaper = patch.wallpaper) {
+                FieldPatch.Inherit -> Unit
+                FieldPatch.Clear -> put("wallpaper", null)
+                is FieldPatch.Set -> put("wallpaper", wallpaper.value.toJson())
+            }
             val tilesObj = buildMap<String, Any?> {
                 patch.tileRadius?.let { put("radius", if (it == TileCornerRadius.THEME_DEFAULT) null else it.value) }
                 patch.tileShadow?.let { put("shadow", if (it == TileShadow.THEME_DEFAULT) null else it.value) }
@@ -192,6 +197,7 @@ object LayoutProfileJson {
             put("railPosition", appearance.railPosition.value)
             if (appearance.panelPlacement != PanelPlacement.TOP) put("panelPlacement", appearance.panelPlacement.value)
             if (appearance.font != HomeFont.THEME_DEFAULT) put("font", appearance.font.value)
+            appearance.wallpaper?.let { put("wallpaper", it.toJson()) }
             if (!appearance.tiles.isDefault) {
                 put("tiles", buildMap {
                     if (appearance.tiles.radius != TileCornerRadius.THEME_DEFAULT) {

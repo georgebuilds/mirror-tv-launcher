@@ -41,11 +41,13 @@ import com.georgebuilds.tvhome.core.profilesync.SyncSecret
 import com.georgebuilds.tvhome.core.profilesync.SyncSource
 import com.georgebuilds.tvhome.core.profilesync.SyncSourceKind
 import com.georgebuilds.tvhome.core.profilesync.Validators
+import com.georgebuilds.tvhome.core.profilesync.SyncAttempt
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 
 internal data class SyncUiSnapshot(
     val config: ProfileSyncConfig,
@@ -126,6 +128,10 @@ internal class ProfileSyncCoordinator internal constructor(
             allowDebugLoopback = allowDebugLoopback,
         )
     }
+    private val wallpaperTransport = OkHttpSyncTransport(WallpaperDecoder.MAX_BYTES)
+    private val wallpaperCache by lazy { WallpaperCache.get(appContext) }
+    private val wallpaperWorker by lazy { Executors.newSingleThreadExecutor() }
+    private val pendingWallpapers = mutableSetOf<Pair<Long, String>>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val workerThread = HandlerThread("mirror-profile-sync").apply { start() }
     private val syncHandler = Handler(workerThread.looper)
@@ -364,6 +370,7 @@ internal class ProfileSyncCoordinator internal constructor(
         cancelTimersLocked()
         handle?.cancel()
         transport.cancelAll()
+        wallpaperTransport.cancelAll()
         if (restoreStatus && layoutStore.syncStatus().state == SyncStatusState.CHECKING) {
             checkingBefore?.let(layoutStore::saveSyncStatus)
         }
@@ -498,7 +505,7 @@ internal class ProfileSyncCoordinator internal constructor(
                         consecutiveFailures = 0
                     }
                     scheduleNextAttempt(config, nextTick, now)
-                    prefetchThumbnailsForActive(config, manual = true)
+                    prefetchAssetsForActive(config, manual = true)
                     notifyStateChanged()
                 }
                 result
@@ -532,6 +539,7 @@ internal class ProfileSyncCoordinator internal constructor(
         cancelTimersLocked()
         handle?.cancel()
         transport.cancelAll()
+        wallpaperTransport.cancelAll()
     }
 
     private fun owns(attempt: PullAttempt): Boolean = attempt.connection == connectionEpoch
@@ -1000,7 +1008,7 @@ internal class ProfileSyncCoordinator internal constructor(
                         }
                         scheduleNextAttempt(config, nextTick, now)
                         if (manual) {
-                            prefetchThumbnailsForActive(config, manual = true)
+                            prefetchAssetsForActive(config, manual = true)
                         }
                         notifyStateChanged()
                         return if (isDismissed) PullOutcome.DIVERGED else PullOutcome.UP_TO_DATE
@@ -1039,7 +1047,7 @@ internal class ProfileSyncCoordinator internal constructor(
                                 configStore.clearStaged()
                                 validators?.let { layoutStore.saveValidators(source.identity(), it) }
                                 scheduleNextAttempt(config, nextTick, now)
-                                prefetchThumbnailsForActive(config, manual = manual)
+                                prefetchAssetsForActive(config, manual = manual)
                                 notifyStateChanged()
                                 notifyRemoteAutoApplied(providerShortName(source), attempt.connection)
                                 return PullOutcome.AUTO_APPLIED
@@ -1097,13 +1105,18 @@ internal class ProfileSyncCoordinator internal constructor(
 
     fun prefetchThumbnailsForCurrentState() {
         syncHandler.post {
-            prefetchThumbnailsForActive(configStore.load(), manual = false)
+            prefetchAssetsForActive(configStore.load(), includeWallpaper = false)
         }
     }
 
-    private fun prefetchThumbnailsForActive(config: ProfileSyncConfig, manual: Boolean = false) {
+    private fun prefetchAssetsForActive(
+        config: ProfileSyncConfig,
+        manual: Boolean = false,
+        includeWallpaper: Boolean = true,
+    ) {
         if (config.disconnectKeepChanges != null) return
         val state = runCatching { layoutStore.state() }.getOrNull() ?: return
+        if (includeWallpaper) prefetchWallpaper(config, state.active, manual)
         if (state.active.thumbnails.isEmpty()) return
         val (source, secretCopy) = resolveThumbnailPrefetchAuth(config, manual, secretBox::read)
         thumbnailFetcher.prefetchAsync(
@@ -1114,6 +1127,58 @@ internal class ProfileSyncCoordinator internal constructor(
             onAnyUpdated = ::notifyStateChanged,
             cacheSyncId = config.source?.identity(),
         )
+    }
+
+    fun prefetchMissingWallpaper() {
+        syncHandler.post {
+            val config = configStore.load()
+            val profile = runCatching { layoutStore.state().active }.getOrNull() ?: return@post
+            prefetchWallpaper(config, profile, manual = false, onlyMissing = true)
+        }
+    }
+
+    private fun prefetchWallpaper(
+        config: ProfileSyncConfig,
+        profile: HomeProfile,
+        manual: Boolean,
+        onlyMissing: Boolean = false,
+    ) {
+        val wallpaper = profile.appearance.wallpaper ?: return
+        val source = config.source ?: return
+        if ((!manual && !config.enabled) || config.disconnectKeepChanges != null) return
+        if (requiresLocalNetworkPermission(source) && !hasLocalNetworkPermission()) return
+        val key = WallpaperCache.key(source.identity(), wallpaper.source)
+        val version = connectionVersion()
+        val request = version to key
+        if (!synchronized(pendingWallpapers) { pendingWallpapers.add(request) }) return
+        wallpaperWorker.execute {
+            try {
+                if (version != connectionVersion() || !isInteractive()) return@execute
+                if (onlyMissing && wallpaperCache.image(key) != null) return@execute
+                val (_, secret) = resolveThumbnailPrefetchAuth(config, manual, secretBox::read)
+                try {
+                    if (config.credential.state != StoredCredentialState.NONE && secret == null) return@execute
+                    val fetcher = WallpaperFetcher(wallpaperCache) { call ->
+                        check(version == connectionVersion() && isInteractive())
+                        wallpaperTransport.execute(call)
+                    }
+                    val attempt = SyncAttempt(
+                        secret = secret,
+                        validators = Validators(),
+                        userAgent = userAgent,
+                        nowMs = nowMs(),
+                        allowDebugLoopback = allowDebugLoopback,
+                    )
+                    if (fetcher.fetch(source, wallpaper, attempt) && version == connectionVersion()) {
+                        notifyStateChanged()
+                    }
+                } finally {
+                    secret?.wipe()
+                }
+            } finally {
+                synchronized(pendingWallpapers) { pendingWallpapers.remove(request) }
+            }
+        }
     }
 
     private fun ensurePeriodicScheduled(config: ProfileSyncConfig) {

@@ -396,6 +396,21 @@ test('warnings follow the time the TV last reported', () => {
 
 const open = (copy, from = base) => Model.openCopy(typeof copy === 'string' ? copy : JSON.stringify(copy), from, entries);
 
+test('wallpaper validation matches Kotlin and the editor preserves the field', () => {
+  for (const [scope, raw, valid] of rows('wallpaper.tsv')) {
+    const appearance = { wallpaper: JSON.parse(raw) };
+    const document = scope === 'base'
+      ? { version: 1, appearance }
+      : { version: 1, devices: [{ id: 'den', match: { tvName: 'den' }, set: { appearance } }] };
+    const opened = open(document);
+    assert.equal(!opened.error, valid === '1', raw);
+    if (valid === '1' && scope === 'base') {
+      const changed = Model.setLook(opened.draft, 'theme', 'hearth');
+      assert.deepEqual(changed.appearance.wallpaper, appearance.wallpaper);
+    }
+  }
+});
+
 test('a saved v1 copy opens as a draft that Review can send', () => {
   const draft = Model.setLook(Model.rename(Model.toggle(base, movies, entries), hdmi, 'Console', entries).draft, 'theme', 'hearth');
   const opened = open(JSON.stringify(draft, null, 2) + '\n');

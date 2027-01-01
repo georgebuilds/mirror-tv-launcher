@@ -221,6 +221,7 @@ object ProfileSyncReconciler {
             tileRadius = if (ProfileKey.TILE_RADIUS in keys) null else override.tileRadius,
             tileShadow = if (ProfileKey.TILE_SHADOW in keys) null else override.tileShadow,
             tileLabels = if (ProfileKey.TILE_LABELS in keys) null else override.tileLabels,
+            wallpaper = if (ProfileKey.WALLPAPER in keys) FieldPatch.Inherit else override.wallpaper,
             panels = if (ProfileKey.PANELS in keys) null else override.panels,
             screenRest = if (ProfileKey.SCREEN_REST in keys) null else override.screenRest,
             schedule = if (ProfileKey.SCHEDULE in keys) null else override.schedule,
@@ -289,6 +290,7 @@ object ProfileSyncReconciler {
         ProfileKey.TILE_RADIUS -> "Tile corners"
         ProfileKey.TILE_SHADOW -> "Tile shadow"
         ProfileKey.TILE_LABELS -> "Tile labels"
+        ProfileKey.WALLPAPER -> "Wallpaper"
         ProfileKey.PANELS -> "Panels"
         ProfileKey.SCREEN_REST -> "Screen rest"
         ProfileKey.SCHEDULE -> "Schedule"
@@ -371,13 +373,18 @@ object ProfileSyncReconciler {
             put("items", itemsMap)
         }
 
-        val appearanceMap = linkedMapOf<String, Any>()
+        val appearanceMap = linkedMapOf<String, Any?>()
         patch.theme?.let { appearanceMap["theme"] = it.value }
         patch.colorMode?.let { appearanceMap["colorMode"] = it.value }
         patch.layout?.let { appearanceMap["layout"] = it.value }
         patch.railPosition?.let { appearanceMap["railPosition"] = it.value }
         patch.panelPlacement?.let { appearanceMap["panelPlacement"] = it.value }
         patch.font?.let { appearanceMap["font"] = it.value }
+        when (val wallpaper = patch.wallpaper) {
+            FieldPatch.Inherit -> Unit
+            FieldPatch.Clear -> appearanceMap["wallpaper"] = null
+            is FieldPatch.Set -> appearanceMap["wallpaper"] = wallpaper.value.toJson()
+        }
         val tilesMap = linkedMapOf<String, Any>()
         patch.tileRadius?.let { tilesMap["radius"] = it.value }
         patch.tileShadow?.let { tilesMap["shadow"] = it.value }

@@ -386,6 +386,30 @@
       "summary": "Global default for showing text names below Grid tiles. When hidden, artwork fills the tile and the focused item name appears in the top status bar. Overridden by section showLabels and item showLabel.",
       "example": "\"showLabels\": false"
     },
+    "appearance.wallpaper": {
+      "group": "appearance",
+      "merge": "Replaces base (null clears)",
+      "editable": "JSON",
+      "default": "Theme background",
+      "summary": "Optional Home background fetched from the configured Profile Sync source and center-cropped to fill the screen. Screen Rest keeps its black canvas.",
+      "example": "\"wallpaper\": { \"source\": \"assets/wallpaper.webp\", \"dimPercent\": 55 }"
+    },
+    "appearance.wallpaper.source": {
+      "group": "appearance",
+      "merge": "Replaces with wallpaper",
+      "editable": "JSON",
+      "default": "required",
+      "summary": "Static PNG, WebP, or JPEG under assets/ next to the synced profile. Up to 4 MiB and 3840 by 2160 pixels. Mirror keeps a local copy and decodes to at most 1920 by 1080.",
+      "example": "\"source\": \"assets/wallpaper.webp\""
+    },
+    "appearance.wallpaper.dimPercent": {
+      "group": "appearance",
+      "merge": "Replaces with wallpaper",
+      "editable": "JSON",
+      "default": "55",
+      "summary": "Theme tint from 0 to 100 percent. A higher value darkens the image in dark mode and lightens it in light mode.",
+      "example": "\"dimPercent\": 55"
+    },
     "panels": {
       "group": "panels",
       "merge": "Replaces base",

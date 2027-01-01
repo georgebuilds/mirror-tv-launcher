@@ -62,6 +62,11 @@ internal class ProfileReviewText(private val comparison: ProfileComparison) {
             if (current.appearance.tiles.showLabels) "Show" else "Hide",
             if (proposed.appearance.tiles.showLabels) "Show" else "Hide",
         )
+        if (ProfileAppearanceField.WALLPAPER in comparison.appearanceChanges) {
+            val wallpaper = proposed.appearance.wallpaper
+            changes += if (wallpaper == null) "• Restore theme background" else
+                "• Wallpaper: ${wallpaper.source} (${wallpaper.dimPercent}% dimming)"
+        }
 
         for ((panel, change) in comparison.changedPanels) {
             val status = when (change) {

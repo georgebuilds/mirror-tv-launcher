@@ -23,6 +23,26 @@ Open **Layout profile** to adjust **Theme** (`Lumen`, `Hearth`, `Glade`, `Filame
 
 Appearance changes save immediately to the single canonical stored profile and participate in session-aware **Undo last change**. The first change in a menu visit stores the state captured on entry in the Undo slot; cycling back to that starting appearance before leaving restores whatever Undo snapshot existed before the visit.
 
+## Custom Home wallpaper
+
+Keep a static PNG, WebP, or JPEG in an `assets/` folder alongside your [Profile Sync file](profile-sync.md). For a profile at `living-room/profile.json`, this example loads `living-room/assets/wallpaper.webp`.
+
+```json
+{
+  "version": 1,
+  "appearance": {
+    "wallpaper": {
+      "source": "assets/wallpaper.webp",
+      "dimPercent": 55
+    }
+  }
+}
+```
+
+Mirror fills Home with a center crop and blends in the theme background color. Set `dimPercent` to an integer from 0 to 100. The default is 55. Higher values darken the image in dark mode and lighten it in light mode. Home keeps text and focus styling legible over the image. Screen Rest keeps its black canvas.
+
+Use an image no larger than 4 MiB or 3840 by 2160 pixels. Mirror decodes it to at most 1920 by 1080 and keeps the last good image for that source and path on the TV, including when it goes offline or restarts. If the image has never loaded or you remove the field, Home uses the theme background. File imports, profile export, and the phone editor preserve the path. Mirror fetches the image through the configured Profile Sync source.
+
 ## OLED-safe Ambient Glance and Screen Rest
 
 Under **SCREEN REST** in **Layout profile**, Mirror offers **Rest screen now**, **Ambient timer** (`Off`, `5 min`, `10 min`, `15 min`, or `30 min`), and **Ambient display** (`Clock & panels`, `Clock only`, or `Blackout`). Timer and display changes save immediately and participate in session-aware **Undo last change** alongside Theme and Mode.

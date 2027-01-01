@@ -43,9 +43,9 @@ object SyncHttp {
         validator(validators.etag)?.let { headers += "If-None-Match" to it }
     }
 
-    internal fun fetched(reply: HttpReply): ProviderStep {
+    internal fun fetched(reply: HttpReply, maxBytes: Int = MAX_BYTES): ProviderStep {
         val bytes = reply.body ?: ByteArray(0)
-        if (bytes.size > MAX_BYTES) return ProviderStep.Failed(SyncError.TooLarge)
+        if (bytes.size > maxBytes) return ProviderStep.Failed(SyncError.TooLarge)
         return ProviderStep.Fetched(
             bytes,
             Validators(validator(reply.header("etag")), validator(reply.header("last-modified")), GitBlob.sha1(bytes)),

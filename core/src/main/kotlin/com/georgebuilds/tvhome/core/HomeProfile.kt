@@ -66,6 +66,7 @@ data class HomeAppearance(
     val panelPlacement: PanelPlacement = PanelPlacement.TOP,
     val font: HomeFont = HomeFont.THEME_DEFAULT,
     val tiles: TileAppearance = TileAppearance.DEFAULT,
+    val wallpaper: HomeWallpaper? = null,
 ) {
     val isDefault: Boolean get() = this == DEFAULT
 

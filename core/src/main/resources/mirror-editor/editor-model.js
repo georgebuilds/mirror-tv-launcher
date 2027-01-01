@@ -39,7 +39,8 @@
   var SECTION_FIELDS = ['id', 'title', 'showLabels', 'items'];
   var ITEM_FIELDS = ['label', 'thumbnail', 'showLabel'];
   var THUMB_FIELDS = ['source', 'fit', 'background'];
-  var APPEARANCE_FIELDS = ['theme', 'colorMode', 'layout', 'railPosition', 'panelPlacement', 'font', 'tiles'];
+  var APPEARANCE_FIELDS = ['theme', 'colorMode', 'layout', 'railPosition', 'panelPlacement', 'font', 'tiles', 'wallpaper'];
+  var DEFAULT_WALLPAPER_DIM_PERCENT = 55;
   var TILES_FIELDS = ['radius', 'shadow', 'showLabels'];
   var REST_FIELDS = ['idleMinutes', 'showClock', 'showPanels'];
   var SCHEDULE_FIELDS = ['id', 'days', 'from', 'to', 'set'];
@@ -1339,6 +1340,13 @@
       return app[field] === undefined || own(NAMES[field], app[field]);
     })) return false;
     if (app.font !== undefined && !(allowReset && app.font === null) && !own(STYLE_NAMES.font, app.font)) return false;
+    if (app.wallpaper !== undefined && !(allowReset && app.wallpaper === null)) {
+      var wallpaper = app.wallpaper;
+      if (!isObject(wallpaper) || !hasOnly(wallpaper, ['source', 'dimPercent']) ||
+          parseThumbnailSource(wallpaper.source) !== 'repo' || !wallpaper.source.startsWith('assets/')) return false;
+      var dim = wallpaper.dimPercent;
+      if (dim !== undefined && (!Number.isInteger(dim) || dim < 0 || dim > 100)) return false;
+    }
     if (app.tiles !== undefined) {
       var tiles = app.tiles;
       if (!isObject(tiles) || !hasOnly(tiles, TILES_FIELDS)) return false;
@@ -1575,6 +1583,16 @@
         lines.push({ title: LOOK_TITLES[field] + ': ' + lookName(field, was) + ' → ' + lookName(field, now), detail: null });
       }
     });
+    var wallpaperBefore = appearanceOf(base).wallpaper || {};
+    var wallpaperAfter = appearanceOf(draft).wallpaper || {};
+    if (wallpaperBefore.source !== wallpaperAfter.source ||
+        (wallpaperBefore.dimPercent ?? DEFAULT_WALLPAPER_DIM_PERCENT) !==
+        (wallpaperAfter.dimPercent ?? DEFAULT_WALLPAPER_DIM_PERCENT)) {
+      lines.push({
+        title: wallpaperAfter.source ? 'Home wallpaper changed' : 'Home wallpaper removed',
+        detail: wallpaperAfter.source || null
+      });
+    }
     if (panelsText(base) !== panelsText(draft)) {
       lines.push({ title: 'Panels changed', detail: null });
     }

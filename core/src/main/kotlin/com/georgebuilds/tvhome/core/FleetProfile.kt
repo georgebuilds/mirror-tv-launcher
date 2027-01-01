@@ -53,6 +53,7 @@ enum class ProfileKey {
     TILE_RADIUS,
     TILE_SHADOW,
     TILE_LABELS,
+    WALLPAPER,
     PANELS,
     SCREEN_REST,
     SCHEDULE,
@@ -76,6 +77,7 @@ data class ProfilePatch(
     val tileRadius: TileCornerRadius? = null,
     val tileShadow: TileShadow? = null,
     val tileLabels: Boolean? = null,
+    val wallpaper: FieldPatch<HomeWallpaper> = FieldPatch.Inherit,
     val panels: List<HookPanel>? = null,
     val screenRest: ScreenRestPatch? = null,
     val schedule: List<ScheduleWindow>? = null,
@@ -105,6 +107,7 @@ data class ProfilePatch(
             if (tileRadius != null) add(ProfileKey.TILE_RADIUS)
             if (tileShadow != null) add(ProfileKey.TILE_SHADOW)
             if (tileLabels != null) add(ProfileKey.TILE_LABELS)
+            if (wallpaper !== FieldPatch.Inherit) add(ProfileKey.WALLPAPER)
             if (panels != null) add(ProfileKey.PANELS)
             if (screenRest != null && !screenRest.isEmpty) add(ProfileKey.SCREEN_REST)
             if (schedule != null) add(ProfileKey.SCHEDULE)
@@ -277,6 +280,11 @@ object FleetProfile {
                 panelPlacement = patch.panelPlacement ?: profile.appearance.panelPlacement,
                 font = patch.font ?: profile.appearance.font,
                 tiles = nextTiles,
+                wallpaper = when (patch.wallpaper) {
+                    FieldPatch.Inherit -> profile.appearance.wallpaper
+                    FieldPatch.Clear -> null
+                    is FieldPatch.Set -> patch.wallpaper.value
+                },
             ),
             panels = patch.panels ?: profile.panels,
             hidden = patch.hidden ?: profile.hidden,
@@ -345,6 +353,7 @@ object FleetProfile {
             tileRadius = delta.tileRadius ?: base.tileRadius,
             tileShadow = delta.tileShadow ?: base.tileShadow,
             tileLabels = delta.tileLabels ?: base.tileLabels,
+            wallpaper = if (delta.wallpaper === FieldPatch.Inherit) base.wallpaper else delta.wallpaper,
             panels = delta.panels ?: base.panels,
             screenRest = mergedScreenRest,
             schedule = delta.schedule ?: base.schedule,
@@ -399,6 +408,7 @@ object FleetProfile {
             tileRadius = b.tiles.radius.takeIf { it != a.tiles.radius },
             tileShadow = b.tiles.shadow.takeIf { it != a.tiles.shadow },
             tileLabels = b.tiles.showLabels.takeIf { it != a.tiles.showLabels },
+            wallpaper = diffField(a.wallpaper, b.wallpaper),
             panels = after.panels.takeIf { it != before.panels },
             screenRest = rest.takeUnless { it.isEmpty },
             schedule = after.schedule.takeIf { it != before.schedule },
@@ -492,6 +502,11 @@ object FleetProfile {
             tileRadius = override.tileRadius?.takeIf { it != remoteEffective.appearance.tiles.radius },
             tileShadow = override.tileShadow?.takeIf { it != remoteEffective.appearance.tiles.shadow },
             tileLabels = override.tileLabels?.takeIf { it != remoteEffective.appearance.tiles.showLabels },
+            wallpaper = when (val wallpaper = override.wallpaper) {
+                FieldPatch.Inherit -> FieldPatch.Inherit
+                FieldPatch.Clear -> if (remoteEffective.appearance.wallpaper == null) FieldPatch.Inherit else wallpaper
+                is FieldPatch.Set -> if (wallpaper.value == remoteEffective.appearance.wallpaper) FieldPatch.Inherit else wallpaper
+            },
             panels = override.panels?.takeIf { it != remoteEffective.panels },
             screenRest = override.screenRest?.pruneAgainst(remoteEffective.screenRest),
             schedule = override.schedule?.takeIf { it != remoteEffective.schedule },
@@ -516,6 +531,7 @@ object FleetProfile {
         if (before.appearance.tiles.radius != after.appearance.tiles.radius) add(ProfileKey.TILE_RADIUS)
         if (before.appearance.tiles.shadow != after.appearance.tiles.shadow) add(ProfileKey.TILE_SHADOW)
         if (before.appearance.tiles.showLabels != after.appearance.tiles.showLabels) add(ProfileKey.TILE_LABELS)
+        if (before.appearance.wallpaper != after.appearance.wallpaper) add(ProfileKey.WALLPAPER)
         if (before.panels != after.panels) add(ProfileKey.PANELS)
         if (before.screenRest != after.screenRest) add(ProfileKey.SCREEN_REST)
         if (before.schedule != after.schedule) add(ProfileKey.SCHEDULE)

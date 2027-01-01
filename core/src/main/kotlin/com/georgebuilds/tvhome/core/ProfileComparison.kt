@@ -10,7 +10,7 @@ data class ProfileCatalogItem(
     fun isDefaultHidden(profile: HomeProfile): Boolean = appKind?.let(profile::defaultHidden) == true
 }
 
-enum class ProfileAppearanceField(private val valueOf: (HomeAppearance) -> Any) {
+enum class ProfileAppearanceField(private val valueOf: (HomeAppearance) -> Any?) {
     THEME({ it.theme }),
     MODE({ it.colorMode }),
     LAYOUT({ it.layout }),
@@ -19,7 +19,8 @@ enum class ProfileAppearanceField(private val valueOf: (HomeAppearance) -> Any) 
     FONT({ it.font }),
     TILE_CORNERS({ it.tiles.radius }),
     TILE_SHADOW({ it.tiles.shadow }),
-    TILE_LABELS({ it.tiles.showLabels });
+    TILE_LABELS({ it.tiles.showLabels }),
+    WALLPAPER({ it.wallpaper });
 
     internal fun changed(current: HomeAppearance, proposed: HomeAppearance): Boolean =
         valueOf(current) != valueOf(proposed)

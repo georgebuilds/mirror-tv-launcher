@@ -18,6 +18,7 @@ object ProfileAppearanceJson {
         val tileRadius: TileCornerRadius? = null,
         val tileShadow: TileShadow? = null,
         val tileLabels: Boolean? = null,
+        val wallpaper: FieldPatch<HomeWallpaper> = FieldPatch.Inherit,
     )
 
     private fun <T> readStyle(reader: Tokens, allowReset: Boolean, reset: T, parse: (String) -> T): T {
@@ -40,6 +41,7 @@ object ProfileAppearanceJson {
         var tileRadius: TileCornerRadius? = null
         var tileShadow: TileShadow? = null
         var tileLabels: Boolean? = null
+        var wallpaper: FieldPatch<HomeWallpaper> = FieldPatch.Inherit
         val seen = mutableSetOf<String>()
         reader.beginObject()
         while (reader.hasNext()) {
@@ -69,6 +71,12 @@ object ProfileAppearanceJson {
                 }
                 "font" -> {
                     font = readStyle(reader, allowReset, HomeFont.THEME_DEFAULT, ::resolveFont)
+                }
+                "wallpaper" -> wallpaper = if (allowReset && reader.peek() == Token.NULL) {
+                    reader.nextNull()
+                    FieldPatch.Clear
+                } else {
+                    FieldPatch.Set(readWallpaper(reader))
                 }
                 "tiles" -> {
                     require(reader.peek() == Token.BEGIN_OBJECT) { "Expected a tiles object." }
@@ -108,7 +116,35 @@ object ProfileAppearanceJson {
             tileRadius = tileRadius,
             tileShadow = tileShadow,
             tileLabels = tileLabels,
+            wallpaper = wallpaper,
         )
+    }
+
+    private fun readWallpaper(reader: Tokens): HomeWallpaper {
+        require(reader.peek() == Token.BEGIN_OBJECT) { "Expected a wallpaper object." }
+        var source: String? = null
+        var dimPercent = HomeWallpaper.DEFAULT_DIM_PERCENT
+        val seen = mutableSetOf<String>()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val field = reader.nextName()
+            rejectCredentialKey(field)
+            require(seen.add(field)) { "Duplicate wallpaper field: $field." }
+            when (field) {
+                "source" -> {
+                    require(reader.peek() == Token.STRING) { "Expected a wallpaper source string." }
+                    source = reader.nextString()
+                }
+                "dimPercent" -> {
+                    require(reader.peek() == Token.NUMBER) { "Expected integer wallpaper dimPercent." }
+                    dimPercent = reader.nextString().toIntOrNull()
+                        ?: throw IllegalArgumentException("Expected integer wallpaper dimPercent.")
+                }
+                else -> throw IllegalArgumentException("Unexpected wallpaper field: $field.")
+            }
+        }
+        reader.endObject()
+        return HomeWallpaper(requireNotNull(source) { "Wallpaper needs a source." }, dimPercent)
     }
 
     fun readSchedule(reader: Tokens): List<ScheduleWindow> {
