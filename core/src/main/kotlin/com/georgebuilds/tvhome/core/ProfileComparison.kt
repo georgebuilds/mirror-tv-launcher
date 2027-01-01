@@ -20,7 +20,8 @@ enum class ProfileAppearanceField(private val valueOf: (HomeAppearance) -> Any?)
     TILE_CORNERS({ it.tiles.radius }),
     TILE_SHADOW({ it.tiles.shadow }),
     TILE_LABELS({ it.tiles.showLabels }),
-    WALLPAPER({ it.wallpaper });
+    WALLPAPER({ it.wallpaper }),
+    CARD_OPACITY({ it.cardOpacityPercent });
 
     internal fun changed(current: HomeAppearance, proposed: HomeAppearance): Boolean =
         valueOf(current) != valueOf(proposed)

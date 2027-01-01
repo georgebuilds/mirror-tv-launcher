@@ -33,6 +33,7 @@ PROFILE_ORDER = [
     "Tile corners",
     "Tile shadow",
     "Tile labels",
+    "Card opacity",
     "Rest screen now",
     "Ambient timer",
     "Ambient display",

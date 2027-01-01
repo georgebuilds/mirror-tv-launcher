@@ -26,6 +26,8 @@ For `set.appearance.font`, `set.appearance.tiles.radius`, and `set.appearance.ti
 
 For [Home wallpaper](layout-profile.md#custom-home-wallpaper), leave `set.appearance.wallpaper` out to inherit the base, provide a complete wallpaper object to replace it for that TV, or use `null` to select the theme background.
 
+For [Home card opacity](layout-profile.md#home-card-opacity), leave `set.appearance.cardOpacityPercent` out to inherit the base. Set it to a whole number from 0 to 100 to override the base on that TV. Use 100 for solid cards over a translucent base.
+
 ### Credential-key guard
 
 In unified v1 profiles, Mirror rejects any JSON object key whose case-insensitive name matches `token`, `pat`, `secret`, `password`, `apikey`, `api_key`, `authorization`, or `bearer` (`Credential fields are not allowed in profile files.`). This check applies at the top level and inside `meta`, `home` (including `sections`, `header`, and `newApps`), `items` (including nested thumbnail objects), `appearance` (including `tiles`), `panels`, `screenRest`, `schedule` (including `set`), and `devices` (including `match` and `set`).

@@ -39,7 +39,7 @@
   var SECTION_FIELDS = ['id', 'title', 'showLabels', 'items'];
   var ITEM_FIELDS = ['label', 'thumbnail', 'showLabel'];
   var THUMB_FIELDS = ['source', 'fit', 'background'];
-  var APPEARANCE_FIELDS = ['theme', 'colorMode', 'layout', 'railPosition', 'panelPlacement', 'font', 'tiles', 'wallpaper'];
+  var APPEARANCE_FIELDS = ['theme', 'colorMode', 'layout', 'railPosition', 'panelPlacement', 'font', 'tiles', 'wallpaper', 'cardOpacityPercent'];
   var DEFAULT_WALLPAPER_DIM_PERCENT = 55;
   var TILES_FIELDS = ['radius', 'shadow', 'showLabels'];
   var REST_FIELDS = ['idleMinutes', 'showClock', 'showPanels'];
@@ -103,7 +103,8 @@
     font: THEME_DEFAULT,
     tileRadius: THEME_DEFAULT,
     tileShadow: THEME_DEFAULT,
-    tileLabels: 'show'
+    tileLabels: 'show',
+    cardOpacityPercent: 100
   };
   var LOOK_TITLES = {
     theme: 'Theme',
@@ -114,7 +115,8 @@
     font: 'Font',
     tileRadius: 'Tile corners',
     tileShadow: 'Tile shadow',
-    tileLabels: 'Tile labels'
+    tileLabels: 'Tile labels',
+    cardOpacityPercent: 'Card opacity'
   };
   var IDLE_MINUTES = [0, 5, 10, 15, 30];
   var SYNC_INTERVALS = [0, 5, 15, 30, 60];
@@ -807,6 +809,7 @@
     if (isObject(draft.appearance)) {
       var a = draft.appearance;
       if (a.panelPlacement === LOOK_DEFAULTS.panelPlacement) delete a.panelPlacement;
+      if (a.cardOpacityPercent === LOOK_DEFAULTS.cardOpacityPercent) delete a.cardOpacityPercent;
       if (a.font === LOOK_DEFAULTS.font) delete a.font;
       if (isObject(a.tiles)) {
         if (a.tiles.radius === LOOK_DEFAULTS.tileRadius) delete a.tiles.radius;
@@ -1029,6 +1032,7 @@
     if (field === 'tileRadius') return tiles.radius || LOOK_DEFAULTS.tileRadius;
     if (field === 'tileShadow') return tiles.shadow || LOOK_DEFAULTS.tileShadow;
     if (field === 'tileLabels') return tiles.showLabels === false ? 'hide' : 'show';
+    if (field === 'cardOpacityPercent') return app.cardOpacityPercent ?? LOOK_DEFAULTS.cardOpacityPercent;
     return app[field] || LOOK_DEFAULTS[field];
   }
 
@@ -1047,6 +1051,7 @@
   }
 
   function lookName(field, value) {
+    if (field === 'cardOpacityPercent') return value + '%';
     return value === THEME_DEFAULT ? 'Theme default' : (NAMES[field] || STYLE_NAMES[field])[value];
   }
 
@@ -1340,6 +1345,8 @@
       return app[field] === undefined || own(NAMES[field], app[field]);
     })) return false;
     if (app.font !== undefined && !(allowReset && app.font === null) && !own(STYLE_NAMES.font, app.font)) return false;
+    var opacity = app.cardOpacityPercent;
+    if (opacity !== undefined && (!Number.isInteger(opacity) || opacity < 0 || opacity > 100)) return false;
     if (app.wallpaper !== undefined && !(allowReset && app.wallpaper === null)) {
       var wallpaper = app.wallpaper;
       if (!isObject(wallpaper) || !hasOnly(wallpaper, ['source', 'dimPercent']) ||

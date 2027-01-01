@@ -54,6 +54,7 @@ enum class ProfileKey {
     TILE_SHADOW,
     TILE_LABELS,
     WALLPAPER,
+    CARD_OPACITY,
     PANELS,
     SCREEN_REST,
     SCHEDULE,
@@ -78,11 +79,15 @@ data class ProfilePatch(
     val tileShadow: TileShadow? = null,
     val tileLabels: Boolean? = null,
     val wallpaper: FieldPatch<HomeWallpaper> = FieldPatch.Inherit,
+    val cardOpacityPercent: Int? = null,
     val panels: List<HookPanel>? = null,
     val screenRest: ScreenRestPatch? = null,
     val schedule: List<ScheduleWindow>? = null,
 ) {
     init {
+        require(cardOpacityPercent == null || cardOpacityPercent in 0..100) {
+            "cardOpacityPercent must be between 0 and 100."
+        }
         require(order == null || sections == null) {
             "Profile patch cannot set both order and sections."
         }
@@ -108,6 +113,7 @@ data class ProfilePatch(
             if (tileShadow != null) add(ProfileKey.TILE_SHADOW)
             if (tileLabels != null) add(ProfileKey.TILE_LABELS)
             if (wallpaper !== FieldPatch.Inherit) add(ProfileKey.WALLPAPER)
+            if (cardOpacityPercent != null) add(ProfileKey.CARD_OPACITY)
             if (panels != null) add(ProfileKey.PANELS)
             if (screenRest != null && !screenRest.isEmpty) add(ProfileKey.SCREEN_REST)
             if (schedule != null) add(ProfileKey.SCHEDULE)
@@ -280,6 +286,7 @@ object FleetProfile {
                 panelPlacement = patch.panelPlacement ?: profile.appearance.panelPlacement,
                 font = patch.font ?: profile.appearance.font,
                 tiles = nextTiles,
+                cardOpacityPercent = patch.cardOpacityPercent ?: profile.appearance.cardOpacityPercent,
                 wallpaper = when (patch.wallpaper) {
                     FieldPatch.Inherit -> profile.appearance.wallpaper
                     FieldPatch.Clear -> null
@@ -354,6 +361,7 @@ object FleetProfile {
             tileShadow = delta.tileShadow ?: base.tileShadow,
             tileLabels = delta.tileLabels ?: base.tileLabels,
             wallpaper = if (delta.wallpaper === FieldPatch.Inherit) base.wallpaper else delta.wallpaper,
+            cardOpacityPercent = delta.cardOpacityPercent ?: base.cardOpacityPercent,
             panels = delta.panels ?: base.panels,
             screenRest = mergedScreenRest,
             schedule = delta.schedule ?: base.schedule,
@@ -409,6 +417,7 @@ object FleetProfile {
             tileShadow = b.tiles.shadow.takeIf { it != a.tiles.shadow },
             tileLabels = b.tiles.showLabels.takeIf { it != a.tiles.showLabels },
             wallpaper = diffField(a.wallpaper, b.wallpaper),
+            cardOpacityPercent = b.cardOpacityPercent.takeIf { it != a.cardOpacityPercent },
             panels = after.panels.takeIf { it != before.panels },
             screenRest = rest.takeUnless { it.isEmpty },
             schedule = after.schedule.takeIf { it != before.schedule },
@@ -502,6 +511,7 @@ object FleetProfile {
             tileRadius = override.tileRadius?.takeIf { it != remoteEffective.appearance.tiles.radius },
             tileShadow = override.tileShadow?.takeIf { it != remoteEffective.appearance.tiles.shadow },
             tileLabels = override.tileLabels?.takeIf { it != remoteEffective.appearance.tiles.showLabels },
+            cardOpacityPercent = override.cardOpacityPercent?.takeIf { it != remoteEffective.appearance.cardOpacityPercent },
             wallpaper = when (val wallpaper = override.wallpaper) {
                 FieldPatch.Inherit -> FieldPatch.Inherit
                 FieldPatch.Clear -> if (remoteEffective.appearance.wallpaper == null) FieldPatch.Inherit else wallpaper
@@ -532,6 +542,7 @@ object FleetProfile {
         if (before.appearance.tiles.shadow != after.appearance.tiles.shadow) add(ProfileKey.TILE_SHADOW)
         if (before.appearance.tiles.showLabels != after.appearance.tiles.showLabels) add(ProfileKey.TILE_LABELS)
         if (before.appearance.wallpaper != after.appearance.wallpaper) add(ProfileKey.WALLPAPER)
+        if (before.appearance.cardOpacityPercent != after.appearance.cardOpacityPercent) add(ProfileKey.CARD_OPACITY)
         if (before.panels != after.panels) add(ProfileKey.PANELS)
         if (before.screenRest != after.screenRest) add(ProfileKey.SCREEN_REST)
         if (before.schedule != after.schedule) add(ProfileKey.SCHEDULE)

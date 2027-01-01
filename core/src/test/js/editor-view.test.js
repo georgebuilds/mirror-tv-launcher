@@ -602,7 +602,18 @@ scenario('restyles the page and the rough preview as the look is chosen, and sen
   await page.tap('tileRadius:soft');
   await page.tap('tileShadow:medium');
   await page.tap('tileLabels:hide');
-  await page.sees('8 changes');
+  const slider = page.element('cardOpacityPercent');
+  assert.equal(await page.evaluate(`${slider}.valueAsNumber`), 100);
+  await page.evaluate(`(() => {
+    const slider = ${slider};
+    slider.valueAsNumber = 60;
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    slider.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  assert.equal(await page.evaluate(`${slider}.getAttribute('aria-valuetext')`), '60%');
+  assert.match(await page.evaluate('getComputedStyle(document.querySelector(".mini-rail b")).backgroundColor'), /, 0\.6\)$/);
+  assert.equal(await page.evaluate('getComputedStyle(document.querySelector(".mini-tile:not(.mini-focused)")).boxShadow'), 'none');
+  await page.sees('9 changes');
   const after = await preview();
   assert.deepEqual(after.parts, ['mini-apps', 'mini-rail']);
   assert.equal(after.columns, 1);
@@ -619,6 +630,7 @@ scenario('restyles the page and the rough preview as the look is chosen, and sen
   for (const line of [
     'Theme: Lumen → Hearth', 'Mode: Dark → Light', 'Layout: Grid → List', 'Rail side: Left → Right',
     'Font: Theme default → Atkinson Hyperlegible Next', 'Tile corners: Theme default → Soft', 'Tile shadow: Theme default → Medium', 'Tile labels: Show → Hide',
+    'Card opacity: 100% → 60%',
   ]) {
     assert.ok(review.includes(line), line);
   }
@@ -633,6 +645,7 @@ scenario('restyles the page and the rough preview as the look is chosen, and sen
         colorMode: 'light',
         layout: 'list',
         railPosition: 'right',
+        cardOpacityPercent: 60,
         font: 'atkinson',
         tiles: { radius: 'soft', shadow: 'medium', showLabels: false },
       },

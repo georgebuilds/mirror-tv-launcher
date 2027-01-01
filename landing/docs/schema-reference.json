@@ -1,7 +1,7 @@
 {
   "schemaId": "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json",
   "version": 1,
-  "keyCount": 71,
+  "keyCount": 72,
   "groups": [
     {
       "id": "top",
@@ -635,6 +635,19 @@
           "editable": "TV / Phone / JSON",
           "summary": "Global default for showing text names below Grid tiles. When hidden, artwork fills the tile and the focused item name appears in the top status bar. Overridden by section showLabels and item showLabel.",
           "example": "\"showLabels\": false"
+        },
+        {
+          "id": "key-appearance-cardopacitypercent",
+          "path": "appearance.cardOpacityPercent",
+          "group": "appearance",
+          "type": "integer",
+          "enum": [],
+          "bounds": "0..100",
+          "default": "100",
+          "merge": "Field merge",
+          "editable": "TV / Phone / JSON",
+          "summary": "Whole number from 0 to 100 for Home app, rail, and panel card backgrounds. 100 is solid. Lower values reveal the wallpaper or the theme backdrop while keeping text, artwork, and focus indicators opaque.",
+          "example": "\"cardOpacityPercent\": 60"
         },
         {
           "id": "key-appearance-wallpaper",

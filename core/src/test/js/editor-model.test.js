@@ -396,6 +396,29 @@ test('warnings follow the time the TV last reported', () => {
 
 const open = (copy, from = base) => Model.openCopy(typeof copy === 'string' ? copy : JSON.stringify(copy), from, entries);
 
+test('card opacity keeps zero, omits the solid default and validates overlays', () => {
+  assert.equal(Model.look(base, 'cardOpacityPercent'), 100);
+  for (const value of [0, 60, 100]) {
+    const opened = open({ version: 1, appearance: { cardOpacityPercent: value } });
+    assert.equal(opened.error, undefined);
+    assert.equal(Model.look(opened.draft, 'cardOpacityPercent'), value);
+    const changed = Model.setLook(opened.draft, 'theme', 'hearth');
+    assert.equal(Model.look(changed, 'cardOpacityPercent'), value);
+  }
+  for (const value of [-1, 101, 60.5, '60', null]) {
+    const appearance = { cardOpacityPercent: value };
+    assert.ok(open({ version: 1, appearance }).error);
+    assert.ok(open({ version: 1, devices: [{ id: 'den', match: { tvName: 'den' }, set: { appearance } }] }).error);
+  }
+  const opaqueOverlay = { id: 'den', match: { tvName: 'den' }, set: { appearance: { cardOpacityPercent: 100 } } };
+  const fleet = { version: 1, appearance: { cardOpacityPercent: 60 }, devices: [opaqueOverlay] };
+  const openedFleet = open(fleet, fleet);
+  assert.deepEqual(openedFleet.draft.devices, [opaqueOverlay]);
+  const transparent = Model.setLook(base, 'cardOpacityPercent', 0);
+  assert.deepEqual(Model.changes(base, transparent, entries), [{ title: 'Card opacity: 100% → 0%', detail: null }]);
+  assert.equal(Model.setLook(transparent, 'cardOpacityPercent', 100).appearance.cardOpacityPercent, undefined);
+});
+
 test('wallpaper validation matches Kotlin and the editor preserves the field', () => {
   for (const [scope, raw, valid, editorDim] of rows('wallpaper.tsv')) {
     const appearance = { wallpaper: JSON.parse(raw) };

@@ -67,7 +67,12 @@ data class HomeAppearance(
     val font: HomeFont = HomeFont.THEME_DEFAULT,
     val tiles: TileAppearance = TileAppearance.DEFAULT,
     val wallpaper: HomeWallpaper? = null,
+    val cardOpacityPercent: Int = DEFAULT_CARD_OPACITY_PERCENT,
 ) {
+    init {
+        require(cardOpacityPercent in 0..100) { "cardOpacityPercent must be between 0 and 100." }
+    }
+
     val isDefault: Boolean get() = this == DEFAULT
 
     // Resolve only for rendering, after device, local and schedule precedence.
@@ -78,6 +83,7 @@ data class HomeAppearance(
         if (tiles.shadow == TileShadow.THEME_DEFAULT) theme.defaultShadow else tiles.shadow
 
     companion object {
+        const val DEFAULT_CARD_OPACITY_PERCENT = 100
         val DEFAULT = HomeAppearance()
     }
 }

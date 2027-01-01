@@ -78,7 +78,8 @@
 .mini-title{font-size:clamp(10px,3vw,15px)}
 .mini-subtitle,.mini-section{font-size:clamp(8px,2vw,11px);color:var(--secondary)}
 .mini-body{display:flex;flex:1;gap:6px;min-height:0}
-.mini b,.mini i,.mini-tile{min-width:0;min-height:0;overflow:hidden;text-align:center;font-size:clamp(8px,2vw,11px);font-style:normal;font-weight:700;line-height:1.15;background:var(--surface);border:1px solid var(--border);border-radius:4px}
+.mini b,.mini i,.mini-tile{min-width:0;min-height:0;overflow:hidden;text-align:center;font-size:clamp(8px,2vw,11px);font-style:normal;font-weight:700;line-height:1.15;background:var(--mini-card,var(--surface));border:1px solid var(--mini-border,var(--border));border-radius:4px}
+.card-opacity{width:100%;min-height:44px;accent-color:var(--ring)}
 .mini b,.mini i,.mini-art,.mini-name{display:flex;align-items:center;justify-content:center;padding:0 2px;overflow:hidden;overflow-wrap:anywhere}
 .mini-rail{display:flex;flex:none;flex-direction:column;gap:3px;width:24%;min-height:0}
 .wide-rail .mini-rail{width:34%}

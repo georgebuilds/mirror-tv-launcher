@@ -595,6 +595,14 @@ class ProfileScreen : Activity() {
             onStep = { toggleTileLabels() },
             viewId = R.id.profile_tile_labels,
         )
+        addMenuRow(
+            id = ROW_CARD_OPACITY,
+            label = getString(R.string.profile_card_opacity),
+            valueText = getString(R.string.profile_card_opacity_value, currentProfile.appearance.cardOpacityPercent),
+            onActivate = { stepCardOpacity(1) },
+            onStep = ::stepCardOpacity,
+            viewId = R.id.profile_card_opacity,
+        )
         if (scheduleEval.clockUnset) {
             menuContainer.addView(TextView(this).apply {
                 text = getString(R.string.profile_schedule_paused_clock)
@@ -849,6 +857,13 @@ class ProfileScreen : Activity() {
         val nextShadow = currentProfile.appearance.tiles.shadow.step(delta)
         val nextAppearance = currentProfile.appearance.copy(tiles = currentProfile.appearance.tiles.copy(shadow = nextShadow))
         commitAppearance(nextAppearance, "Tile shadow set to ${nextShadow.label}.")
+    }
+
+    private fun stepCardOpacity(delta: Int) {
+        val appearance = currentProfile.appearance
+        val percent = (appearance.cardOpacityPercent + delta * 10).coerceIn(0, 100)
+        if (percent == appearance.cardOpacityPercent) return
+        commitAppearance(appearance.copy(cardOpacityPercent = percent), getString(R.string.profile_card_opacity_saved, percent))
     }
 
     private fun toggleTileLabels() {
@@ -2242,6 +2257,7 @@ class ProfileScreen : Activity() {
         private const val ROW_MODE = "mode"
         private const val ROW_FONT = "font"
         private const val ROW_TILE_RADIUS = "tile_radius"
+        private const val ROW_CARD_OPACITY = "card_opacity"
         private const val ROW_TILE_SHADOW = "tile_shadow"
         private const val ROW_TILE_LABELS = "tile_labels"
         private const val ROW_REST_NOW = "rest_now"

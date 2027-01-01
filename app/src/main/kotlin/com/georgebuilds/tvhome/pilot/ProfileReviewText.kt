@@ -62,6 +62,10 @@ internal class ProfileReviewText(private val comparison: ProfileComparison) {
             if (current.appearance.tiles.showLabels) "Show" else "Hide",
             if (proposed.appearance.tiles.showLabels) "Show" else "Hide",
         )
+        diffField(
+            ProfileAppearanceField.CARD_OPACITY, "Card opacity",
+            "${current.appearance.cardOpacityPercent}%", "${proposed.appearance.cardOpacityPercent}%",
+        )
         if (ProfileAppearanceField.WALLPAPER in comparison.appearanceChanges) {
             val wallpaper = proposed.appearance.wallpaper
             changes += if (wallpaper == null) "• Restore theme background" else

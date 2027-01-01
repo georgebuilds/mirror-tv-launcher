@@ -854,6 +854,7 @@ internal class LayoutStore(
             tileRadius = appearance.tiles.radius.takeIf { it != currentEffective.appearance.tiles.radius },
             tileShadow = appearance.tiles.shadow.takeIf { it != currentEffective.appearance.tiles.shadow },
             tileLabels = appearance.tiles.showLabels.takeIf { it != currentEffective.appearance.tiles.showLabels },
+            cardOpacityPercent = appearance.cardOpacityPercent.takeIf { it != currentEffective.appearance.cardOpacityPercent },
         )
         val nextSlot = if (patch.isEmpty) current.active else applyCouchEdit(current.active, identity, patch)
         return when {

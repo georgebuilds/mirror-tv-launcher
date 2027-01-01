@@ -642,7 +642,7 @@ class LayoutProfileRegressionTest {
             assertTrue(
                 restyled,
                 restyled.contains(
-                    "Panels (Top), Font (Theme default), Tile corners (Theme default), Tile shadow (Theme default), Tile labels (Show), App order, ",
+                    "Panels (Top), Font (Theme default), Tile corners (Theme default), Tile shadow (Theme default), Tile labels (Show), Card opacity (100%), App order, ",
                 ),
             )
 
@@ -757,7 +757,7 @@ class LayoutProfileRegressionTest {
         assertTrue(
             hiddenOnlyText,
             hiddenOnlyText.contains(
-                "Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), Font (Theme default), Tile corners (Theme default), Tile shadow (Theme default), Tile labels (Show), App order",
+                "Unchanged: Theme (Lumen), Mode (Dark), Layout (Grid), Rail (Left), Panels (Top), Font (Theme default), Tile corners (Theme default), Tile shadow (Theme default), Tile labels (Show), Card opacity (100%), App order",
             ),
         )
         assertTrue(hiddenOnlyText, hiddenOnlyText.contains("1. First App  (was hidden)"))
