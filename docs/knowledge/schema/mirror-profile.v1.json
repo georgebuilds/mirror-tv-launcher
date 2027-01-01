@@ -719,7 +719,7 @@
       "required": ["source"],
       "properties": {
         "source": {
-          "description": "Static PNG, WebP, or JPEG under assets/ beside the Profile Sync file. Maximum 4 MiB and 3840 by 2160 pixels.",
+          "description": "Static PNG, WebP, or JPEG under assets/ beside the accepted Profile Sync file. Maximum 4 MiB and 3840 by 2160 encoded pixels before EXIF orientation.",
           "allOf": [
             {
               "$ref": "#/$defs/repoAssetPath"

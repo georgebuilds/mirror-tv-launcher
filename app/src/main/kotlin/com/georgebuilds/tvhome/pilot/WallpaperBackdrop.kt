@@ -11,10 +11,11 @@ import android.graphics.drawable.Drawable
 import kotlin.math.roundToInt
 
 internal class WallpaperBackdrop(
-    val bitmap: Bitmap,
+    val image: WallpaperBitmap,
     val base: Int,
     val dimPercent: Int,
 ) : Drawable() {
+    val bitmap: Bitmap get() = image.bitmap
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val scrim = Paint().apply {
         color = base
@@ -23,12 +24,14 @@ internal class WallpaperBackdrop(
     private val destination = RectF()
 
     override fun onBoundsChange(bounds: Rect) {
-        val scale = maxOf(bounds.width().toFloat() / bitmap.width, bounds.height().toFloat() / bitmap.height)
+        val quarterTurn = image.orientation >= 5
+        val width = if (quarterTurn) bitmap.height else bitmap.width
+        val height = if (quarterTurn) bitmap.width else bitmap.height
+        val scale = maxOf(bounds.width().toFloat() / width, bounds.height().toFloat() / height)
         val halfWidth = bitmap.width * scale / 2
         val halfHeight = bitmap.height * scale / 2
         destination.set(
-            bounds.exactCenterX() - halfWidth, bounds.exactCenterY() - halfHeight,
-            bounds.exactCenterX() + halfWidth, bounds.exactCenterY() + halfHeight,
+            -halfWidth, -halfHeight, halfWidth, halfHeight,
         )
     }
 
@@ -36,7 +39,19 @@ internal class WallpaperBackdrop(
         canvas.save()
         canvas.clipRect(bounds)
         canvas.drawColor(base)
+        canvas.save()
+        canvas.translate(bounds.exactCenterX(), bounds.exactCenterY())
+        when (image.orientation) {
+            3 -> canvas.rotate(180f)
+            5, 6, 7 -> canvas.rotate(90f)
+            8 -> canvas.rotate(270f)
+        }
+        when (image.orientation) {
+            2, 7 -> canvas.scale(-1f, 1f)
+            4, 5 -> canvas.scale(1f, -1f)
+        }
         canvas.drawBitmap(bitmap, null, destination, paint)
+        canvas.restore()
         canvas.drawRect(bounds, scrim)
         canvas.restore()
     }

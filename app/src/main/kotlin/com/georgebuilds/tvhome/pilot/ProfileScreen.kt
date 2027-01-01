@@ -2052,6 +2052,7 @@ class ProfileScreen : Activity() {
                             restoreTvName = tvNameChanged,
                             previousTvName = oldTvName,
                             expectedIdentity = nextIdentity,
+                            wallpaperSourceKey = WallpaperCache.sourceKey(pending.source),
                         )
                     } else {
                         store.applyTvName(

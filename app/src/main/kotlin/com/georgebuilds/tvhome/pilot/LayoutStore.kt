@@ -94,12 +94,13 @@ internal class LayoutStore(
     data class StoredSlot(
         val document: FleetDocument,
         val override: ProfilePatch = ProfilePatch.EMPTY,
+        val wallpaperSourceKey: String? = null,
     ) {
         fun effective(identity: DeviceIdentity): HomeProfile =
             FleetProfile.apply(FleetProfile.resolve(document, identity), override)
 
         fun standalone(identity: DeviceIdentity): StoredSlot =
-            if (override.isEmpty) this else StoredSlot(FleetProfile.fold(document, identity, override))
+            copy(document = FleetProfile.fold(document, identity, override), override = ProfilePatch.EMPTY)
     }
 
     data class UndoEntry(
@@ -162,10 +163,12 @@ internal class LayoutStore(
         internal fun slotJson(slot: StoredSlot): JSONObject = JSONObject()
             .put("document", LayoutProfile.document(slot.document))
             .put("override", LayoutProfile.patchDocument(slot.override))
+            .put("wallpaperSourceKey", slot.wallpaperSourceKey)
 
         internal fun readSlot(obj: JSONObject): StoredSlot = StoredSlot(
             document = LayoutProfile.readStoredDocument(obj.getJSONObject("document")),
             override = obj.optJSONObject("override")?.let(LayoutProfile::readStoredPatch) ?: ProfilePatch.EMPTY,
+            wallpaperSourceKey = obj.optString("wallpaperSourceKey", "").takeIf { !obj.isNull("wallpaperSourceKey") && it.isNotEmpty() },
         )
 
         internal fun undoJson(undo: UndoEntry): JSONObject = slotJson(undo.slot).apply {
@@ -270,16 +273,20 @@ internal class LayoutStore(
     data class PanelScope(
         val profile: HomeProfile,
         val revision: String,
+        val wallpaperSourceKey: String? = null,
     )
     data class CachedFeed(val saved: Long, val json: String)
 
-    fun panelScope(): PanelScope = transaction {
+    fun panelScope(): PanelScope = withPanelScope { it }
+
+    fun <T> withPanelScope(block: (PanelScope) -> T): T = transaction {
         val identity = identityPrefs.identity()
         val slot = read().active
-        PanelScope(
+        block(PanelScope(
             profile = slot.effective(identity),
             revision = prefs.getString("revision", "").orEmpty(),
-        )
+            wallpaperSourceKey = slot.wallpaperSourceKey,
+        ))
     }
 
     fun cached(scope: PanelScope, id: String): CachedFeed? = transaction {
@@ -347,11 +354,11 @@ internal class LayoutStore(
             val remoteEffective = FleetProfile.resolve(current.document, identity)
             val merged = FleetProfile.merge(current.override, patch)
             val pruned = FleetProfile.prune(merged, remoteEffective)
-            return StoredSlot(current.document, pruned)
+            return current.copy(override = pruned)
         }
         val combined = FleetProfile.merge(current.override, patch)
         val folded = FleetProfile.fold(current.document, identity, combined)
-        return StoredSlot(folded, ProfilePatch.EMPTY)
+        return current.copy(document = folded, override = ProfilePatch.EMPTY)
     }
 
     private fun resolveUndoEntry(
@@ -446,13 +453,14 @@ internal class LayoutStore(
         restoreTvName: Boolean = false,
         previousTvName: String? = null,
         expectedIdentity: DeviceIdentity? = null,
+        wallpaperSourceKey: String? = null,
     ): Result = transaction {
         val current = read()
         val identity = identityPrefs.identity()
         if (current.active != expectedActiveSlot || (expectedIdentity != null && identity != expectedIdentity)) {
             return@transaction Result.CHANGED
         }
-        val nextSlot = StoredSlot(remoteDoc, nextOverride)
+        val nextSlot = StoredSlot(remoteDoc, nextOverride, wallpaperSourceKey)
         val nextUndo = UndoEntry(
             slot = current.active,
             restoreTvName = restoreTvName,
@@ -476,7 +484,7 @@ internal class LayoutStore(
         val current = read()
         val identity = identityPrefs.identity()
         if (current.active.override.isEmpty) return@transaction Result.SAVED
-        val nextSlot = StoredSlot(current.active.document, ProfilePatch.EMPTY)
+        val nextSlot = current.active.copy(override = ProfilePatch.EMPTY)
         if (write(Snapshot(nextSlot, UndoEntry(current.active)), identity)) Result.SAVED else Result.FAILED
     }
 
@@ -493,9 +501,10 @@ internal class LayoutStore(
                 StoredSlot(
                     document = FleetProfile.fold(current.active.document, identity, current.active.override),
                     override = ProfilePatch.EMPTY,
+                    wallpaperSourceKey = current.active.wallpaperSourceKey,
                 )
             } else {
-                StoredSlot(current.active.document, ProfilePatch.EMPTY)
+                current.active.copy(override = ProfilePatch.EMPTY)
             }
             write(
                 next = Snapshot(nextSlot, UndoEntry(current.active)),
@@ -519,7 +528,8 @@ internal class LayoutStore(
         val identity = identityPrefs.identity()
         val active = if (resolved || keepChanges) current.active.standalone(identity) else StoredSlot(current.active.document)
         val undo = if (!resolved && !current.active.override.isEmpty) UndoEntry(current.active) else current.undo
-        val next = Snapshot(active, undo?.standalone(identity))
+        val offlineUndo = undo?.standalone(identity)?.let { it.copy(slot = it.slot.copy(wallpaperSourceKey = null)) }
+        val next = Snapshot(active.copy(wallpaperSourceKey = null), offlineUndo)
         if (!resolved || next != current) {
             if (!write(next, identity, SyncCommitPatch(clearAllSync = true, resolvedDisconnect = id))) {
                 return@transaction false

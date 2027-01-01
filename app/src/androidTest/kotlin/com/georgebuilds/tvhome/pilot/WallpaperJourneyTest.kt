@@ -3,6 +3,8 @@ package com.georgebuilds.tvhome.pilot
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
@@ -48,6 +50,9 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.math.pow
 
 class WallpaperJourneyTest {
@@ -76,12 +81,14 @@ class WallpaperJourneyTest {
         val bytes = LayoutProfile.encode(doc)
         val source = SyncJourneyInstrumentedTest.LoopbackSyncFeedServer().use { feed ->
             feed.body.set(bytes.decodeToString())
+            feed.etag.set("\"wallpaper-profile\"")
             feed.assets["/assets/live.png"] = imageBytes("bright")
             val source = HttpSource(feed.url)
             configure(source, enabled = false)
             assertEquals(LayoutStore.Result.SAVED, store.applyRemote(
                 store.state().activeSlot, doc, ProfilePatch.EMPTY,
                 AppliedRemote(GitBlob.sha1(bytes), System.currentTimeMillis(), source.identity()),
+                wallpaperSourceKey = WallpaperCache.sourceKey(source),
             ))
             val live = openFreshHome().also { home = it }
             assertTrue(live.surface.background is HomeBackdrop)
@@ -91,6 +98,11 @@ class WallpaperJourneyTest {
             }
             val firstBitmap = (live.surface.background as WallpaperBackdrop).bitmap
             feed.assets["/assets/live.png"] = imageBytes("dark")
+            configure(source, enabled = true)
+            assertEquals(ProfileSyncCoordinator.PullOutcome.UP_TO_DATE, coordinator.pullOnceBlocking(manual = false))
+            assertEquals(1, feed.requests.count { it.first == "/assets/live.png" })
+            assertEquals("\"wallpaper-profile\"", feed.requests.last { it.first == "/fleet.json" }.second)
+            assertEquals(BRIGHT, wallpaperPixel(live))
             assertEquals(ProfileSyncCoordinator.PullOutcome.UP_TO_DATE, coordinator.pullOnceBlocking())
             waitOnUi("Sync now loaded new bytes at the same path") { wallpaperPixel(live) == DARK }
             assertFalse(firstBitmap === (live.surface.background as WallpaperBackdrop).bitmap)
@@ -116,15 +128,13 @@ class WallpaperJourneyTest {
         for (scene in scenes) {
             val spec = HomeWallpaper("assets/$scene.png")
             val image = imageBytes(scene)
-            cache.stage(WallpaperCache.key(source.identity(), spec.source), image)
+            cache.stage(cacheKey(source, spec), image)
             File(evidence, "wallpaper-source-$scene.png").writeBytes(image)
             var previousBitmap: Bitmap? = null
             for (mode in HomeColorMode.entries) {
                 for (theme in HomeTheme.entries) {
                     val style = HomeAppearance(theme, mode, wallpaper = spec)
-                    assertEquals(LayoutStore.Result.SAVED, store.applyDocument(
-                        store.active(), FleetDocument(base = fixture(style)),
-                    ))
+                    accept(source, fixture(style))
                     val live = home ?: openFreshHome().also { home = it }
                     instrumentation.runOnMainSync { live.refresh() }
                     waitOnUi("Wallpaper is rendered for ${theme.value} ${mode.value} $scene") {
@@ -165,6 +175,234 @@ class WallpaperJourneyTest {
         injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         waitOnUi("Wallpaper returns after waking Screen Rest") { wallpaperPixel(live) == BUSY }
     }
+
+    @Test fun aNewlyConfiguredSourceCannotServeTheOldLayoutOrAnImportedFile() {
+        val old = HttpSource("https://wallpaper.example.test/old/profile.json")
+        val spec = HomeWallpaper("assets/provenance.png")
+        val profile = fixture(HomeAppearance(wallpaper = spec))
+        configure(old, enabled = false)
+        accept(old, profile)
+        cache.stage(cacheKey(old, spec), imageBytes("bright"))
+        val live = openFreshHome().also { home = it }
+        waitOnUi("Accepted source wallpaper") { wallpaperPixel(live) == BRIGHT }
+        val next = HttpSource("https://wallpaper.example.test/new/profile.json")
+        cache.stage(cacheKey(next, spec), imageBytes("dark"))
+        configure(next, enabled = false)
+        waitOnUi("An offline source change cannot reuse this layout's relative path") {
+            live.surface.background is HomeBackdrop
+        }
+        assertEquals(LayoutStore.Result.SAVED, store.applyDocument(store.active(), FleetDocument(base = profile)))
+        val before = live.completedRefreshCount
+        instrumentation.runOnMainSync { live.refresh() }
+        waitOnUi("An imported file preserves the wallpaper path without authorizing a remote origin") {
+            live.completedRefreshCount > before && live.surface.background is HomeBackdrop
+        }
+        accept(next, profile)
+        instrumentation.runOnMainSync { live.refresh() }
+        waitOnUi("The approved replacement can use only its own cache entry") { wallpaperPixel(live) == DARK }
+    }
+
+    @Test fun aDecodeCompletingAfterRefreshInvalidationCannotBindTheOldImage() {
+        val source = HttpSource("https://wallpaper.example.test/race/profile.json")
+        val spec = HomeWallpaper("assets/race.png")
+        configure(source, enabled = false)
+        val live = openFreshHome().also { home = it }
+        accept(source, fixture(HomeAppearance(wallpaper = spec)))
+        cache.stage(cacheKey(source, spec), imageBytes("bright"))
+        val decoding = CountDownLatch(1)
+        val releaseDecode = CountDownLatch(1)
+        val refreshing = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        try {
+            instrumentation.runOnMainSync {
+                live.decodeWallpaper = { bytes ->
+                    decoding.countDown()
+                    check(releaseDecode.await(15, TimeUnit.SECONDS))
+                    WallpaperDecoder.decode(bytes)
+                }
+                live.refresh()
+            }
+            assertTrue(decoding.await(15, TimeUnit.SECONDS))
+            assertEquals(LayoutStore.Result.SAVED, store.applyDocument(store.active(), FleetDocument()))
+            instrumentation.runOnMainSync {
+                val probe = live.homeSnapshotProvider
+                live.homeSnapshotProvider = {
+                    refreshing.countDown()
+                    check(releaseRefresh.await(15, TimeUnit.SECONDS))
+                    probe()
+                }
+                live.refresh()
+            }
+            releaseDecode.countDown()
+            assertTrue(refreshing.await(15, TimeUnit.SECONDS))
+            instrumentation.runOnMainSync {
+                assertTrue("The stale bitmap bound before the new refresh completed", live.surface.background is HomeBackdrop)
+            }
+        } finally {
+            releaseDecode.countDown()
+            releaseRefresh.countDown()
+        }
+    }
+
+    @Test fun drawUsesCenterCropAndCompositesAtZeroDefaultAndFullDimming() {
+        val source = HttpSource("https://wallpaper.example.test/crop/profile.json")
+        val spec = HomeWallpaper("assets/crop.png")
+        configure(source, enabled = false)
+        val green = 0xff138c53.toInt()
+        val portrait = encodedImage(960, 1080, Bitmap.CompressFormat.PNG) { canvas ->
+            canvas.drawColor(Color.BLUE)
+            canvas.drawRect(0f, 250f, 960f, 830f, Paint().apply { color = green })
+            canvas.drawRect(0f, 0f, 960f, 250f, Paint().apply { color = Color.RED })
+        }
+        cache.stage(cacheKey(source, spec), portrait)
+        for (dim in listOf(0, 55, 100)) {
+            val style = HomeAppearance(wallpaper = spec.copy(dimPercent = dim))
+            accept(source, fixture(style))
+            val live = home ?: openFreshHome().also { home = it }
+            instrumentation.runOnMainSync { live.refresh() }
+            waitOnUi("Composited wallpaper at $dim%") {
+                (live.surface.background as? WallpaperBackdrop)?.dimPercent == dim
+            }
+            val base = HomePalette.of(style).background
+            val alpha = (255 * dim + 50) / 100
+            fun blend(source: Int, backdrop: Int) = (source * (255 - alpha) + backdrop * alpha + 127) / 255
+            waitOffUi("Exposed pixel must show the center band and the selected dimming") {
+                val shot = screenshot() ?: return@waitOffUi false
+                try {
+                    val pixel = shot.getPixel(shot.width * 9 / 10, shot.height * 9 / 10)
+                    abs(Color.red(pixel) - blend(Color.red(green), Color.red(base))) <= 2 &&
+                        abs(Color.green(pixel) - blend(Color.green(green), Color.green(base))) <= 2 &&
+                        abs(Color.blue(pixel) - blend(Color.blue(green), Color.blue(base))) <= 2
+                } finally {
+                    shot.recycle()
+                }
+            }
+        }
+    }
+
+    @Test fun sharedHeaderFollowsLayoutDirectionAndHandlesLargeAndMissingLines() {
+        val source = HttpSource("https://wallpaper.example.test/header/profile.json")
+        val spec = HomeWallpaper("assets/header.png")
+        configure(source, enabled = false)
+        cache.stage(cacheKey(source, spec), imageBytes("bright"))
+        val style = HomeAppearance(wallpaper = spec)
+        val base = fixture(style)
+        accept(source, base)
+        val live = openFreshHome().also { home = it }
+        waitOnUi("Header with wallpaper") { live.surface.background is WallpaperBackdrop }
+        lateinit var title: TextView
+        lateinit var subtitle: TextView
+        lateinit var panel: View
+        instrumentation.runOnMainSync {
+            title = checkNotNull(findVisibleViewByLabel(live.surface, TITLE) as? TextView)
+            subtitle = checkNotNull(findVisibleViewByLabel(live.surface, HINT) as? TextView)
+            panel = title.parent as View
+            assertSame(panel, subtitle.parent)
+            title.textSize = 46f
+        }
+        for (direction in listOf(View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL)) {
+            instrumentation.runOnMainSync { live.surface.layoutDirection = direction }
+            waitOnUi("Header panel follows the start edge and fits both lines") {
+                val onStart = if (direction == View.LAYOUT_DIRECTION_LTR) {
+                    panel.left == live.surface.paddingLeft
+                } else {
+                    panel.right == live.surface.width - live.surface.paddingRight
+                }
+                onStart && panel.paddingTop > 0 && panel.paddingTop == panel.paddingBottom &&
+                    panel.paddingTop == panel.paddingLeft && panel.paddingLeft == panel.paddingRight &&
+                    panel.width < live.surface.width - live.surface.paddingLeft - live.surface.paddingRight &&
+                    title.width == subtitle.width && title.bottom <= subtitle.top
+            }
+        }
+        for ((showTitle, showSubtitle) in listOf(false to true, true to false, false to false)) {
+            accept(source, base.copy(header = base.header.copy(showTitle = showTitle, showSubtitle = showSubtitle)))
+            instrumentation.runOnMainSync { live.refresh() }
+            waitOnUi("Missing header lines collapse within the shared panel") {
+                (title.visibility == View.VISIBLE) == showTitle &&
+                    (subtitle.visibility == View.VISIBLE) == showSubtitle &&
+                    (panel.visibility == View.VISIBLE) == (showTitle || showSubtitle) &&
+                    (panel.visibility == View.GONE ||
+                        panel.height == panel.paddingTop + panel.paddingBottom +
+                        (if (showTitle) title.height else 0) + (if (showSubtitle) subtitle.height else 0))
+            }
+        }
+    }
+
+    @Test fun completeOrientedJpegSurvivesTruncatedReplacementAndLegacySizingStaysBounded() {
+        val original = encodedImage(3000, 2000, Bitmap.CompressFormat.JPEG) { canvas ->
+            canvas.drawColor(Color.RED)
+            canvas.drawRect(0f, 1000f, 3000f, 2000f, Paint().apply { color = Color.BLUE })
+        }
+        // APP1 EXIF with one big-endian TIFF entry: IFD0 Orientation = rotate 90 clockwise.
+        val app1 = byteArrayOf(
+            -1, -31, 0, 34, 69, 120, 105, 102, 0, 0, 77, 77, 0, 42, 0, 0, 0, 8,
+            0, 1, 1, 18, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0,
+        )
+        val rotated = original.copyOfRange(0, 2) + app1 + original.copyOfRange(2, original.size)
+        val directory = File(context.cacheDir, "wallpaper-decode-${System.nanoTime()}")
+        val testCache = WallpaperCache(directory)
+        val key = "orientation"
+        try {
+            assertTrue(testCache.stage(key, rotated))
+            fun decoded() = checkNotNull(testCache.load(checkNotNull(testCache.image(key)), decode = WallpaperDecoder::decode))
+            assertUpright(decoded())
+            testCache.stage(key, rotated.copyOf(rotated.size * 3 / 4))
+            assertUpright(decoded())
+            assertTrue("Verified bytes must survive a truncated response", testCache.image(key) != null)
+            val reopened = WallpaperCache(directory)
+            assertUpright(checkNotNull(reopened.load(checkNotNull(reopened.image(key)), decode = WallpaperDecoder::decode)))
+        } finally {
+            directory.deleteRecursively()
+        }
+        @Suppress("DEPRECATION")
+        val odd = encodedImage(1931, 151, Bitmap.CompressFormat.WEBP) { it.drawColor(Color.GREEN) }
+        val decoded = checkNotNull(WallpaperDecoder.decode(odd)).bitmap
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                assertEquals(1920 to 150, decoded.width to decoded.height)
+            } else {
+                assertTrue(decoded.width in 965..966 && decoded.height in 75..76)
+            }
+        } finally {
+            decoded.recycle()
+        }
+    }
+
+    private fun assertUpright(image: WallpaperBitmap) {
+        val target = Bitmap.createBitmap(40, 60, Bitmap.Config.ARGB_8888)
+        try {
+            val expected = if (Build.VERSION.SDK_INT >= 28) 1080 to 720 else 750 to 500
+            assertEquals(expected, image.bitmap.width to image.bitmap.height)
+            WallpaperBackdrop(image, Color.BLACK, 0).apply { setBounds(0, 0, 40, 60) }.draw(Canvas(target))
+            assertTrue(Color.blue(target.getPixel(5, 5)) > 220)
+            assertTrue(Color.red(target.getPixel(35, 5)) > 220)
+        } finally {
+            target.recycle()
+            image.bitmap.recycle()
+        }
+    }
+
+    private fun encodedImage(width: Int, height: Int, format: Bitmap.CompressFormat, paint: (Canvas) -> Unit): ByteArray {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        return try {
+            paint(Canvas(bitmap))
+            ByteArrayOutputStream().also { assertTrue(bitmap.compress(format, 90, it)) }.toByteArray()
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun accept(source: HttpSource, profile: HomeProfile) {
+        val doc = FleetDocument(base = profile)
+        assertEquals(LayoutStore.Result.SAVED, store.applyRemote(
+            store.state().activeSlot, doc, ProfilePatch.EMPTY,
+            AppliedRemote(GitBlob.sha1(LayoutProfile.encode(doc)), System.currentTimeMillis(), source.identity()),
+            wallpaperSourceKey = WallpaperCache.sourceKey(source),
+        ))
+    }
+
+    private fun cacheKey(source: HttpSource, spec: HomeWallpaper) =
+        WallpaperCache.key(WallpaperCache.sourceKey(source), spec.source)
 
     private fun configure(source: HttpSource, enabled: Boolean) {
         assertEquals(true, coordinator.changeConfiguration {
@@ -231,9 +469,19 @@ class WallpaperJourneyTest {
         lateinit var title: Rect
         lateinit var hint: Rect
         lateinit var focused: Rect
+        lateinit var panel: Rect
         instrumentation.runOnMainSync {
-            title = screenBounds(checkNotNull(findVisibleViewByLabel(home.surface, TITLE) as? TextView))
-            hint = screenBounds(checkNotNull(findVisibleViewByLabel(home.surface, HINT) as? TextView))
+            val titleView = checkNotNull(findVisibleViewByLabel(home.surface, TITLE) as? TextView)
+            val hintView = checkNotNull(findVisibleViewByLabel(home.surface, HINT) as? TextView)
+            assertSame(titleView.parent, hintView.parent)
+            val header = titleView.parent as View
+            assertEquals(
+                (style.effectiveCorners.outerDp * header.resources.displayMetrics.density + .5f).toInt().toFloat(),
+                (header.background as GradientDrawable).cornerRadius,
+            )
+            title = screenBounds(titleView)
+            hint = screenBounds(hintView)
+            panel = screenBounds(header)
             focused = screenBounds(checkNotNull(home.surface.findFocus()))
         }
         var ratios = listOf<Double>()
@@ -244,8 +492,8 @@ class WallpaperJourneyTest {
                 val edge = shot.getPixel(ringX, focused.top)
                 val ring = (focused.top until focused.top + 12).map { shot.getPixel(ringX, it) }
                     .firstOrNull { it == palette.ring } ?: return@waitOffUi false
-                val titleBack = shot.getPixel(title.left + 4, title.centerY())
-                val hintBack = shot.getPixel(hint.left + 4, hint.centerY())
+                val titleBack = shot.getPixel(panel.left + (title.left - panel.left) / 2, title.centerY())
+                val hintBack = shot.getPixel(panel.left + (hint.left - panel.left) / 2, hint.centerY())
                 if (edge != palette.background || titleBack != palette.background || hintBack != palette.background ||
                     !hasInk(shot, title, palette.text) || !hasInk(shot, hint, palette.secondaryText)
                 ) return@waitOffUi false

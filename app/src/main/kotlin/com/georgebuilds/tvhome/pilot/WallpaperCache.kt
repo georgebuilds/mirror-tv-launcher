@@ -1,6 +1,10 @@
 package com.georgebuilds.tvhome.pilot
 
 import android.content.Context
+import com.georgebuilds.tvhome.core.profilesync.GitHubSource
+import com.georgebuilds.tvhome.core.profilesync.GitLabSource
+import com.georgebuilds.tvhome.core.profilesync.HttpSource
+import com.georgebuilds.tvhome.core.profilesync.SyncSource
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -12,19 +16,19 @@ internal class WallpaperCache(private val directory: File) {
 
     private val revisions = mutableMapOf<String, Long>()
     private var nextRevision = 0L
+    private val cleanTemporaryFiles by lazy {
+        directory.listFiles().orEmpty().filter { it.name.startsWith("wallpaper-") && it.extension == "tmp" }
+            .forEach { it.delete() }
+    }
 
     @Synchronized
     fun image(key: String): Image? =
         if (pending(key).isFile || good(key).isFile) Image(key, revisions[key] ?: 0L) else null
 
     /** Returns true only when the image available to Home changed. Called off the UI thread. */
-    @Synchronized
-    fun stage(key: String, bytes: ByteArray): Boolean {
+    fun stage(key: String, bytes: ByteArray, publish: (() -> Boolean) -> Boolean = { it() }): Boolean {
         require(bytes.size in 1..WallpaperDecoder.MAX_BYTES)
-        val pending = pending(key)
-        val latest = if (pending.isFile) pending else good(key)
-        if (latest.length() == bytes.size.toLong() && latest.readBytes().contentEquals(bytes)) return false
-
+        cleanTemporaryFiles
         directory.mkdirs()
         val temporary = File.createTempFile("wallpaper-", ".tmp", directory)
         try {
@@ -32,35 +36,60 @@ internal class WallpaperCache(private val directory: File) {
                 it.write(bytes)
                 it.fd.sync()
             }
-            replace(temporary, pending)
+            return publish { install(key, temporary, bytes) }
         } finally {
             temporary.delete()
         }
+    }
+
+    @Synchronized
+    private fun install(key: String, temporary: File, bytes: ByteArray): Boolean {
+        val pending = pending(key)
+        val latest = if (pending.isFile) pending else good(key)
+        if (latest.length() == bytes.size.toLong() && latest.readBytes().contentEquals(bytes)) return false
+        replace(temporary, pending)
         revisions[key] = ++nextRevision
         prune(key)
         return true
     }
 
     /** If the candidate is unreadable, keep the prior decoded image for this key on disk. */
-    @Synchronized
-    fun <T : Any> load(image: Image, decode: (ByteArray) -> T?): T? {
-        if (image(image.key) != image) return null
+    fun <T : Any> load(image: Image, discard: (T) -> Unit = {}, decode: (ByteArray) -> T?): T? {
         val pending = pending(image.key)
         val good = good(image.key)
-        if (pending.isFile) {
-            val decoded = decodeFile(pending, decode)
+        val candidate = synchronized(this) {
+            if (image(image.key) != image) return null
+            read(pending)
+        }
+        val decoded = candidate?.let { runCatching { decode(it) }.getOrNull() }
+        val lastGood = synchronized(this) {
+            if (image(image.key) != image) {
+                decoded?.let(discard)
+                return null
+            }
             if (decoded != null) {
-                runCatching { replace(pending, good) }
+                if (runCatching { replace(pending, good) }.isSuccess) good.setLastModified(System.currentTimeMillis())
                 return decoded
             }
+            val bytes = read(good)
             pending.delete()
+            if (bytes == null) good.delete()
+            bytes
         }
-        return decodeFile(good, decode)?.also { good.setLastModified(System.currentTimeMillis()) }
+        val fallback = lastGood?.let { runCatching { decode(it) }.getOrNull() }
+        return synchronized(this) {
+            if (image(image.key) != image) {
+                fallback?.let(discard)
+                return null
+            }
+            if (fallback == null) good.delete() else good.setLastModified(System.currentTimeMillis())
+            fallback
+        }
     }
 
-    private fun <T : Any> decodeFile(file: File, decode: (ByteArray) -> T?): T? {
+    private fun read(file: File): ByteArray? {
         if (file.length() !in 1L..WallpaperDecoder.MAX_BYTES.toLong()) return null
-        return runCatching { decode(file.readBytes()) }.getOrNull()
+        return runCatching { file.readBytes() }.getOrNull()
     }
 
     private fun prune(keep: String) {
@@ -90,7 +119,15 @@ internal class WallpaperCache(private val directory: File) {
             instance ?: WallpaperCache(File(context.noBackupFilesDir, "wallpaper")).also { instance = it }
         }
 
-        fun key(sourceIdentity: String, path: String): String =
-            ThumbnailCache.sha256Hex("$sourceIdentity\n$path".toByteArray(Charsets.UTF_8))
+        fun sourceKey(source: SyncSource): String = when (source) {
+            is GitHubSource -> digest("github", source.owner.lowercase(), source.repo.lowercase(), source.ref, source.path)
+            is GitLabSource -> digest("gitlab", source.baseUrl, source.project, source.ref, source.path)
+            is HttpSource -> digest("http", source.url, source.auth.scope)
+        }
+
+        fun key(sourceKey: String, path: String): String = digest("wallpaper", sourceKey, path)
+
+        private fun digest(vararg fields: String): String =
+            ThumbnailCache.sha256Hex(fields.joinToString("") { "${it.length}:$it" }.toByteArray(Charsets.UTF_8))
     }
 }

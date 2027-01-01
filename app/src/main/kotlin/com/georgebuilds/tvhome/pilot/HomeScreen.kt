@@ -89,8 +89,9 @@ class HomeScreen : Activity() {
         val syncRailHint: String?,
         val syncSourceIdentity: String?,
         val hasMissingThumbnails: Boolean,
+        val wallpaperSelection: WallpaperSelection?,
         val wallpaperImage: WallpaperCache.Image?,
-        val missingWallpaperKey: String?,
+        val canFetchWallpaper: Boolean,
     )
 
     private lateinit var home: HomeView
@@ -143,10 +144,12 @@ class HomeScreen : Activity() {
     private var timeReceiverRegistered = false
     private var active = HomeProfile()
     private var activeSyncSourceId: String? = null
-    private var wallpaperImage: WallpaperCache.Image? = null
+    private data class WallpaperBinding(val selection: WallpaperSelection, val image: WallpaperCache.Image)
+    private var wallpaperBinding: WallpaperBinding? = null
+    internal var decodeWallpaper = WallpaperDecoder::decode
     private var boundWallpaper: WallpaperCache.Image? = null
     private var wallpaperDecoding = false
-    private var requestedMissingWallpaper: String? = null
+    private var requestedMissingWallpaper: WallpaperSelection? = null
     private var pageLayout = HomePageLayout<Target>(emptyList(), emptyList(), emptyMap())
     private var movingSections: List<HomeSection>? = null
     private var applyStartFocusOnNextRefresh = false
@@ -171,6 +174,7 @@ class HomeScreen : Activity() {
 
     private val syncListener = object : ProfileSyncCoordinator.Listener {
         override fun onSyncStateChanged() {
+            wallpaperBinding = null
             if (resumed && beforeMove == null && !saving && !isDestroyed) {
                 refresh()
             }
@@ -678,6 +682,7 @@ class HomeScreen : Activity() {
         cancelAllAmbientCallbacks()
         clearPress()
         home.visibility = View.INVISIBLE
+        wallpaperBinding = wallpaperBinding?.copy()
         bindWallpaper()
         home.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         val rest = effectiveScreenRest()
@@ -1246,6 +1251,7 @@ class HomeScreen : Activity() {
     }
 
     internal fun refresh() {
+        wallpaperBinding = null
         pending?.cancel(true)
         val request = ++generation
         val skipSeqAtStart = skipMutationSeq
@@ -1253,13 +1259,12 @@ class HomeScreen : Activity() {
         pending = io.submit {
             val result = runCatching {
                 val storedHidden = setupPrefs.isHidden()
-                val scope = store.panelScope()
+                val (scope, syncSnapshot, wallpaperSelection) = syncCoordinator.readHomeProfile()
                 val catalog = readCatalog(scope.profile, artwork = true, inputSource = tvInputDataSource)
                 val keys = scope.profile.resolvedKeys(catalog.all)
                 val installed = catalog.all.orderedBy(scope.profile, keys)
                 val homeSnapshot = homeSnapshotProvider()
                 val alternateSnapshot = alternateSnapshotProvider()
-                val syncSnapshot = syncCoordinator.readSnapshot()
                 val railHint = when {
                     !syncSnapshot.config.isConfigured -> null
                     syncSnapshot.staged != null && syncSnapshot.hasStagedFile -> getString(R.string.home_rail_sync_staged)
@@ -1274,10 +1279,7 @@ class HomeScreen : Activity() {
                     syncEnabled = syncSnapshot.config.enabled,
                     cache = thumbCache,
                 )
-                val wallpaperKey = scope.profile.appearance.wallpaper?.let { wallpaper ->
-                    syncSourceIdentity?.let { WallpaperCache.key(it, wallpaper.source) }
-                }
-                val wallpaperImage = wallpaperKey?.let(wallpaperCache::image)
+                val wallpaperImage = wallpaperSelection?.key?.let { wallpaperCache.image(it) }
                 RefreshPayload(
                     scope = scope,
                     installed = installed,
@@ -1289,8 +1291,9 @@ class HomeScreen : Activity() {
                     syncRailHint = railHint,
                     syncSourceIdentity = syncSourceIdentity,
                     hasMissingThumbnails = hasMissingThumbnails,
+                    wallpaperSelection = wallpaperSelection,
                     wallpaperImage = wallpaperImage,
-                    missingWallpaperKey = wallpaperKey?.takeIf { wallpaperImage == null && syncSnapshot.config.enabled },
+                    canFetchWallpaper = syncSnapshot.config.enabled,
                 )
             }
             runOnUiThread {
@@ -1298,12 +1301,12 @@ class HomeScreen : Activity() {
                 result.onSuccess { payload ->
                     active = payload.scope.profile
                     activeSyncSourceId = payload.syncSourceIdentity
-                    wallpaperImage = payload.wallpaperImage
+                    val selection = payload.wallpaperSelection
+                    val image = payload.wallpaperImage
+                    wallpaperBinding = if (selection != null && image != null) WallpaperBinding(selection, image) else null
                     bindWallpaper()
-                    val missingWallpaper = payload.missingWallpaperKey
-                    if (missingWallpaper != null && missingWallpaper != requestedMissingWallpaper) {
-                        requestedMissingWallpaper = missingWallpaper
-                        syncCoordinator.prefetchMissingWallpaper()
+                    if (selection != null && image == null && payload.canFetchWallpaper) {
+                        requestMissingWallpaper(selection)
                     }
                     profileSyncHint = payload.syncRailHint
                     bindPanels(payload.scope)
@@ -1371,26 +1374,38 @@ class HomeScreen : Activity() {
         }
     }
 
+    private fun requestMissingWallpaper(selection: WallpaperSelection) {
+        if (requestedMissingWallpaper == selection) return
+        requestedMissingWallpaper = selection
+        syncCoordinator.prefetchMissingWallpaper(selection)
+    }
+
     private fun bindWallpaper() {
-        val requested = wallpaperImage.takeIf { resumed && !isDestroyed && !ambientController.isResting }
-        if (requested == boundWallpaper) return
+        val requested = wallpaperBinding.takeIf { resumed && !isDestroyed && !ambientController.isResting }
+        if (requested?.image == boundWallpaper) return
         boundWallpaper = null
         home.setWallpaper(null)
         if (requested == null || wallpaperDecoding) return
 
-        // The window releases the old bitmap before allocating its replacement. Wait for delivery
-        // before starting another decode, including when the configured path changes mid-decode.
+        // Only one result can allocate pixels or await delivery at a time.
         wallpaperDecoding = true
         io.execute {
-            val bitmap = runCatching { wallpaperCache.load(requested, WallpaperDecoder::decode) }.getOrNull()
+            val bitmap = runCatching {
+                wallpaperCache.load(requested.image, discard = { it.bitmap.recycle() }, decode = decodeWallpaper)
+            }.getOrNull()
+            val missing = bitmap == null && wallpaperCache.image(requested.selection.key) == null
             runOnUiThread {
                 wallpaperDecoding = false
-                if (resumed && !isDestroyed && !ambientController.isResting && requested == wallpaperImage) {
-                    boundWallpaper = requested
+                if (resumed && !isDestroyed && !ambientController.isResting && requested === wallpaperBinding &&
+                    syncCoordinator.isWallpaperLifetimeCurrent(requested.selection)
+                ) {
+                    boundWallpaper = requested.image
                     home.setWallpaper(bitmap)
+                    if (missing) requestMissingWallpaper(requested.selection)
                 } else {
-                    bitmap?.recycle() // This result never reached the view.
-                    if (!isDestroyed) bindWallpaper()
+                    bitmap?.bitmap?.recycle()
+                    if (wallpaperBinding === requested) wallpaperBinding = null
+                    if (!isDestroyed && wallpaperBinding != null) bindWallpaper()
                 }
             }
         }
@@ -1446,6 +1461,7 @@ class HomeScreen : Activity() {
     }
 
     override fun onPause() {
+        wallpaperBinding = null
         resumed = false
         if (::home.isInitialized) {
             home.removeCallbacks(waitingTimeout)

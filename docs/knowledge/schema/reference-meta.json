@@ -399,7 +399,7 @@
       "merge": "Replaces with wallpaper",
       "editable": "JSON",
       "default": "required",
-      "summary": "Static PNG, WebP, or JPEG under assets/ next to the synced profile. Up to 4 MiB and 3840 by 2160 pixels. Mirror keeps a local copy and decodes to at most 1920 by 1080.",
+      "summary": "Static PNG, WebP, or JPEG under assets/ next to the accepted synced profile. Up to 4 MiB and 3840 by 2160 encoded pixels before EXIF orientation. Mirror keeps a local copy and fits the upright image within 1920 by 1080. Use Sync now after replacing the image at the same path. A background pull that finds the profile unchanged keeps the cached image.",
       "example": "\"source\": \"assets/wallpaper.webp\""
     },
     "appearance.wallpaper.dimPercent": {

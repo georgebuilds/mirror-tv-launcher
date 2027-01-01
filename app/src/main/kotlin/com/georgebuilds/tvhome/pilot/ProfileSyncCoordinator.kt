@@ -131,7 +131,7 @@ internal class ProfileSyncCoordinator internal constructor(
     private val wallpaperTransport = OkHttpSyncTransport(WallpaperDecoder.MAX_BYTES)
     private val wallpaperCache by lazy { WallpaperCache.get(appContext) }
     private val wallpaperWorker by lazy { Executors.newSingleThreadExecutor() }
-    private val pendingWallpapers = mutableSetOf<Pair<Long, String>>()
+    private val wallpaperRequests = WallpaperRequests()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val workerThread = HandlerThread("mirror-profile-sync").apply { start() }
     private val syncHandler = Handler(workerThread.looper)
@@ -370,7 +370,7 @@ internal class ProfileSyncCoordinator internal constructor(
         cancelTimersLocked()
         handle?.cancel()
         transport.cancelAll()
-        wallpaperTransport.cancelAll()
+        wallpaperRequests.invalidate()
         if (restoreStatus && layoutStore.syncStatus().state == SyncStatusState.CHECKING) {
             checkingBefore?.let(layoutStore::saveSyncStatus)
         }
@@ -496,6 +496,7 @@ internal class ProfileSyncCoordinator internal constructor(
                     status = appliedStatus,
                     clearStaged = true,
                     expectedIdentity = identity,
+                    wallpaperSourceKey = WallpaperCache.sourceKey(requireNotNull(config.source)),
                 )
                 if (result == LayoutStore.Result.SAVED) {
                     configStore.clearStaged()
@@ -531,7 +532,7 @@ internal class ProfileSyncCoordinator internal constructor(
         }
     }
 
-    internal fun onScreenOff() {
+    internal fun onScreenOff() = synchronized(commitLock) {
         val handle = synchronized(stateLock) {
             screenEpoch++
             activeCancellation
@@ -539,7 +540,7 @@ internal class ProfileSyncCoordinator internal constructor(
         cancelTimersLocked()
         handle?.cancel()
         transport.cancelAll()
-        wallpaperTransport.cancelAll()
+        wallpaperRequests.invalidate()
     }
 
     private fun owns(attempt: PullAttempt): Boolean = attempt.connection == connectionEpoch
@@ -1040,6 +1041,7 @@ internal class ProfileSyncCoordinator internal constructor(
                             status = appliedStatus,
                             clearStaged = true,
                             expectedIdentity = state.identity,
+                            wallpaperSourceKey = WallpaperCache.sourceKey(source),
                         )
                         when (applied) {
                             LayoutStore.Result.SAVED -> {
@@ -1116,7 +1118,7 @@ internal class ProfileSyncCoordinator internal constructor(
     ) {
         if (config.disconnectKeepChanges != null) return
         val state = runCatching { layoutStore.state() }.getOrNull() ?: return
-        if (includeWallpaper) prefetchWallpaper(config, state.active, manual)
+        if (includeWallpaper) prefetchWallpaper(config, manual)
         if (state.active.thumbnails.isEmpty()) return
         val (source, secretCopy) = resolveThumbnailPrefetchAuth(config, manual, secretBox::read)
         thumbnailFetcher.prefetchAsync(
@@ -1129,38 +1131,61 @@ internal class ProfileSyncCoordinator internal constructor(
         )
     }
 
-    fun prefetchMissingWallpaper() {
+    fun readHomeProfile(): Triple<LayoutStore.PanelScope, SyncUiSnapshot, WallpaperSelection?> = synchronized(commitLock) {
+        val scope = layoutStore.panelScope()
+        val snapshot = readSnapshot()
+        val selection = wallpaperSelection(snapshot.config, scope)
+        wallpaperRequests.invalidateUnless(selection)
+        Triple(scope, snapshot, selection)
+    }
+
+    fun isWallpaperLifetimeCurrent(selection: WallpaperSelection): Boolean =
+        selection.connection == connectionEpoch && selection.screen == screenEpoch
+
+    fun prefetchMissingWallpaper(selection: WallpaperSelection) {
         syncHandler.post {
-            val config = configStore.load()
-            val profile = runCatching { layoutStore.state().active }.getOrNull() ?: return@post
-            prefetchWallpaper(config, profile, manual = false, onlyMissing = true)
+            synchronized(commitLock) {
+                prefetchWallpaper(configStore.load(), manual = false, onlyMissing = selection)
+            }
         }
     }
 
+    private fun wallpaperSelection(config: ProfileSyncConfig, scope: LayoutStore.PanelScope): WallpaperSelection? {
+        val wallpaper = scope.profile.appearance.wallpaper ?: return null
+        val source = config.source ?: return null
+        if (config.disconnectKeepChanges != null) return null
+        val sourceKey = WallpaperCache.sourceKey(source)
+        if (scope.wallpaperSourceKey != sourceKey) return null
+        return WallpaperSelection(WallpaperCache.key(sourceKey, wallpaper.source), connectionEpoch, screenEpoch)
+    }
+
+    /** Called under commitLock. The accepted layout and request token are read together. */
     private fun prefetchWallpaper(
         config: ProfileSyncConfig,
-        profile: HomeProfile,
         manual: Boolean,
-        onlyMissing: Boolean = false,
+        onlyMissing: WallpaperSelection? = null,
     ) {
-        val wallpaper = profile.appearance.wallpaper ?: return
-        val source = config.source ?: return
-        if ((!manual && !config.enabled) || config.disconnectKeepChanges != null) return
+        val scope = layoutStore.panelScope()
+        val selection = wallpaperSelection(config, scope)
+        wallpaperRequests.invalidateUnless(selection)
+        if (selection == null || onlyMissing != null && onlyMissing != selection) return
+        if (!manual && !config.enabled || !isInteractive()) return
+        val source = checkNotNull(config.source)
+        val wallpaper = checkNotNull(scope.profile.appearance.wallpaper)
         if (requiresLocalNetworkPermission(source) && !hasLocalNetworkPermission()) return
-        val key = WallpaperCache.key(source.identity(), wallpaper.source)
-        val version = connectionVersion()
-        val request = version to key
-        if (!synchronized(pendingWallpapers) { pendingWallpapers.add(request) }) return
+        val request = wallpaperRequests.enqueue(selection, manual, onlyMissing != null) ?: return
+
         wallpaperWorker.execute {
+            var updated = false
             try {
-                if (version != connectionVersion() || !isInteractive()) return@execute
-                if (onlyMissing && wallpaperCache.image(key) != null) return@execute
+                if (request.onlyMissing && wallpaperCache.image(selection.key) != null) return@execute
+                if (!withCurrentWallpaper(request) { true }) return@execute
                 val (_, secret) = resolveThumbnailPrefetchAuth(config, manual, secretBox::read)
                 try {
                     if (config.credential.state != StoredCredentialState.NONE && secret == null) return@execute
                     val fetcher = WallpaperFetcher(wallpaperCache) { call ->
-                        check(version == connectionVersion() && isInteractive())
-                        wallpaperTransport.execute(call)
+                        check(withCurrentWallpaper(request) { true })
+                        wallpaperTransport.execute(call, request.cancellation)
                     }
                     val attempt = SyncAttempt(
                         secret = secret,
@@ -1169,17 +1194,35 @@ internal class ProfileSyncCoordinator internal constructor(
                         nowMs = nowMs(),
                         allowDebugLoopback = allowDebugLoopback,
                     )
-                    if (fetcher.fetch(source, wallpaper, attempt) && version == connectionVersion()) {
-                        notifyStateChanged()
+                    updated = fetcher.fetch(source, wallpaper, attempt) { install ->
+                        withCurrentWallpaper(request, install)
                     }
                 } finally {
                     secret?.wipe()
                 }
             } finally {
-                synchronized(pendingWallpapers) { pendingWallpapers.remove(request) }
+                synchronized(commitLock) {
+                    val followUp = wallpaperRequests.finish(request)
+                    if (followUp) {
+                        val current = configStore.load()
+                        if (wallpaperSelection(current, layoutStore.panelScope()) == selection) {
+                            prefetchWallpaper(current, manual = true)
+                        }
+                    }
+                    if (updated) notifyStateChanged()
+                }
             }
         }
     }
+
+    private fun withCurrentWallpaper(request: WallpaperRequests.Request, action: () -> Boolean): Boolean =
+        synchronized(commitLock) {
+            if (!wallpaperRequests.owns(request) || !isInteractive()) return@synchronized false
+            val current = configStore.load()
+            layoutStore.withPanelScope { scope ->
+                wallpaperSelection(current, scope) == request.selection && action()
+            }
+        }
 
     private fun ensurePeriodicScheduled(config: ProfileSyncConfig) {
         val now = nowMs()

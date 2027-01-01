@@ -107,10 +107,15 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     private var moving = false
     private var rebuilding = false
     private var thumbBindGen = 0
-    private var wallpaperBitmap: Bitmap? = null
+    private var wallpaperBitmap: WallpaperBitmap? = null
 
     private val title = text(30f, bold = true)
     private val hint = text(15f)
+    private val headerPanel = LinearLayout(context).apply {
+        orientation = VERTICAL
+        addView(title, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(hint, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
     private val sectionHeader = text(14f, bold = true).apply {
         id = R.id.home_section_header
         visibility = GONE
@@ -159,8 +164,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         orientation = VERTICAL
         clipChildren = false
         clipToPadding = false
-        addView(title)
-        addView(hint)
+        addView(headerPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(setupCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         body.layoutDirection = View.LAYOUT_DIRECTION_LTR
         addView(panelRow)
@@ -176,15 +180,13 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             val widthSpec = MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.AT_MOST)
             val exactWidthSpec = MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.EXACTLY)
             val unspecified = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-            title.measure(exactWidthSpec, unspecified)
-            hint.measure(exactWidthSpec, unspecified)
+            headerPanel.measure(if (background is WallpaperBackdrop) widthSpec else exactWidthSpec, unspecified)
             setupCard.measure(exactWidthSpec, unspecified)
             panelRow.measure(exactWidthSpec, unspecified)
             counter.measure(widthSpec, unspecified)
             val availableHeight = (MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom).coerceAtLeast(0)
-            val titleH = if (title.visibility == GONE) 0 else title.measuredHeight
-            val hintH = if (hint.visibility == GONE) 0 else hint.measuredHeight
-            val headerAndFooter = titleH + hintH + counter.measuredHeight + dp(12)
+            val headerHeight = if (headerPanel.visibility == GONE) 0 else headerPanel.measuredHeight
+            val headerAndFooter = headerHeight + counter.measuredHeight + dp(12)
             val cardHeight = setupCard.measuredHeight + dp(8)
             val topPanelsHeight = if (panelRow.childCount > 0) panelRow.measuredHeight else 0
             val fits = HomeSetupSpace.fits(
@@ -248,7 +250,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         setColor(fill)
     }
 
-    fun setWallpaper(bitmap: Bitmap?) {
+    fun setWallpaper(bitmap: WallpaperBitmap?) {
         if (bitmap === wallpaperBitmap) return
         wallpaperBitmap = bitmap
         updateBackdrop()
@@ -262,13 +264,22 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         val previous = background
         if (bitmap != null && wallpaper != null) {
             val current = background as? WallpaperBackdrop
-            if (current?.bitmap === bitmap && current.base == palette.background && current.dimPercent == wallpaper.dimPercent) return
-            background = WallpaperBackdrop(bitmap, palette.background, wallpaper.dimPercent)
+            if (current?.image !== bitmap || current.base != palette.background || current.dimPercent != wallpaper.dimPercent) {
+                background = WallpaperBackdrop(bitmap, palette.background, wallpaper.dimPercent)
+            }
         } else {
             HomeBackdrop.applyTo(this, currentAppearance, palette)
         }
         if (!visible && previous !is WallpaperBackdrop) return
-        for (label in listOf(title, hint, sectionHeader, counter)) {
+        headerPanel.background = if (visible) {
+            pillBackground(palette.background, currentAppearance.effectiveCorners.outerDp)
+        } else null
+        val headerInset = if (visible) dp(8) else 0
+        headerPanel.setPadding(headerInset, headerInset, headerInset, headerInset)
+        (headerPanel.layoutParams as LayoutParams).apply {
+            width = if (visible) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
+        }.also { headerPanel.layoutParams = it }
+        for (label in listOf(sectionHeader, counter)) {
             // Keep the text on a theme surface even when dimming is set to zero.
             label.background = if (visible) pillBackground(palette.background) else null
             label.setPadding(if (visible) dp(8) else 0, 0, if (visible) dp(8) else 0, 0)
@@ -662,6 +673,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 hint.visibility = GONE
             }
         }
+        headerPanel.visibility = if (title.visibility == VISIBLE || hint.visibility == VISIBLE) VISIBLE else GONE
     }
 
     private fun decorate() {

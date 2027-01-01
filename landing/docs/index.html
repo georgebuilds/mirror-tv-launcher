@@ -887,7 +887,7 @@
                 </dl>
                 <pre class="ref-example"><code>&quot;wallpaper&quot;: { &quot;source&quot;: &quot;assets/wallpaper.webp&quot;, &quot;dimPercent&quot;: 55 }</code></pre>
               </article>
-              <article class="ref-card" id="key-appearance-wallpaper-source" data-key-path="appearance.wallpaper.source" data-search="appearance.wallpaper.source string  static png, webp, or jpeg under assets/ next to the synced profile. up to 4 mib and 3840 by 2160 pixels. mirror keeps a local copy and decodes to at most 1920 by 1080. replaces with wallpaper">
+              <article class="ref-card" id="key-appearance-wallpaper-source" data-key-path="appearance.wallpaper.source" data-search="appearance.wallpaper.source string  static png, webp, or jpeg under assets/ next to the accepted synced profile. up to 4 mib and 3840 by 2160 encoded pixels before exif orientation. mirror keeps a local copy and fits the upright image within 1920 by 1080. use sync now after replacing the image at the same path. a background pull that finds the profile unchanged keeps the cached image. replaces with wallpaper">
                 <div class="ref-card-top">
                   <a class="ref-key" href="#key-appearance-wallpaper-source"><code>appearance.wallpaper.source</code></a>
                   <div class="ref-badges">
@@ -896,7 +896,7 @@
                     <span class="badge badge-edit">JSON</span>
                   </div>
                 </div>
-                <p class="ref-summary">Static PNG, WebP, or JPEG under assets/ next to the synced profile. Up to 4 MiB and 3840 by 2160 pixels. Mirror keeps a local copy and decodes to at most 1920 by 1080.</p>
+                <p class="ref-summary">Static PNG, WebP, or JPEG under assets/ next to the accepted synced profile. Up to 4 MiB and 3840 by 2160 encoded pixels before EXIF orientation. Mirror keeps a local copy and fits the upright image within 1920 by 1080. Use Sync now after replacing the image at the same path. A background pull that finds the profile unchanged keeps the cached image.</p>
                 <dl class="ref-facts">
                   <div><dt>Default</dt><dd><code>required</code></dd></div>
                   <div><dt>Bounds</dt><dd><code>5..256 chars</code></dd></div>
@@ -1519,6 +1519,9 @@
 
       <section class="docs-section" id="overlays-sync">
         <h2>7. Household Overlays &amp; Profile Sync</h2>
+        <p>
+          After replacing a <a href="#key-appearance-wallpaper">wallpaper</a> at the same path, choose <strong>Sync now</strong> to request the new image. A background pull that finds the profile unchanged keeps the cached wallpaper.
+        </p>
         <p>
           Each TV evaluates <code>devices[]</code> overlays locally in array order against its local <code>tvName</code> and Android <code>Build.DEVICE</code> codename.
         </p>
