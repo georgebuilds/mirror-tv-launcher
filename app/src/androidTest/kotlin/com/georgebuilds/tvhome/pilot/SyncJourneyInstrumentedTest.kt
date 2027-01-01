@@ -354,9 +354,8 @@ class SyncJourneyInstrumentedTest {
         val fingerprint = store.appliedRemote()?.fingerprint
         assertEquals(GitBlob.sha1(feed.body.get().toByteArray()), fingerprint)
         assertTrue(coordinator.disconnect(keepOverrides = true))
-        waitOnUi("Disconnect clears wallpaper provenance and shows the theme") {
-            live.surface.background is HomeBackdrop && store.state().activeSlot.wallpaperSourceKey == null
-        }
+        assertNull(store.state().activeSlot.wallpaperSourceKey)
+        waitOnUi("Disconnect shows the theme") { live.surface.background is HomeBackdrop }
         feed.assets.clear()
         val requestsBefore = feed.requests.size
         connect()
