@@ -42,6 +42,7 @@ object ProfileJsonReader {
         val items = itemPatches.mapValues { (_, patch) -> patch.applyTo(null)!! }
 
         val appearance = HomeAppearance(
+            cardOpacityPercent = parsedApp?.cardOpacityPercent ?: HomeAppearance.DEFAULT_CARD_OPACITY_PERCENT,
             wallpaper = (parsedApp?.wallpaper as? FieldPatch.Set)?.value,
             theme = parsedApp?.theme ?: HomeTheme.LUMEN,
             colorMode = parsedApp?.colorMode ?: HomeColorMode.DARK,

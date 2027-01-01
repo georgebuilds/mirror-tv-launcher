@@ -396,22 +396,55 @@ test('warnings follow the time the TV last reported', () => {
 
 const open = (copy, from = base) => Model.openCopy(typeof copy === 'string' ? copy : JSON.stringify(copy), from, entries);
 
+test('card opacity keeps zero, omits the solid default and validates overlays', () => {
+  assert.equal(Model.look(base, 'cardOpacityPercent'), 100);
+  for (const value of [0, 60, 100]) {
+    const opened = open({ version: 1, appearance: { cardOpacityPercent: value } });
+    assert.equal(opened.error, undefined);
+    assert.equal(Model.look(opened.draft, 'cardOpacityPercent'), value);
+    const changed = Model.setLook(opened.draft, 'theme', 'hearth');
+    assert.equal(Model.look(changed, 'cardOpacityPercent'), value);
+  }
+  for (const value of [-1, 101, 60.5, '60', null]) {
+    const appearance = { cardOpacityPercent: value };
+    assert.ok(open({ version: 1, appearance }).error);
+    assert.ok(open({ version: 1, devices: [{ id: 'den', match: { tvName: 'den' }, set: { appearance } }] }).error);
+  }
+  const opaqueOverlay = { id: 'den', match: { tvName: 'den' }, set: { appearance: { cardOpacityPercent: 100 } } };
+  const fleet = { version: 1, appearance: { cardOpacityPercent: 60 }, devices: [opaqueOverlay] };
+  const openedFleet = open(fleet, fleet);
+  assert.deepEqual(openedFleet.draft.devices, [opaqueOverlay]);
+  const transparent = Model.setLook(base, 'cardOpacityPercent', 0);
+  assert.deepEqual(Model.changes(base, transparent, entries), [{ title: 'Card opacity: 100% → 0%', detail: null }]);
+  assert.equal(Model.setLook(transparent, 'cardOpacityPercent', 100).appearance.cardOpacityPercent, undefined);
+});
+
 test('wallpaper validation matches Kotlin and the editor preserves the field', () => {
-  for (const [scope, raw, valid, editorDim] of rows('wallpaper.tsv')) {
-    const appearance = { wallpaper: JSON.parse(raw) };
+  for (const [scope, raw, valid] of rows('wallpaper.tsv')) {
+    const appearance = `"appearance":{"wallpaper":${raw}}`;
     const document = scope === 'base'
-      ? { version: 1, appearance }
-      : { version: 1, devices: [{ id: 'den', match: { tvName: 'den' }, set: { appearance } }] };
+      ? `{"version":1,${appearance}}`
+      : `{"version":1,"devices":[{"id":"den","match":{"tvName":"den"},"set":{${appearance}}}]}`;
     const opened = open(document);
-    assert.equal(!opened.error, valid === '1' || editorDim !== undefined, raw);
-    if (editorDim !== undefined) {
-      assert.match(JSON.stringify(opened.draft.appearance.wallpaper), new RegExp('"dimPercent":' + editorDim + '}'));
-    }
+    assert.equal(!opened.error, valid === '1', raw);
     if (valid === '1' && scope === 'base') {
       const changed = Model.setLook(opened.draft, 'theme', 'hearth');
-      assert.deepEqual(changed.appearance.wallpaper, appearance.wallpaper);
+      assert.deepEqual(changed.appearance.wallpaper, JSON.parse(raw));
     }
   }
+});
+
+test('raw appearance percentages require plain integer tokens', () => {
+  for (const value of ['60', '60.0', '6e1', '6E+1']) {
+    const appearance = String.raw`"appearance":{"\u0063ardOpacityPercent":${value}}`;
+    const expectError = value === '60' ? undefined : 'format';
+    assert.equal(open(`{"version":1,${appearance}}`).error, expectError);
+    assert.equal(open(`{"version":1,"devices":[{"id":"den","match":{"tvName":"den"},"set":{${appearance}}}]}`).error, expectError);
+  }
+  assert.equal(open(String.raw`{"version":1,"appearance":{"wallpaper":{"source":"assets/pic.png","\u0064imPercent":6e1}}}`).error, 'format');
+  const title = '"dimPercent": 6e1';
+  const subtitle = '"cardOpacityPercent": 60.0';
+  assert.deepEqual(open({ version: 1, home: { header: { title, subtitle } } }).draft.home.header, { title, subtitle });
 });
 
 test('a saved v1 copy opens as a draft that Review can send', () => {

@@ -222,6 +222,7 @@ object ProfileSyncReconciler {
             tileShadow = if (ProfileKey.TILE_SHADOW in keys) null else override.tileShadow,
             tileLabels = if (ProfileKey.TILE_LABELS in keys) null else override.tileLabels,
             wallpaper = if (ProfileKey.WALLPAPER in keys) FieldPatch.Inherit else override.wallpaper,
+            cardOpacityPercent = if (ProfileKey.CARD_OPACITY in keys) null else override.cardOpacityPercent,
             panels = if (ProfileKey.PANELS in keys) null else override.panels,
             screenRest = if (ProfileKey.SCREEN_REST in keys) null else override.screenRest,
             schedule = if (ProfileKey.SCHEDULE in keys) null else override.schedule,
@@ -291,6 +292,7 @@ object ProfileSyncReconciler {
         ProfileKey.TILE_SHADOW -> "Tile shadow"
         ProfileKey.TILE_LABELS -> "Tile labels"
         ProfileKey.WALLPAPER -> "Wallpaper"
+        ProfileKey.CARD_OPACITY -> "Card opacity"
         ProfileKey.PANELS -> "Panels"
         ProfileKey.SCREEN_REST -> "Screen rest"
         ProfileKey.SCHEDULE -> "Schedule"
@@ -380,6 +382,7 @@ object ProfileSyncReconciler {
         patch.railPosition?.let { appearanceMap["railPosition"] = it.value }
         patch.panelPlacement?.let { appearanceMap["panelPlacement"] = it.value }
         patch.font?.let { appearanceMap["font"] = it.value }
+        patch.cardOpacityPercent?.let { appearanceMap["cardOpacityPercent"] = it }
         when (val wallpaper = patch.wallpaper) {
             FieldPatch.Inherit -> Unit
             FieldPatch.Clear -> appearanceMap["wallpaper"] = null

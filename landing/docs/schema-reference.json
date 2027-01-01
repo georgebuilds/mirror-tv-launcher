@@ -1,7 +1,7 @@
 {
   "schemaId": "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json",
   "version": 1,
-  "keyCount": 71,
+  "keyCount": 72,
   "groups": [
     {
       "id": "top",
@@ -637,6 +637,19 @@
           "example": "\"showLabels\": false"
         },
         {
+          "id": "key-appearance-cardopacitypercent",
+          "path": "appearance.cardOpacityPercent",
+          "group": "appearance",
+          "type": "integer",
+          "enum": [],
+          "bounds": "0..100",
+          "default": "100",
+          "merge": "Field merge",
+          "editable": "TV / Phone / JSON",
+          "summary": "Opacity of Home app, rail, and panel card backgrounds. Write a plain whole number from 0 to 100, such as 60. Mirror requires that spelling even when a JSON Schema validator accepts 60.0 or 6e1. 100 is solid. Lower values reveal the wallpaper or the theme backdrop while keeping text, artwork, and focus indicators opaque.",
+          "example": "\"cardOpacityPercent\": 60"
+        },
+        {
           "id": "key-appearance-wallpaper",
           "path": "appearance.wallpaper",
           "group": "appearance",
@@ -672,7 +685,7 @@
           "default": "55",
           "merge": "Replaces with wallpaper",
           "editable": "JSON",
-          "summary": "Theme tint from 0 to 100 percent. A higher value darkens the image in dark mode and lightens it in light mode.",
+          "summary": "Theme tint from 0 to 100 percent. Write a plain whole number such as 55. Mirror requires that spelling even when a JSON Schema validator accepts decimal or exponent notation. A higher value darkens the image in dark mode and lightens it in light mode.",
           "example": "\"dimPercent\": 55"
         }
       ]

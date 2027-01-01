@@ -23,6 +23,14 @@ Open **Layout profile** to adjust **Theme** (`Lumen`, `Hearth`, `Glade`, `Filame
 
 Appearance changes save immediately to the single canonical stored profile and participate in session-aware **Undo last change**. The first change in a menu visit stores the state captured on entry in the Undo slot; cycling back to that starting appearance before leaving restores whatever Undo snapshot existed before the visit.
 
+## Home card opacity
+
+Set `appearance.cardOpacityPercent` to a whole number from 0 to 100. Use Left and Right on **Layout profile → Card opacity** to adjust it in 10-point steps. **Look → Card opacity** in the phone editor lets you pick any whole number. You can also set it in a profile, for example `"appearance": { "cardOpacityPercent": 60 }`.
+
+At 100, Home uses solid card backgrounds. This is the default. Lower values reveal the dimmed wallpaper, or the selected theme's own backdrop when a wallpaper is unavailable. At 0, the background fill disappears. The setting covers app tiles, the control rail, and panels. Text, icons, app artwork, and the focus indicator stay opaque. As opacity decreases, secondary card text shifts toward the theme's stronger primary text color. Translucent cards have no resting border or elevation shadow. Screen Rest keeps its black canvas.
+
+With wallpaper, start at 60% card opacity and 55% dimming. The TV and phone editor suggest raising either value when low opacity and dimming may make text harder to read. Every opacity value remains available. See the [recommended ranges in Config Docs](https://georgebuilds.github.io/mirror-tv-launcher/docs/#wallpaper-contrast).
+
 ## Custom Home wallpaper
 
 Keep a static PNG, WebP, or JPEG in an `assets/` folder alongside your [Profile Sync file](profile-sync.md). For a profile at `living-room/profile.json`, this example loads `living-room/assets/wallpaper.webp`.

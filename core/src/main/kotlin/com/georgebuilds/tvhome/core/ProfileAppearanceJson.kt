@@ -19,6 +19,7 @@ object ProfileAppearanceJson {
         val tileShadow: TileShadow? = null,
         val tileLabels: Boolean? = null,
         val wallpaper: FieldPatch<HomeWallpaper> = FieldPatch.Inherit,
+        val cardOpacityPercent: Int? = null,
     )
 
     private fun <T> readStyle(reader: Tokens, allowReset: Boolean, reset: T, parse: (String) -> T): T {
@@ -42,6 +43,7 @@ object ProfileAppearanceJson {
         var tileShadow: TileShadow? = null
         var tileLabels: Boolean? = null
         var wallpaper: FieldPatch<HomeWallpaper> = FieldPatch.Inherit
+        var cardOpacityPercent: Int? = null
         val seen = mutableSetOf<String>()
         reader.beginObject()
         while (reader.hasNext()) {
@@ -71,6 +73,11 @@ object ProfileAppearanceJson {
                 }
                 "font" -> {
                     font = readStyle(reader, allowReset, HomeFont.THEME_DEFAULT, ::resolveFont)
+                }
+                "cardOpacityPercent" -> {
+                    require(reader.peek() == Token.NUMBER) { "Expected integer cardOpacityPercent." }
+                    cardOpacityPercent = reader.nextString().toIntOrNull()
+                        ?: throw IllegalArgumentException("Expected integer cardOpacityPercent.")
                 }
                 "wallpaper" -> wallpaper = if (allowReset && reader.peek() == Token.NULL) {
                     reader.nextNull()
@@ -117,6 +124,7 @@ object ProfileAppearanceJson {
             tileShadow = tileShadow,
             tileLabels = tileLabels,
             wallpaper = wallpaper,
+            cardOpacityPercent = cardOpacityPercent,
         )
     }
 

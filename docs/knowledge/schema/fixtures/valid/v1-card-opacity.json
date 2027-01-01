@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "appearance": {"cardOpacityPercent": 60},
+  "devices": [
+    {"id": "office", "match": {"tvName": "office"}, "set": {"appearance": {"cardOpacityPercent": 0}}},
+    {"id": "den", "match": {"tvName": "den"}, "set": {"appearance": {"cardOpacityPercent": 100}}},
+    {"id": "guest", "match": {"tvName": "guest"}, "set": {"appearance": {"colorMode": "light"}}}
+  ]
+}

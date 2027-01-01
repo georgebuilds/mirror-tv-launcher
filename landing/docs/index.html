@@ -872,6 +872,22 @@
                 </dl>
                 <pre class="ref-example"><code>&quot;showLabels&quot;: false</code></pre>
               </article>
+              <article class="ref-card" id="key-appearance-cardopacitypercent" data-key-path="appearance.cardOpacityPercent" data-search="appearance.cardopacitypercent integer  opacity of home app, rail, and panel card backgrounds. write a plain whole number from 0 to 100, such as 60. mirror requires that spelling even when a json schema validator accepts 60.0 or 6e1. 100 is solid. lower values reveal the wallpaper or the theme backdrop while keeping text, artwork, and focus indicators opaque. field merge">
+                <div class="ref-card-top">
+                  <a class="ref-key" href="#key-appearance-cardopacitypercent"><code>appearance.cardOpacityPercent</code></a>
+                  <div class="ref-badges">
+                    <span class="badge badge-type">integer</span>
+                    <span class="badge badge-merge">Field merge</span>
+                    <span class="badge badge-edit">TV / Phone / JSON</span>
+                  </div>
+                </div>
+                <p class="ref-summary">Opacity of Home app, rail, and panel card backgrounds. Write a plain whole number from 0 to 100, such as 60. Mirror requires that spelling even when a JSON Schema validator accepts 60.0 or 6e1. 100 is solid. Lower values reveal the wallpaper or the theme backdrop while keeping text, artwork, and focus indicators opaque.</p>
+                <dl class="ref-facts">
+                  <div><dt>Default</dt><dd><code>100</code></dd></div>
+                  <div><dt>Bounds</dt><dd><code>0..100</code></dd></div>
+                </dl>
+                <pre class="ref-example"><code>&quot;cardOpacityPercent&quot;: 60</code></pre>
+              </article>
               <article class="ref-card" id="key-appearance-wallpaper" data-key-path="appearance.wallpaper" data-search="appearance.wallpaper object  optional home background fetched from the configured profile sync source and center-cropped to fill the screen. screen rest keeps its black canvas. replaces base (null clears)">
                 <div class="ref-card-top">
                   <a class="ref-key" href="#key-appearance-wallpaper"><code>appearance.wallpaper</code></a>
@@ -903,7 +919,7 @@
                 </dl>
                 <pre class="ref-example"><code>&quot;source&quot;: &quot;assets/wallpaper.webp&quot;</code></pre>
               </article>
-              <article class="ref-card" id="key-appearance-wallpaper-dimpercent" data-key-path="appearance.wallpaper.dimPercent" data-search="appearance.wallpaper.dimpercent integer  theme tint from 0 to 100 percent. a higher value darkens the image in dark mode and lightens it in light mode. replaces with wallpaper">
+              <article class="ref-card" id="key-appearance-wallpaper-dimpercent" data-key-path="appearance.wallpaper.dimPercent" data-search="appearance.wallpaper.dimpercent integer  theme tint from 0 to 100 percent. write a plain whole number such as 55. mirror requires that spelling even when a json schema validator accepts decimal or exponent notation. a higher value darkens the image in dark mode and lightens it in light mode. replaces with wallpaper">
                 <div class="ref-card-top">
                   <a class="ref-key" href="#key-appearance-wallpaper-dimpercent"><code>appearance.wallpaper.dimPercent</code></a>
                   <div class="ref-badges">
@@ -912,7 +928,7 @@
                     <span class="badge badge-edit">JSON</span>
                   </div>
                 </div>
-                <p class="ref-summary">Theme tint from 0 to 100 percent. A higher value darkens the image in dark mode and lightens it in light mode.</p>
+                <p class="ref-summary">Theme tint from 0 to 100 percent. Write a plain whole number such as 55. Mirror requires that spelling even when a JSON Schema validator accepts decimal or exponent notation. A higher value darkens the image in dark mode and lightens it in light mode.</p>
                 <dl class="ref-facts">
                   <div><dt>Default</dt><dd><code>55</code></dd></div>
                   <div><dt>Bounds</dt><dd><code>0..100</code></dd></div>
@@ -1350,6 +1366,15 @@
 
       <section class="docs-section" id="styling-specimens">
         <h2>4. Visual Styling Specimens</h2>
+        <div class="docs-callout" id="wallpaper-contrast">
+          <strong>Keep text readable over wallpaper.</strong> Start with <code>cardOpacityPercent</code> at 60 and <code>wallpaper.dimPercent</code> at 55. Tests with bright and dark wallpapers suggest these card opacity ranges. Raise opacity or dimming if your image makes text harder to read.
+          <ul>
+            <li>At 0% to 24% dimming, use solid cards (100% opacity).</li>
+            <li>At 25% to 54% dimming, start at 90% to 100% opacity.</li>
+            <li>At 55% to 69% dimming, start at 40% to 100% opacity.</li>
+            <li>At 70% to 100% dimming, try any card opacity and check it against your image.</li>
+          </ul>
+        </div>
         <p>
           Every specimen below uses Mirror's exact <code>HomePalette.kt</code> Lumen Dark tokens (<code>#0B0F1A</code> background, <code>#141A2A</code> tile surface, <code>#1F2640</code> art plate, <code>#9DB2DC</code> focus ring).
         </p>
@@ -1519,6 +1544,9 @@
 
       <section class="docs-section" id="overlays-sync">
         <h2>7. Household Overlays &amp; Profile Sync</h2>
+        <div class="docs-callout" id="appearance-compatibility">
+          <strong>Upgrade every TV that reads a shared profile</strong> before adding <a href="#key-appearance-cardopacitypercent"><code>appearance.cardOpacityPercent</code></a> or <a href="#key-appearance-wallpaper"><code>appearance.wallpaper</code></a> anywhere in it. A version that does not recognize a key rejects the entire file, even if the key is only in another TV's overlay. Profile Sync keeps the last accepted layout. To serve an older TV again, remove each unsupported key from the base and every device overlay.
+        </div>
         <p>
           After replacing a <a href="#key-appearance-wallpaper">wallpaper</a> at the same path, choose <strong>Sync now</strong> to request the new image. A background pull that finds the profile unchanged keeps the cached wallpaper.
         </p>

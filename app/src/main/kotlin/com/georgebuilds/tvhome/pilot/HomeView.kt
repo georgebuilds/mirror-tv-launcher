@@ -55,7 +55,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
 
     /** Fit whole feed rows, reserving the last line for a count when space runs out. */
     private inner class RailItems : LinearLayout(context) {
-        private val overflow = panelLabel("", size = 13f, color = palette.secondaryText)
+        private val overflow = panelLabel("", size = 13f, color = cardSecondaryText)
 
         init { orientation = VERTICAL }
 
@@ -92,6 +92,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
     }
 
     private var palette = HomePalette.of(HomeTheme.LUMEN, HomeColorMode.DARK)
+    private var cardSecondaryText = palette.secondaryText
     internal var currentAppearance = HomeAppearance()
         private set
     private var currentHeader = HomeHeader.DEFAULT
@@ -234,9 +235,18 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         if (selected) {
             if (moving) setStroke(dp(3), palette.ring, dp(7).toFloat(), dp(4).toFloat())
             else setStroke(dp(3), palette.ring)
-        } else {
+        } else if (stroke != Color.TRANSPARENT) {
             setStroke(dp(1), stroke)
         }
+    }
+
+    private val solidCards get() = currentAppearance.cardOpacityPercent == HomeAppearance.DEFAULT_CARD_OPACITY_PERCENT
+
+    private fun cardSurface(fill: Int, selected: Boolean = false, radiusDp: Int = 8): GradientDrawable {
+        val percent = currentAppearance.cardOpacityPercent
+        val alpha = (percent * 255 + 50) / 100
+        val color = (fill and 0xFFFFFF) or (alpha shl 24)
+        return surface(color, selected, if (solidCards) palette.border else Color.TRANSPARENT, radiusDp)
     }
 
     private fun artSurface(fill: Int, radiusDp: Int) = GradientDrawable().apply {
@@ -606,7 +616,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             setupCard.visibility = GONE
             return
         }
-        setupCard.background = surface(palette.surface)
+        setupCard.background = cardSurface(palette.surface)
         setupCard.setPadding(dp(12), dp(8), dp(12), dp(8))
         setupCard.addView(text(18f, bold = true).apply {
             text = content.title
@@ -619,7 +629,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             setupCard.addView(
                 text(15f).apply {
                     text = line
-                    setTextColor(palette.secondaryText)
+                    setTextColor(cardSecondaryText)
                 },
                 LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) },
             )
@@ -684,10 +694,14 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             val selected = index == focus
             val outerDp = if (tile.isAppTile) tileRadius.outerDp else 8
             val innerDp = if (tile.isAppTile) tileRadius.innerDp else 4
-            val tileSurface = surface(tile.fill, selected, radiusDp = outerDp)
-            tile.view.background = if (selected && background is WallpaperBackdrop) {
+            val tileSurface = cardSurface(tile.fill, selected, outerDp)
+            tile.view.background = if (selected && (!solidCards || background is WallpaperBackdrop)) {
                 val edge = dp(2)
-                LayerDrawable(arrayOf(pillBackground(palette.background, outerDp), tileSurface)).apply {
+                val backing = if (solidCards) pillBackground(palette.background, outerDp) else {
+                    // Pair the focus ring with a contrasting edge while leaving its center clear.
+                    pillBackground(Color.TRANSPARENT, outerDp).apply { setStroke(edge, palette.background) }
+                }
+                LayerDrawable(arrayOf(backing, tileSurface)).apply {
                     setLayerInset(1, edge, edge, edge, edge)
                 }
             } else {
@@ -695,7 +709,8 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             }
             if (tile.isAppTile) {
                 val elevDp = if (selected) tileShadow.focusDp else tileShadow.restDp
-                tile.view.elevation = dp(elevDp).toFloat()
+                // Platform elevation draws a shadow behind the whole outline, including the fill.
+                tile.view.elevation = if (solidCards) dp(elevDp).toFloat() else 0f
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     val shadowTint = when {
                         selected && isDark -> palette.ring
@@ -708,7 +723,11 @@ internal class HomeView(context: Context) : LinearLayout(context) {
             }
             tile.label.setTextColor(if (selected) palette.accentText else palette.text)
             if (tile.labelBox === tile.label) {
-                tile.label.setBackgroundColor(if (selected) palette.focusFill else tile.fill)
+                when {
+                    selected -> tile.label.setBackgroundColor(palette.focusFill)
+                    solidCards -> tile.label.setBackgroundColor(tile.fill)
+                    else -> tile.label.background = null
+                }
             } else {
                 tile.labelBox.background = if (selected) pillBackground(palette.focusFill, radiusDp = innerDp) else null
             }
@@ -722,7 +741,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 } else {
                     textSize = 13f
                     HomeTypography.applyTo(this, currentAppearance.effectiveFont, bold = false)
-                    setTextColor(palette.secondaryText)
+                    setTextColor(cardSecondaryText)
                     background = null
                     setPadding(0, 0, 0, 0)
                 }
@@ -755,21 +774,21 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         val itemSize = if (inRail) 14f else 16f
         val subSize = if (inRail) 13f else 16f
         if (content == null) {
-            body.addView(panelLabel("Unavailable", size = itemSize, color = palette.secondaryText))
+            body.addView(panelLabel("Unavailable", size = itemSize, color = cardSecondaryText))
             return
         }
         if (content.stale) {
             val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(content.saved))
-            body.addView(panelLabel("Cached · $time", size = subSize, color = palette.secondaryText))
+            body.addView(panelLabel("Cached · $time", size = subSize, color = cardSecondaryText))
         }
-        if (content.items.isEmpty()) body.addView(panelLabel("No items", size = itemSize, color = palette.secondaryText))
+        if (content.items.isEmpty()) body.addView(panelLabel("No items", size = itemSize, color = cardSecondaryText))
         for (item in content.items) {
             when (item) {
                 is PanelItem.Agenda -> if (inRail) {
                     body.addView(LinearLayout(context).apply {
                         orientation = VERTICAL
                         addView(panelLabel(item.title, size = itemSize, bold = true))
-                        addView(panelLabel("${item.time} · ${item.status}", size = subSize, color = palette.secondaryText))
+                        addView(panelLabel("${item.time} · ${item.status}", size = subSize, color = cardSecondaryText))
                     })
                 } else body.addView(LinearLayout(context).apply {
                     addView(panelLabel(item.time, bold = true))
@@ -777,7 +796,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                         marginStart = dp(8)
                         marginEnd = dp(8)
                     })
-                    addView(panelLabel(item.status, color = palette.secondaryText))
+                    addView(panelLabel(item.status, color = cardSecondaryText))
                 })
                 is PanelItem.Chip -> {
                     val mark = when (item.tone) {
@@ -814,7 +833,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 descendantFocusability = FOCUS_BLOCK_DESCENDANTS
                 isFocusable = false
                 orientation = VERTICAL
-                background = surface(palette.surface)
+                background = cardSurface(palette.surface)
                 setPadding(dp(10), dp(4), dp(10), dp(4))
                 addView(panelLabel(panel.title, if (inRail) 16f else 18f, bold = true))
                 if (inRail) addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)) else addView(body)
@@ -858,6 +877,11 @@ internal class HomeView(context: Context) : LinearLayout(context) {
         currentIsTransientMessage = isTransientMessage
         currentLayout = appearance.layout
         palette = HomePalette.of(appearance)
+        // Bring secondary ink closer to primary as more of the backdrop reaches the text.
+        val percent = appearance.cardOpacityPercent
+        fun strongerInk(component: (Int) -> Int): Int =
+            (component(palette.secondaryText) * percent + component(palette.text) * (100 - percent) + 50) / 100
+        cardSecondaryText = Color.rgb(strongerInk(Color::red), strongerInk(Color::green), strongerInk(Color::blue))
         val screen = resources.displayMetrics
         val insetX = (screen.widthPixels * .05).toInt()
         val insetY = (screen.heightPixels * .05).toInt()
@@ -930,7 +954,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                 orientation = VERTICAL
                 isFocusable = false
                 descendantFocusability = FOCUS_BLOCK_DESCENDANTS
-                background = surface(palette.surface)
+                background = cardSurface(palette.surface)
                 setPadding(dp(24), dp(20), dp(24), dp(20))
                 addView(text(18f, bold = true).apply {
                     text = context.getString(R.string.home_all_hidden_title)
@@ -943,7 +967,7 @@ internal class HomeView(context: Context) : LinearLayout(context) {
                         } else {
                             context.getString(R.string.home_all_hidden_body_many, installedCount)
                         }
-                        setTextColor(palette.secondaryText)
+                        setTextColor(cardSecondaryText)
                     },
                     LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) },
                 )

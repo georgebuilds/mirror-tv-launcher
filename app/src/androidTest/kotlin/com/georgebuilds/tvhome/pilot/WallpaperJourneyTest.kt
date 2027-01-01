@@ -1,5 +1,6 @@
 package com.georgebuilds.tvhome.pilot
 
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -10,10 +11,13 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.georgebuilds.tvhome.core.AmbientConfig
@@ -24,9 +28,14 @@ import com.georgebuilds.tvhome.core.HomeHeader
 import com.georgebuilds.tvhome.core.HomeProfile
 import com.georgebuilds.tvhome.core.HomeTheme
 import com.georgebuilds.tvhome.core.HomeWallpaper
+import com.georgebuilds.tvhome.core.HookPanel
 import com.georgebuilds.tvhome.core.NewAppsPolicy
 import com.georgebuilds.tvhome.core.NewAppVisibility
+import com.georgebuilds.tvhome.core.PanelTemplate
 import com.georgebuilds.tvhome.core.ProfilePatch
+import com.georgebuilds.tvhome.core.RailPosition
+import com.georgebuilds.tvhome.core.TileAppearance
+import com.georgebuilds.tvhome.core.TileShadow
 import com.georgebuilds.tvhome.core.profilesync.GitBlob
 import com.georgebuilds.tvhome.core.profilesync.HttpSource
 import com.georgebuilds.tvhome.core.profilesync.ConflictChoice
@@ -39,9 +48,11 @@ import com.georgebuilds.tvhome.pilot.JourneyTestSupport.finishSafely
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.injectKey
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.instrumentation
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.openFreshHome
+import com.georgebuilds.tvhome.pilot.JourneyTestSupport.openProfileFromHome
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.resetAppState
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.screenBounds
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.seekHomeComponent
+import com.georgebuilds.tvhome.pilot.JourneyTestSupport.seekProfileRowById
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.store
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.surface
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitOffUi
@@ -305,6 +316,10 @@ class WallpaperJourneyTest {
         File(evidence, "wallpaper-contrast.csv").writeText(measurements.joinToString("\n", postfix = "\n"))
 
         val live = checkNotNull(home)
+        val translucent = live.surface.currentAppearance.copy(cardOpacityPercent = 5)
+        accept(source, fixture(translucent))
+        instrumentation.runOnMainSync { live.refresh() }
+        waitOnUi("Translucent cards are live before Screen Rest") { live.surface.currentAppearance == translucent }
         instrumentation.runOnMainSync { assertTrue(live.enterAmbientManual()) }
         waitOnUi("Screen Rest hides the wallpaper") {
             live.isAmbientResting && live.surface.visibility == View.INVISIBLE && live.surface.background is HomeBackdrop
@@ -325,6 +340,207 @@ class WallpaperJourneyTest {
         }
         injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         waitOnUi("Wallpaper returns after waking Screen Rest") { wallpaperPixel(live) == BUSY }
+    }
+
+    @Test fun cardOpacitySavesFromTheRemoteAndSurvivesReload() {
+        val original = fixture(HomeAppearance(cardOpacityPercent = 70))
+        assertEquals(LayoutStore.Result.SAVED, store.apply(store.active(), original))
+        val live = openFreshHome().also { home = it }
+        val profile = openProfileFromHome(live)
+        try {
+            seekProfileRowById(profile, R.id.profile_card_opacity)
+            injectKey(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitOnUi("Card opacity saved and row stayed focused") {
+                !profile.isBusy && profile.focusedRowLabel == "Card opacity" &&
+                    profile.findViewById<View>(R.id.profile_card_opacity).contentDescription.toString().contains("60%")
+            }
+            injectKey(KeyEvent.KEYCODE_BACK)
+            waitOnUi("Home uses the saved opacity with its theme backdrop") {
+                live.surface.currentAppearance.cardOpacityPercent == 60 && live.surface.background is HomeBackdrop
+            }
+        } finally {
+            finishSafely(profile)
+        }
+        val exported = LayoutProfile.encode(store.activeDocument())
+        assertEquals(60, LayoutProfile.read(exported.inputStream()).toFleetDocument().base.appearance.cardOpacityPercent)
+        assertEquals(70, store.state().undo?.appearance?.cardOpacityPercent)
+        finishSafely(live)
+        val reopened = openFreshHome().also { home = it }
+        waitOnUi("Fresh Home uses the stored value") { reopened.surface.currentAppearance.cardOpacityPercent == 60 }
+    }
+
+    @Test fun cardOpacityHintFitsInTheFocusedTvSetting() {
+        val source = HttpSource("https://wallpaper.example.test/contrast/profile.json")
+        val spec = HomeWallpaper("assets/bright.png", 25)
+        configure(source, enabled = false)
+        cache.stage(cacheKey(source, spec), imageBytes("bright"))
+        accept(source, fixture(HomeAppearance(wallpaper = spec, cardOpacityPercent = 60)))
+        val live = openFreshHome().also { home = it }
+        waitOnUi("Bright wallpaper is visible on Home") { wallpaperPixel(live) == BRIGHT }
+        val profile = openProfileFromHome(live)
+        try {
+            seekProfileRowById(profile, R.id.profile_card_opacity)
+            val hint = context.getString(R.string.profile_card_opacity_contrast_hint)
+            lateinit var hintBounds: Rect
+            var hintColor = Color.TRANSPARENT
+            waitOnUi("The whole contrast hint fits inside the focused card") {
+                val row = profile.findViewById<View>(R.id.profile_card_opacity)
+                val note = findVisibleViewByLabel(row, hint) as? TextView ?: return@waitOnUi false
+                val visible = Rect()
+                if (!row.hasFocus() || !note.getGlobalVisibleRect(visible) || visible.height() != note.height ||
+                    note.lineCount !in 1..2 || note.layout.getLineEnd(note.lineCount - 1) != hint.length ||
+                    note.layout.getEllipsisCount(note.lineCount - 1) != 0
+                ) return@waitOnUi false
+                hintBounds = screenBounds(note)
+                hintColor = note.currentTextColor
+                true
+            }
+            val evidence = File(context.filesDir, "theme-evidence").apply { mkdirs() }
+            waitOffUi("The emulator rendered the contrast hint") {
+                val shot = screenshot() ?: return@waitOffUi false
+                try {
+                    if (!hasInk(shot, hintBounds, hintColor)) return@waitOffUi false
+                    save(shot, File(evidence, "card-opacity-hint-tv.png"))
+                    true
+                } finally {
+                    shot.recycle()
+                }
+            }
+            injectKey(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitOnUi("The hint does not interfere with saving the new value") {
+                val row = profile.findViewById<View>(R.id.profile_card_opacity)
+                !profile.isBusy && row.hasFocus() && row.contentDescription.toString().contains("50%")
+            }
+        } finally {
+            finishSafely(profile)
+        }
+    }
+
+    @Test fun measuresCardContrastWithoutFadingInkOrArtwork() {
+        val width = context.resources.displayMetrics.widthPixels
+        val height = context.resources.displayMetrics.heightPixels
+        val rendered = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val withoutInk = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val measurements = mutableListOf("image,theme,mode,dim,opacity,app,rail,panel,panel_secondary,focused_app,focus_edge")
+        val evidence = File(context.filesDir, "theme-evidence").apply { mkdirs() }
+        val panel = HookPanel("agenda", "Office agenda", PanelTemplate.AGENDA, "http://192.0.2.1/agenda.json", 60)
+        val artwork = Color.MAGENTA
+        val apps = listOf("Cinema", "Music").map { Target("fixture/$it", it, Intent(), banner = ColorDrawable(artwork)) }
+        val labels = listOf("Music", "Device settings", panel.title, "Confirmed", "Cinema")
+        try {
+            for (scene in listOf("bright", "dark", "busy")) {
+                val image = checkNotNull(WallpaperDecoder.decode(imageBytes(scene)))
+                val dimming = if (scene == "busy") listOf(55) else listOf(0, 25, 55, 70)
+                try {
+                    for (dim in dimming) for (mode in HomeColorMode.entries) for (theme in HomeTheme.entries) {
+                        val palette = HomePalette.of(theme, mode)
+                        val wallpaper = HomeWallpaper("assets/$scene.png", dim)
+                        val opacities = when (dim) {
+                            55 -> listOf(100, 60, 50, 40, 30, 20, 5, 0)
+                            70 -> listOf(100, 80, 60, 40, 20, 0)
+                            else -> listOf(100, 90, 80, 70, 60, 50, 40, 20, 5, 0)
+                        }
+                        for (percent in opacities) {
+                            val name = "card-opacity-$scene-${theme.value}-${mode.value}-$percent"
+                            lateinit var ratios: List<Double>
+                            instrumentation.runOnMainSync {
+                                val surface = HomeView(context)
+                                val appearance = HomeAppearance(
+                                    theme, mode, railPosition = RailPosition.RIGHT,
+                                    wallpaper = wallpaper, cardOpacityPercent = percent,
+                                    tiles = TileAppearance(shadow = TileShadow.DEEP),
+                                )
+                                surface.setWallpaper(image)
+                                surface.show(apps, appearance, page = 0, selected = 0, isMoving = false, message = "", panels = listOf(panel))
+                                surface.updatePanel(panel, PanelContent(listOf(PanelItem.Agenda("12:00", "Design review", "Confirmed")), 0, false))
+                                surface.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                                surface.layout(0, 0, width, height)
+                                ratios = measureCardSurface(surface, labels, palette, percent, artwork, rendered, withoutInk)
+                            }
+                            assertTrue("$name with dim $dim focus edge ${ratios.last()}", ratios.last() >= 3.0)
+                            if (!wallpaper.suggestsHigherCardContrast(percent)) {
+                                assertTrue("$name with dim $dim card text $ratios", ratios.dropLast(1).all { it >= 4.5 })
+                            }
+                            if (scene == "busy" && (percent == 60 || theme == HomeTheme.HEARTH && mode == HomeColorMode.DARK && percent == 5)) {
+                                save(rendered, File(evidence, "$name.png"))
+                            }
+                            measurements += listOf(scene, theme.value, mode.value, dim.toString(), percent.toString()).plus(
+                                ratios.map { String.format(Locale.US, "%.2f", it) },
+                            ).joinToString(",")
+                        }
+                    }
+                } finally {
+                    image.bitmap.recycle()
+                }
+            }
+            File(evidence, "card-opacity-contrast.csv").writeText(measurements.joinToString("\n", postfix = "\n"))
+        } finally {
+            rendered.recycle()
+            withoutInk.recycle()
+        }
+    }
+
+    private fun measureCardSurface(
+        surface: HomeView,
+        labels: List<String>,
+        palette: HomePalette,
+        percent: Int,
+        artwork: Int,
+        rendered: Bitmap,
+        withoutInk: Bitmap,
+    ): List<Double> {
+        val focused = checkNotNull(findVisibleViewByLabel(surface, "Cinema"))
+        val restApp = checkNotNull(findVisibleViewByLabel(surface, "Music"))
+        val rail = checkNotNull(findVisibleViewByLabel(surface, "Device settings"))
+        val panel = checkNotNull(findVisibleViewByLabel(surface, "Office agenda")).parent as View
+        val focusBounds = boundsIn(surface, focused)
+        surface.draw(Canvas(rendered))
+        assertEquals(artwork, rendered.getPixel(focusBounds.centerX(), focusBounds.top + focusBounds.height() / 3))
+        val expectedAlpha = (percent * 255 + 50) / 100
+        for (card in listOf(restApp, rail, panel)) {
+            assertEquals(expectedAlpha, Color.alpha((card.background as GradientDrawable).color!!.defaultColor))
+        }
+        if (percent < 100) {
+            assertEquals(0f, focused.elevation)
+            assertEquals(0f, restApp.elevation)
+            val layers = focused.background as LayerDrawable
+            assertEquals(Color.TRANSPARENT, (layers.getDrawable(0) as GradientDrawable).color!!.defaultColor)
+            assertEquals(expectedAlpha, Color.alpha((layers.getDrawable(1) as GradientDrawable).color!!.defaultColor))
+        }
+        val focusPixels = (0 until 12).map { rendered.getPixel(focusBounds.centerX(), focusBounds.top + it) }
+        assertTrue("Rendered focus edge and ring", palette.background in focusPixels && palette.ring in focusPixels)
+
+        val views = textViews(surface).filter { it.text.toString() in labels }.associateBy { it.text.toString() }
+        val colors = views.mapValues { (_, view) -> view.currentTextColor }
+        views.values.forEach { it.setTextColor(Color.TRANSPARENT) }
+        surface.draw(Canvas(withoutInk))
+        return labels.map { label ->
+            val view = views.getValue(label)
+            val color = colors.getValue(label)
+            assertEquals(255, Color.alpha(color))
+            val bounds = boundsIn(surface, view)
+            val ink = IntArray(bounds.width() * bounds.height())
+            val backdrop = IntArray(ink.size)
+            rendered.getPixels(ink, 0, bounds.width(), bounds.left, bounds.top, bounds.width(), bounds.height())
+            withoutInk.getPixels(backdrop, 0, bounds.width(), bounds.left, bounds.top, bounds.width(), bounds.height())
+            var minimum = Double.POSITIVE_INFINITY
+            for (index in ink.indices) {
+                if (ink[index] == color) minimum = minOf(minimum, contrast(color, backdrop[index]))
+            }
+            assertTrue("Opaque text pixels for $label", minimum.isFinite())
+            minimum
+        }.plus(contrast(palette.ring, palette.background))
+    }
+
+    private fun boundsIn(surface: HomeView, view: View) = Rect(0, 0, view.width, view.height).also {
+        surface.offsetDescendantRectToMyCoords(view, it)
+    }
+
+    private fun textViews(view: View): Sequence<TextView> = when (view) {
+        is TextView -> sequenceOf(view)
+        is ViewGroup -> (0 until view.childCount).asSequence().flatMap { textViews(view.getChildAt(it)) }
+        else -> emptySequence()
     }
 
     @Test fun aNewlyConfiguredSourceCannotServeTheOldLayoutOrAnImportedFile() {

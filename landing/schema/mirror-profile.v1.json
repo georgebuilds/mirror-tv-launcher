@@ -3,7 +3,7 @@
   "$id": "https://georgebuilds.github.io/mirror-tv-launcher/schema/mirror-profile.v1.json",
   "title": "Mirror TV Launcher Profile",
   "description": "Unified declarative profile and household fleet manifest for Mirror TV Launcher (version 1).",
-  "$comment": "Runtime parser invariants in LayoutProfile.read() beyond pure JSON Schema 2020-12: (1) maximum file size is 512 KiB UTF-8; (2) duplicate JSON object keys and malformed escapes or unescaped control characters are rejected; (3) integer fields (version, appearance.wallpaper.dimPercent, screenRest.idleMinutes, panels[].refreshSeconds) require exact integer tokens without fractional notation such as 1.0; (4) Kotlin bounds count UTF-16 code units, reject Unicode Cf/Cs characters, and trim labels/titles/subtitles; (5) TargetId accepts Java Unicode identifiers while regex patterns model ASCII identifiers; (6) no target may appear in both hidden and shown (or conflict via pkg:<package> vs component) at top level or inside devices[].set; (7) ids must be unique within home.sections, panels, schedule, and devices, and schedule windows must not overlap on the 7-day weekly minute ring or have identical from/to times; (8) startFocus section:<id> must reference an existing section in the resolved profile; (9) items may contain at most 64 custom thumbnails across a profile; (10) LAN URLs also reject '.' and '..' path segments via URI parsing, and $schema checks URI(value).host != null.",
+  "$comment": "Runtime parser invariants in LayoutProfile.read() beyond pure JSON Schema 2020-12: (1) maximum file size is 512 KiB UTF-8; (2) duplicate JSON object keys and malformed escapes or unescaped control characters are rejected; (3) integer fields (version, appearance.cardOpacityPercent, appearance.wallpaper.dimPercent, screenRest.idleMinutes, panels[].refreshSeconds) require exact integer tokens without fractional notation such as 1.0; (4) Kotlin bounds count UTF-16 code units, reject Unicode Cf/Cs characters, and trim labels/titles/subtitles; (5) TargetId accepts Java Unicode identifiers while regex patterns model ASCII identifiers; (6) no target may appear in both hidden and shown (or conflict via pkg:<package> vs component) at top level or inside devices[].set; (7) ids must be unique within home.sections, panels, schedule, and devices, and schedule windows must not overlap on the 7-day weekly minute ring or have identical from/to times; (8) startFocus section:<id> must reference an existing section in the resolved profile; (9) items may contain at most 64 custom thumbnails across a profile; (10) LAN URLs also reject '.' and '..' path segments via URI parsing, and $schema checks URI(value).host != null.",
   "type": "object",
   "propertyNames": {
     "$ref": "#/$defs/nonCredentialKey"
@@ -737,6 +737,12 @@
         }
       }
     },
+    "cardOpacityPercent": {
+      "type": "integer",
+      "description": "Opacity of Home card backgrounds. 100 is solid and is the default. Lower values reveal the wallpaper or theme backdrop.",
+      "minimum": 0,
+      "maximum": 100
+    },
     "appearanceConfig": {
       "type": "object",
       "description": "Visual theme, polarity, layout, rail/panel placement, typography, tile styling, and Home wallpaper.",
@@ -765,6 +771,9 @@
         },
         "tiles": {
           "$ref": "#/$defs/tileStyle"
+        },
+        "cardOpacityPercent": {
+          "$ref": "#/$defs/cardOpacityPercent"
         },
         "wallpaper": {
           "$ref": "#/$defs/wallpaperConfig"
@@ -840,6 +849,9 @@
         },
         "tiles": {
           "$ref": "#/$defs/tileStylePatch"
+        },
+        "cardOpacityPercent": {
+          "$ref": "#/$defs/cardOpacityPercent"
         },
         "wallpaper": {
           "oneOf": [

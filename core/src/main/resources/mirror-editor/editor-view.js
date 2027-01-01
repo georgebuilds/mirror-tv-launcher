@@ -1033,6 +1033,37 @@
       }), style);
     }
 
+    function cardOpacityControl() {
+      var field = 'cardOpacityPercent';
+      var current = Model.look(state.draft, field);
+      var value = el('span', { 'aria-hidden': 'true', text: Model.lookName(field, current) });
+      var slider = el('input', {
+        'class': 'card-opacity', id: field, type: 'range', min: '0', max: '100', step: '1', value: current,
+        'data-focus': field, 'aria-valuetext': value.textContent
+      });
+      var hint = el('p', { 'class': 'hint', id: 'card-opacity-hint', text: 'For clearer text, raise card opacity or wallpaper dimming.' });
+      var wallpaper = state.draft.appearance && state.draft.appearance.wallpaper;
+      var guidance = wallpaper && state.model.limits.cardOpacityGuidance.find(function (band) {
+        return (wallpaper.dimPercent ?? Model.DEFAULT_WALLPAPER_DIM_PERCENT) >= band.minDimPercent;
+      });
+      function updateHint(opacity) {
+        hint.hidden = !guidance || opacity >= guidance.minCardOpacityPercent;
+        if (hint.hidden) slider.removeAttribute('aria-describedby');
+        else slider.setAttribute('aria-describedby', hint.id);
+      }
+      updateHint(current);
+      slider.addEventListener('input', function () {
+        value.textContent = Model.lookName(field, slider.valueAsNumber);
+        slider.setAttribute('aria-valuetext', value.textContent);
+        updateHint(slider.valueAsNumber);
+      });
+      slider.addEventListener('change', function () {
+        change(Model.setLook(state.draft, field, slider.valueAsNumber), field);
+      });
+      return el('div', { 'class': 'group' },
+        el('label', { 'class': 'label', for: field }, 'Card opacity ', value), slider, hint);
+    }
+
     function themeSwatches() {
       var current = Model.look(state.draft, 'theme');
       var buttons = Object.keys(Model.NAMES.theme).map(function (value) {
@@ -1064,6 +1095,7 @@
       var inRail = titles.length > 0 && Model.look(draft, 'panelPlacement') === 'rail';
       var radius = Model.effectiveStyle(draft, 'tileRadius', palette);
       var shadow = Model.effectiveStyle(draft, 'tileShadow', palette);
+      var opacity = Model.look(draft, 'cardOpacityPercent');
       var radii = state.model.limits.tileRadii.find(function (style) { return style.value === radius; });
       var elevation = state.model.limits.tileShadows.find(function (style) { return style.value === shadow; });
       var home = draft.home || {};
@@ -1102,7 +1134,7 @@
           (list || labels) && el('span', { 'class': 'mini-name', text: name })
         );
         var depth = isFocused ? elevation.focusDp : elevation.restDp;
-        if (depth) node.style.setProperty('--mini-shadow', '0 ' + depth / 2 + 'px ' + depth + 'px ' +
+        if (opacity === 100 && depth) node.style.setProperty('--mini-shadow', '0 ' + depth / 2 + 'px ' + depth + 'px ' +
           (palette.isDark && isFocused ? palette.ring + '44' : '#00000042'));
         tiles.append(node);
       });
@@ -1117,6 +1149,10 @@
         subtitle && el('div', { 'class': 'mini-subtitle', text: subtitle }),
         el('div', { 'class': 'mini-body' }, right ? apps : rail, right ? rail : apps));
       preview.style.background = palette.backdrop + ', ' + palette.bg;
+      if (opacity < 100) {
+        preview.style.setProperty('--mini-card', palette.surface + Math.round(opacity * 255 / 100).toString(16).padStart(2, '0'));
+        preview.style.setProperty('--mini-border', 'transparent');
+      }
       preview.style.setProperty('--mini-outer', radii.outerDp / 2 + 'px');
       preview.style.setProperty('--mini-inner', radii.innerDp / 2 + 'px');
       if (focused) preview.setAttribute('aria-label', 'Draft Home preview. Focused on ' + nameOf(focused.entry));
@@ -1135,7 +1171,8 @@
         lookSegments('font', 'Font', null, 'seg pairs'),
         lookSegments('tileRadius', 'Tile corners', null, 'seg wrap3'),
         lookSegments('tileShadow', 'Tile shadow', null, 'seg pairs'),
-        lookSegments('tileLabels', 'Tile labels'));
+        lookSegments('tileLabels', 'Tile labels'),
+        cardOpacityControl());
       if (titles.length) {
         var names = el('ul', { 'class': 'panel-names' });
         titles.forEach(function (title) { names.append(el('li', { text: title })); });

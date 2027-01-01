@@ -93,7 +93,7 @@ run_instrument_tests() {
     mkdir -p "$theme_dir"
     for name in $(adb shell run-as com.georgebuilds.tvhome.pilot ls files/theme-evidence 2>/dev/null | tr -d '\r'); do
         case "$name" in
-            *.png|wallpaper-contrast.csv) adb exec-out run-as com.georgebuilds.tvhome.pilot cat "files/theme-evidence/$name" > "$theme_dir/$name" ;;
+            *.png|*-contrast.csv) adb exec-out run-as com.georgebuilds.tvhome.pilot cat "files/theme-evidence/$name" > "$theme_dir/$name" ;;
         esac
     done
     printf '%s\n' "$result" | grep -Eq '^OK \([0-9]+ tests?\)'

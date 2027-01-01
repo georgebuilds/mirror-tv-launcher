@@ -247,6 +247,8 @@ internal object LayoutProfile {
         val tilesObj = appObj?.optJSONObject("tiles")
         val appearance = HomeAppearance(
             wallpaper = appObj?.optJSONObject("wallpaper")?.let(::readStoredWallpaper),
+            cardOpacityPercent = appObj?.optInt("cardOpacityPercent", HomeAppearance.DEFAULT_CARD_OPACITY_PERCENT)
+                ?: HomeAppearance.DEFAULT_CARD_OPACITY_PERCENT,
             theme = appObj?.optString("theme", "lumen")?.let { resolveTheme(it.ifEmpty { "lumen" }) } ?: HomeTheme.LUMEN,
             colorMode = appObj?.optString("colorMode", "dark")?.let { resolveColorMode(it.ifEmpty { "dark" }) } ?: HomeColorMode.DARK,
             layout = appObj?.optString("layout", "grid")?.let { resolveLayout(it.ifEmpty { "grid" }) } ?: HomeLayout.GRID,
@@ -356,6 +358,7 @@ internal object LayoutProfile {
             } else {
                 null
             },
+            cardOpacityPercent = appObj?.takeIf { it.has("cardOpacityPercent") }?.getInt("cardOpacityPercent"),
             wallpaper = when {
                 appObj == null || !appObj.has("wallpaper") -> FieldPatch.Inherit
                 appObj.isNull("wallpaper") -> FieldPatch.Clear

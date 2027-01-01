@@ -1,4 +1,4 @@
-# scope, wallpaper JSON, TV validity, optional normalized editor dimPercent when TV rejects the token
+# scope, wallpaper JSON, validity
 base	{"source":"assets/wallpaper.webp"}	1
 base	{"source":"assets/room/A.JPG","dimPercent":0}	1
 base	{"source":"assets/bright.png","dimPercent":100}	1
@@ -20,8 +20,10 @@ base	{"source":"assets/flower.svg"}	0
 base	{"source":"assets/wallpaper.webp","dimPercent":-1}	0
 base	{"source":"assets/wallpaper.webp","dimPercent":101}	0
 base	{"source":"assets/wallpaper.webp","dimPercent":1.5}	0
-base	{"source":"assets/wallpaper.webp","dimPercent":55.0}	0	55
-base	{"source":"assets/wallpaper.webp","dimPercent":5.5e1}	0	55
+base	{"source":"assets/wallpaper.webp","dimPercent":60.0}	0
+base	{"source":"assets/wallpaper.webp","dimPercent":6e1}	0
+overlay	{"source":"assets/wallpaper.webp","dimPercent":60.0}	0
+overlay	{"source":"assets/wallpaper.webp","dimPercent":6e1}	0
 base	{"source":"assets/wallpaper.webp","dimPercent":"55"}	0
 base	{"source":"assets/wallpaper.webp","dimPercent":null}	0
 base	{"source":"assets/wallpaper.webp","fit":"contain"}	0
