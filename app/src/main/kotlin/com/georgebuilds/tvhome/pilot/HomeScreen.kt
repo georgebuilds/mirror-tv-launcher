@@ -146,7 +146,7 @@ class HomeScreen : Activity() {
     private var activeSyncSourceId: String? = null
     private data class WallpaperBinding(val selection: WallpaperSelection, val image: WallpaperCache.Image)
     private var wallpaperBinding: WallpaperBinding? = null
-    internal var decodeWallpaper = WallpaperDecoder::decode
+    internal var decodeWallpaper: (ByteArray) -> WallpaperBitmap? = WallpaperDecoder::decode
     private var boundWallpaper: WallpaperCache.Image? = null
     private var wallpaperDecoding = false
     private var requestedMissingWallpaper: WallpaperSelection? = null
