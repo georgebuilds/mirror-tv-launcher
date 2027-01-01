@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.IOException
 
 class WallpaperCacheTest {
     @get:Rule val temp = TemporaryFolder()
@@ -111,6 +112,26 @@ class WallpaperCacheTest {
         assertNull(cache.load(checkNotNull(cache.image(key))) { it.takeIf { it.contentEquals(good) } })
         assertNull(cache.image(key))
         assertTrue(cache.stage(key, good))
+        assertArrayEquals(good, cache.load(checkNotNull(cache.image(key))) { it })
+    }
+
+    @Test fun allocationFailureLeavesTheGoodFileForTheNextDecode() {
+        val dir = temp.newFolder()
+        val cache = WallpaperCache(dir)
+        cache.stage(key, good)
+        cache.load(checkNotNull(cache.image(key))) { it }
+        assertNull(cache.load<ByteArray>(checkNotNull(cache.image(key))) { throw OutOfMemoryError("test") })
+        val reopened = WallpaperCache(dir)
+        assertArrayEquals(good, reopened.load(checkNotNull(reopened.image(key))) { it })
+    }
+
+    @Test fun readFailureLeavesTheGoodFileForTheNextDecode() {
+        val dir = temp.newFolder()
+        val cache = WallpaperCache(dir)
+        cache.stage(key, good)
+        cache.load(checkNotNull(cache.image(key))) { it }
+        val unavailable = WallpaperCache(dir, readBytes = { throw IOException("test") })
+        assertNull(unavailable.load(checkNotNull(unavailable.image(key))) { it })
         assertArrayEquals(good, cache.load(checkNotNull(cache.image(key))) { it })
     }
 }

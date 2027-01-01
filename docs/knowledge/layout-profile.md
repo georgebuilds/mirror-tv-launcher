@@ -43,6 +43,8 @@ Mirror fills Home with a center crop and blends in the theme background color. S
 
 Use an image no larger than 4 MiB, with an encoded width of at most 3840 and an encoded height of at most 2160 pixels. Mirror checks those dimensions before applying EXIF orientation. It displays the image upright and fits its upright dimensions within 1920 by 1080 on all supported Android versions.
 
+Mirror rejects image files that are cut short. An image that was already damaged before upload can still pass these checks.
+
 Mirror keeps the last good image for the accepted source and path through offline use and restarts. Removing the field returns to the theme background. A private cache retains up to four recently used source and path combinations so Undo can reuse an image if it is still cached. Disconnect clears the active and Undo source association. Cached images become eligible again after Mirror accepts a profile from the same source, until the cache evicts them. A separately imported file preserves the path for editing and export without authorizing a remote source. Edits to this TV's accepted synced layout keep its source association.
 
 ## OLED-safe Ambient Glance and Screen Rest

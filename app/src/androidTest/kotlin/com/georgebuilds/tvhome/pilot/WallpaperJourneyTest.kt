@@ -28,6 +28,8 @@ import com.georgebuilds.tvhome.core.NewAppVisibility
 import com.georgebuilds.tvhome.core.ProfilePatch
 import com.georgebuilds.tvhome.core.profilesync.GitBlob
 import com.georgebuilds.tvhome.core.profilesync.HttpSource
+import com.georgebuilds.tvhome.core.profilesync.ConflictChoice
+import com.georgebuilds.tvhome.core.profilesync.Validators
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.ID_A
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.ID_B
 import com.georgebuilds.tvhome.pilot.JourneyTestSupport.context
@@ -46,6 +48,7 @@ import com.georgebuilds.tvhome.pilot.JourneyTestSupport.waitOnUi
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -55,6 +58,7 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.pow
 
@@ -103,6 +107,10 @@ class WallpaperJourneyTest {
             feed.assets["/assets/live.png"] = imageBytes("dark")
             configure(source, enabled = true)
             assertEquals(ProfileSyncCoordinator.PullOutcome.UP_TO_DATE, coordinator.pullOnceBlocking(manual = false))
+            instrumentation.waitForIdleSync()
+            live.homeWorkerBarrier().get(15, TimeUnit.SECONDS)
+            instrumentation.waitForIdleSync()
+            coordinator.wallpaperWorkerBarrier().get(15, TimeUnit.SECONDS)
             assertEquals(1, feed.requests.count { it.first == "/assets/live.png" })
             assertEquals("\"wallpaper-profile\"", feed.requests.last { it.first == "/fleet.json" }.second)
             assertEquals(BRIGHT, wallpaperPixel(live))
@@ -120,6 +128,104 @@ class WallpaperJourneyTest {
         )))
         instrumentation.runOnMainSync { restarted.refresh() }
         waitOnUi("Removing the field brings back the theme") { restarted.surface.background is HomeBackdrop }
+    }
+
+    @Test fun syncNowQueuesAFreshAssetRequestWhileTheOldResponseIsHeld() {
+        SyncJourneyInstrumentedTest.LoopbackSyncFeedServer(concurrent = true).use { feed ->
+            val source = HttpSource(feed.url)
+            val spec = HomeWallpaper("assets/overlapping.png")
+            val profile = fixture(HomeAppearance(wallpaper = spec))
+            val path = "/${spec.source}"
+            val gate = SyncJourneyInstrumentedTest.LoopbackSyncFeedServer.AssetGate()
+            configure(source, enabled = false)
+            accept(source, profile)
+            feed.body.set(LayoutProfile.encode(FleetDocument(base = profile)).decodeToString())
+            feed.assets[path] = imageBytes("bright")
+            feed.holdNextAsset.set(gate)
+            try {
+                assertEquals(ProfileSyncCoordinator.PullOutcome.UP_TO_DATE, coordinator.pullOnceBlocking())
+                assertTrue("The first asset response has captured the old bytes", gate.started.await(5, TimeUnit.SECONDS))
+                feed.assets[path] = imageBytes("dark")
+                assertEquals(ProfileSyncCoordinator.PullOutcome.UP_TO_DATE, coordinator.pullOnceBlocking())
+                assertEquals(1, feed.requests.count { it.first == path })
+            } finally {
+                gate.release.countDown()
+            }
+            // A marker behind the first request lets its completion schedule any follow-up.
+            // The second marker waits for that follow-up before we count the HTTP requests.
+            repeat(2) { coordinator.wallpaperWorkerBarrier().get(15, TimeUnit.SECONDS) }
+            assertEquals(2, feed.requests.count { it.first == path })
+            val live = openFreshHome().also { home = it }
+            waitOnUi("The forced follow-up replaces the old bytes on Home") { wallpaperPixel(live) == DARK }
+        }
+    }
+
+    @Test fun screenOffInvalidatesAnAssetResponseThatHasNotReachedPublication() {
+        SyncJourneyInstrumentedTest.LoopbackSyncFeedServer().use { feed ->
+            val source = HttpSource(feed.url)
+            val spec = HomeWallpaper("assets/screen-off.png")
+            val profile = fixture(HomeAppearance(wallpaper = spec))
+            val gate = SyncJourneyInstrumentedTest.LoopbackSyncFeedServer.AssetGate()
+            configure(source, enabled = false)
+            accept(source, profile)
+            feed.body.set(LayoutProfile.encode(FleetDocument(base = profile)).decodeToString())
+            feed.assets["/${spec.source}"] = imageBytes("bright")
+            feed.holdNextAsset.set(gate)
+            try {
+                assertEquals(ProfileSyncCoordinator.PullOutcome.UP_TO_DATE, coordinator.pullOnceBlocking())
+                assertTrue(gate.started.await(5, TimeUnit.SECONDS))
+                instrumentation.runOnMainSync { coordinator.onScreenOff() }
+            } finally {
+                gate.release.countDown()
+            }
+            coordinator.wallpaperWorkerBarrier().get(15, TimeUnit.SECONDS)
+            assertNull(cache.image(cacheKey(source, spec)))
+        }
+    }
+
+    @Test fun mainProfileThatRejectedAWallpaperUpdateCanFetchAndApproveItAfterUpgrade() {
+        SyncJourneyInstrumentedTest.LoopbackSyncFeedServer().use { feed ->
+            val source = HttpSource(feed.url)
+            val old = FleetDocument(base = fixture(HomeAppearance()))
+            val oldFingerprint = GitBlob.sha1(LayoutProfile.encode(old))
+            val spec = HomeWallpaper("assets/upgrade.png")
+            val updated = old.copy(base = old.base.copy(appearance = HomeAppearance(wallpaper = spec)))
+            val updatedBytes = LayoutProfile.encode(updated)
+            val updatedFingerprint = GitBlob.sha1(updatedBytes)
+            configure(source, enabled = true, mode = ProfileSyncMode.REVIEW)
+
+            // Main stores the last accepted fingerprint and validators. Its strict parser rejects
+            // the wallpaper revision and writes INVALID status without accepting its validators.
+            assertEquals(LayoutStore.Result.SAVED, store.applyRemote(
+                store.state().activeSlot, old, ProfilePatch.EMPTY, AppliedRemote(oldFingerprint, 1, source.identity()),
+                status = ProfileSyncStatus(
+                    state = SyncStatusState.INVALID,
+                    lastSuccessAt = 1,
+                    errorCode = SyncErrorCode.INVALID,
+                    fingerprintShort = GitBlob.short(updatedFingerprint),
+                ),
+            ))
+            assertTrue(store.saveValidators(source.identity(), Validators(etag = "\"accepted\"", blobId = oldFingerprint)))
+            assertNull(store.state().activeSlot.wallpaperSourceKey)
+            feed.body.set(updatedBytes.decodeToString())
+            feed.etag.set("\"added-wallpaper\"")
+            feed.assets["/${spec.source}"] = imageBytes("bright")
+
+            assertEquals(ProfileSyncCoordinator.PullOutcome.STAGED, coordinator.pullOnceBlocking(manual = false))
+            assertEquals("/fleet.json" to "\"accepted\"", feed.requests.first())
+            val review = checkNotNull(coordinator.readStagedReview())
+            assertEquals(updatedFingerprint, review.staged.fingerprint)
+            assertNull(store.active().appearance.wallpaper)
+            coordinator.wallpaperWorkerBarrier().get(15, TimeUnit.SECONDS)
+            assertFalse(feed.requests.any { it.first.startsWith("/assets/") })
+            assertEquals(LayoutStore.Result.SAVED, coordinator.applyStagedChoice(
+                review.activeSlot, review, review.imported.toFleetDocument(), ConflictChoice.USE_REPO_VERSION,
+            ))
+            assertEquals(WallpaperCache.sourceKey(source), store.state().activeSlot.wallpaperSourceKey)
+            assertNull(store.state().undoEntry?.slot?.wallpaperSourceKey)
+            val live = openFreshHome().also { home = it }
+            waitOnUi("The accepted wallpaper appears on Home after upgrading from main") { wallpaperPixel(live) == BRIGHT }
+        }
     }
 
     @Test fun rendersAllWallpapersAndScreenRestRemainsBlack() {
@@ -188,21 +294,34 @@ class WallpaperJourneyTest {
         cache.stage(cacheKey(old, spec), imageBytes("bright"))
         val live = openFreshHome().also { home = it }
         waitOnUi("Accepted source wallpaper") { wallpaperPixel(live) == BRIGHT }
+        val decodes = AtomicInteger()
+        instrumentation.runOnMainSync {
+            live.decodeWallpaper = { bytes ->
+                decodes.incrementAndGet()
+                WallpaperDecoder.decode(bytes)
+            }
+        }
         val next = HttpSource("https://wallpaper.example.test/new/profile.json")
         cache.stage(cacheKey(next, spec), imageBytes("dark"))
+        val beforeSwitch = live.completedRefreshCount
         configure(next, enabled = false)
         waitOnUi("An offline source change cannot reuse this layout's relative path") {
-            live.surface.background is HomeBackdrop
+            live.completedRefreshCount > beforeSwitch && live.surface.background is HomeBackdrop
         }
+        live.homeWorkerBarrier().get(15, TimeUnit.SECONDS)
+        assertEquals("An unauthorized cached image was decoded", 0, decodes.get())
         assertEquals(LayoutStore.Result.SAVED, store.applyDocument(store.active(), FleetDocument(base = profile)))
         val before = live.completedRefreshCount
         instrumentation.runOnMainSync { live.refresh() }
         waitOnUi("An imported file preserves the wallpaper path without authorizing a remote origin") {
             live.completedRefreshCount > before && live.surface.background is HomeBackdrop
         }
+        live.homeWorkerBarrier().get(15, TimeUnit.SECONDS)
+        assertEquals("A local import authorized a decode from the remote source", 0, decodes.get())
         accept(next, profile)
         instrumentation.runOnMainSync { live.refresh() }
         waitOnUi("The approved replacement can use only its own cache entry") { wallpaperPixel(live) == DARK }
+        assertEquals(1, decodes.get())
     }
 
     @Test fun aDecodeCompletingAfterRefreshInvalidationCannotBindTheOldImage() {
@@ -431,9 +550,9 @@ class WallpaperJourneyTest {
     private fun cacheKey(source: HttpSource, spec: HomeWallpaper) =
         WallpaperCache.key(WallpaperCache.sourceKey(source), spec.source)
 
-    private fun configure(source: HttpSource, enabled: Boolean) {
+    private fun configure(source: HttpSource, enabled: Boolean, mode: ProfileSyncMode = ProfileSyncMode.AUTO) {
         assertEquals(true, coordinator.changeConfiguration {
-            ProfileSyncConfigStore(context).save(ProfileSyncConfig(enabled = enabled, source = source, intervalMinutes = 0))
+            ProfileSyncConfigStore(context).save(ProfileSyncConfig(enabled = enabled, source = source, mode = mode, intervalMinutes = 0))
         })
     }
 

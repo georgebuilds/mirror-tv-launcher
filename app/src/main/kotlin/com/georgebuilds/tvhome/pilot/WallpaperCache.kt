@@ -7,11 +7,15 @@ import com.georgebuilds.tvhome.core.profilesync.HttpSource
 import com.georgebuilds.tvhome.core.profilesync.SyncSource
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 /** Encoded wallpaper storage. A replacement becomes last good only after a successful display decode. */
-internal class WallpaperCache(private val directory: File) {
+internal class WallpaperCache(
+    private val directory: File,
+    private val readBytes: (File) -> ByteArray = File::readBytes,
+) {
     data class Image(val key: String, val revision: Long)
 
     private val revisions = mutableMapOf<String, Long>()
@@ -36,32 +40,36 @@ internal class WallpaperCache(private val directory: File) {
                 it.write(bytes)
                 it.fd.sync()
             }
-            return publish { install(key, temporary, bytes) }
+            return install(key, temporary, bytes, publish)
         } finally {
             temporary.delete()
         }
     }
 
     @Synchronized
-    private fun install(key: String, temporary: File, bytes: ByteArray): Boolean {
+    private fun install(key: String, temporary: File, bytes: ByteArray, publish: (() -> Boolean) -> Boolean): Boolean {
         val pending = pending(key)
         val latest = if (pending.isFile) pending else good(key)
-        if (latest.length() == bytes.size.toLong() && latest.readBytes().contentEquals(bytes)) return false
-        replace(temporary, pending)
-        revisions[key] = ++nextRevision
-        prune(key)
-        return true
+        if (latest.length() == bytes.size.toLong() && readBytes(latest).contentEquals(bytes)) return false
+        val published = publish {
+            replace(temporary, pending)
+            revisions[key] = ++nextRevision
+            true
+        }
+        if (published) prune(key)
+        return published
     }
 
-    /** If the candidate is unreadable, keep the prior decoded image for this key on disk. */
+    /** A null decode means known damage. A failed read or decode keeps the file for a later attempt. */
     fun <T : Any> load(image: Image, discard: (T) -> Unit = {}, decode: (ByteArray) -> T?): T? {
         val pending = pending(image.key)
         val good = good(image.key)
         val candidate = synchronized(this) {
             if (image(image.key) != image) return null
-            read(pending)
+            runCatching { read(pending) }
         }
-        val decoded = candidate?.let { runCatching { decode(it) }.getOrNull() }
+        val candidateResult = candidate.mapCatching { it?.let(decode) }
+        val decoded = candidateResult.getOrNull()
         val lastGood = synchronized(this) {
             if (image(image.key) != image) {
                 decoded?.let(discard)
@@ -71,25 +79,30 @@ internal class WallpaperCache(private val directory: File) {
                 if (runCatching { replace(pending, good) }.isSuccess) good.setLastModified(System.currentTimeMillis())
                 return decoded
             }
-            val bytes = read(good)
-            pending.delete()
-            if (bytes == null) good.delete()
-            bytes
+            if (candidateResult.isSuccess) pending.delete()
+            runCatching { read(good) }
         }
-        val fallback = lastGood?.let { runCatching { decode(it) }.getOrNull() }
+        val fallbackResult = lastGood.mapCatching { it?.let(decode) }
+        val fallback = fallbackResult.getOrNull()
         return synchronized(this) {
             if (image(image.key) != image) {
                 fallback?.let(discard)
                 return null
             }
-            if (fallback == null) good.delete() else good.setLastModified(System.currentTimeMillis())
+            if (fallback != null) good.setLastModified(System.currentTimeMillis())
+            else if (fallbackResult.isSuccess) good.delete()
             fallback
         }
     }
 
     private fun read(file: File): ByteArray? {
-        if (file.length() !in 1L..WallpaperDecoder.MAX_BYTES.toLong()) return null
-        return runCatching { file.readBytes() }.getOrNull()
+        val size = try {
+            Files.size(file.toPath())
+        } catch (_: NoSuchFileException) {
+            return null
+        }
+        if (size !in 1L..WallpaperDecoder.MAX_BYTES.toLong()) return null
+        return readBytes(file)
     }
 
     private fun prune(keep: String) {

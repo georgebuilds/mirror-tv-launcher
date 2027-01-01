@@ -147,6 +147,7 @@ class HomeScreen : Activity() {
     private data class WallpaperBinding(val selection: WallpaperSelection, val image: WallpaperCache.Image)
     private var wallpaperBinding: WallpaperBinding? = null
     internal var decodeWallpaper: (ByteArray) -> WallpaperBitmap? = WallpaperDecoder::decode
+    internal fun homeWorkerBarrier() = io.submit {}
     private var boundWallpaper: WallpaperCache.Image? = null
     private var wallpaperDecoding = false
     private var requestedMissingWallpaper: WallpaperSelection? = null

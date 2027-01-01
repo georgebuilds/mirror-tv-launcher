@@ -48,6 +48,7 @@ import java.io.File
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 
 internal data class SyncUiSnapshot(
     val config: ProfileSyncConfig,
@@ -532,15 +533,15 @@ internal class ProfileSyncCoordinator internal constructor(
         }
     }
 
-    internal fun onScreenOff() = synchronized(commitLock) {
-        val handle = synchronized(stateLock) {
+    internal fun onScreenOff() {
+        val (screen, handle) = synchronized(stateLock) {
             screenEpoch++
-            activeCancellation
+            screenEpoch to activeCancellation
         }
         cancelTimersLocked()
         handle?.cancel()
         transport.cancelAll()
-        wallpaperRequests.invalidate()
+        wallpaperRequests.cancelBeforeScreen(screen)
     }
 
     private fun owns(attempt: PullAttempt): Boolean = attempt.connection == connectionEpoch
@@ -1195,7 +1196,12 @@ internal class ProfileSyncCoordinator internal constructor(
                         allowDebugLoopback = allowDebugLoopback,
                     )
                     updated = fetcher.fetch(source, wallpaper, attempt) { install ->
-                        withCurrentWallpaper(request, install)
+                        withCurrentWallpaper(request) {
+                            // Claim publication against screen-off before touching disk. A later
+                            // screen event cancels transfers without waiting for this rename.
+                            val claimed = synchronized(stateLock) { request.selection.screen == screenEpoch }
+                            claimed && install()
+                        }
                     }
                 } finally {
                     secret?.wipe()
@@ -1222,6 +1228,11 @@ internal class ProfileSyncCoordinator internal constructor(
             layoutStore.withPanelScope { scope ->
                 wallpaperSelection(current, scope) == request.selection && action()
             }
+        }
+
+    internal fun wallpaperWorkerBarrier(): FutureTask<Unit> =
+        FutureTask<Unit> { }.also { barrier ->
+            syncHandler.post { wallpaperWorker.execute(barrier) }
         }
 
     private fun ensurePeriodicScheduled(config: ProfileSyncConfig) {

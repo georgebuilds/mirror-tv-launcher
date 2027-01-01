@@ -10,7 +10,12 @@ internal class WallpaperRequests {
         internal var followUp = false
     }
 
-    private var current: Request? = null
+    @Volatile private var current: Request? = null
+
+    /** Screen events can cancel the old transport without taking the publication lock. */
+    fun cancelBeforeScreen(screen: Long) {
+        current?.takeIf { it.selection.screen < screen }?.cancellation?.cancel()
+    }
 
     fun enqueue(selection: WallpaperSelection, manual: Boolean, onlyMissing: Boolean): Request? {
         val running = current

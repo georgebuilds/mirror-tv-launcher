@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.os.Build
+import java.io.IOException
 import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 
@@ -29,6 +30,7 @@ internal object WallpaperDecoder {
         val (bytes, orientation) = WallpaperEncoding.inspect(encoded) ?: return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("Wallpaper bounds are unavailable.")
         if (!acceptsDimensions(bounds.outWidth, bounds.outHeight)) return null
         val quarterTurn = orientation >= 5
         val width = if (quarterTurn) bounds.outHeight else bounds.outWidth
@@ -36,7 +38,7 @@ internal object WallpaperDecoder {
         val srgb = ColorSpace.get(ColorSpace.Named.SRGB)
         val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val (targetWidth, targetHeight) = targetSize(width, height)
-            runCatching {
+            try {
                 ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
                     require(info.size.width == bounds.outWidth && info.size.height == bounds.outHeight)
                     if (quarterTurn) decoder.setTargetSize(targetHeight, targetWidth)
@@ -44,7 +46,12 @@ internal object WallpaperDecoder {
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     decoder.setTargetColorSpace(srgb)
                 }
-            }.getOrNull()
+            } catch (error: ImageDecoder.DecodeException) {
+                if (error.error == ImageDecoder.DecodeException.SOURCE_MALFORMED_DATA ||
+                    error.error == ImageDecoder.DecodeException.SOURCE_INCOMPLETE
+                ) return null
+                throw error
+            }
         } else {
             var sample = 1
             while ((width + sample - 1) / sample > MAX_WIDTH || (height + sample - 1) / sample > MAX_HEIGHT) {
@@ -56,7 +63,7 @@ internal object WallpaperDecoder {
                 inPreferredColorSpace = srgb
             }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        } ?: return null
+        } ?: throw IOException("Wallpaper pixels are unavailable.")
         val uprightWidth = if (quarterTurn) decoded.height else decoded.width
         val uprightHeight = if (quarterTurn) decoded.width else decoded.height
         if (uprightWidth !in 1..MAX_WIDTH || uprightHeight !in 1..MAX_HEIGHT) {
