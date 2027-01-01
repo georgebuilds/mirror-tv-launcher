@@ -374,7 +374,7 @@ class WallpaperJourneyTest {
         val height = context.resources.displayMetrics.heightPixels
         val rendered = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val withoutInk = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val measurements = mutableListOf("image,theme,mode,opacity,app,rail,panel,panel_secondary,focused_app,focus_edge")
+        val measurements = mutableListOf("image,theme,mode,dim,opacity,app,rail,panel,panel_secondary,focused_app,focus_edge")
         val evidence = File(context.filesDir, "theme-evidence").apply { mkdirs() }
         val panel = HookPanel("agenda", "Office agenda", PanelTemplate.AGENDA, "http://192.0.2.1/agenda.json", 60)
         val artwork = Color.MAGENTA
@@ -383,17 +383,20 @@ class WallpaperJourneyTest {
         try {
             for (scene in listOf("bright", "dark", "busy")) {
                 val image = checkNotNull(WallpaperDecoder.decode(imageBytes(scene)))
+                val dimming = if (scene == "busy") listOf(55) else listOf(0, 25, 55)
                 try {
-                    for (mode in HomeColorMode.entries) for (theme in HomeTheme.entries) {
+                    for (dim in dimming) for (mode in HomeColorMode.entries) for (theme in HomeTheme.entries) {
                         val palette = HomePalette.of(theme, mode)
-                        for (percent in listOf(100, 60, 40, 20, 5, 0)) {
+                        val opacities = if (dim == 55) listOf(100, 60, 50, 40, 30, 20, 5, 0)
+                            else listOf(100, 90, 80, 70, 60, 50, 40, 20, 5, 0)
+                        for (percent in opacities) {
                             val name = "card-opacity-$scene-${theme.value}-${mode.value}-$percent"
                             lateinit var ratios: List<Double>
                             instrumentation.runOnMainSync {
                                 val surface = HomeView(context)
                                 val appearance = HomeAppearance(
                                     theme, mode, railPosition = RailPosition.RIGHT,
-                                    wallpaper = HomeWallpaper("assets/$scene.png", 55), cardOpacityPercent = percent,
+                                    wallpaper = HomeWallpaper("assets/$scene.png", dim), cardOpacityPercent = percent,
                                     tiles = TileAppearance(shadow = TileShadow.DEEP),
                                 )
                                 surface.setWallpaper(image)
@@ -404,12 +407,12 @@ class WallpaperJourneyTest {
                                 surface.layout(0, 0, width, height)
                                 ratios = measureCardSurface(surface, labels, palette, percent, artwork, rendered, withoutInk)
                             }
-                            assertTrue("$name focus edge ${ratios.last()}", ratios.last() >= 3.0)
-                            if (percent >= 60) assertTrue("$name card text $ratios", ratios.dropLast(1).all { it >= 4.5 })
+                            assertTrue("$name with dim $dim focus edge ${ratios.last()}", ratios.last() >= 3.0)
+                            if (dim == 55 && percent >= 60) assertTrue("$name card text $ratios", ratios.dropLast(1).all { it >= 4.5 })
                             if (scene == "busy" && (percent == 60 || theme == HomeTheme.HEARTH && mode == HomeColorMode.DARK && percent == 5)) {
                                 save(rendered, File(evidence, "$name.png"))
                             }
-                            measurements += listOf(scene, theme.value, mode.value, percent.toString()).plus(
+                            measurements += listOf(scene, theme.value, mode.value, dim.toString(), percent.toString()).plus(
                                 ratios.map { String.format(Locale.US, "%.2f", it) },
                             ).joinToString(",")
                         }
@@ -464,9 +467,13 @@ class WallpaperJourneyTest {
             val color = colors.getValue(label)
             assertEquals(255, Color.alpha(color))
             val bounds = boundsIn(surface, view)
+            val ink = IntArray(bounds.width() * bounds.height())
+            val backdrop = IntArray(ink.size)
+            rendered.getPixels(ink, 0, bounds.width(), bounds.left, bounds.top, bounds.width(), bounds.height())
+            withoutInk.getPixels(backdrop, 0, bounds.width(), bounds.left, bounds.top, bounds.width(), bounds.height())
             var minimum = Double.POSITIVE_INFINITY
-            for (y in bounds.top until bounds.bottom) for (x in bounds.left until bounds.right) {
-                if (rendered.getPixel(x, y) == color) minimum = minOf(minimum, contrast(color, withoutInk.getPixel(x, y)))
+            for (index in ink.indices) {
+                if (ink[index] == color) minimum = minOf(minimum, contrast(color, backdrop[index]))
             }
             assertTrue("Opaque text pixels for $label", minimum.isFinite())
             minimum
