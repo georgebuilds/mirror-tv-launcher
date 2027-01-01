@@ -1058,6 +1058,10 @@ scenario('keeps the changes when a file cannot be opened', {}, async (page, tv) 
   assert.equal(await status(page), 'Choose a JSON file or paste profile JSON first.');
   await openText(page, '{"version":1,"home":{"order":[]},}');
   assert.equal(await status(page), 'The editor can’t open this file. Send it to the TV to see what is wrong with it.');
+  await openText(page, '{"version":1,"appearance":{"cardOpacityPercent":60.0}}');
+  assert.match(await status(page), /The editor can’t open this file/);
+  await openText(page, '{"version":1,"devices":[{"id":"office","match":{"tvName":"office"},"set":{"appearance":{"wallpaper":{"source":"assets/bright.png","dimPercent":6e1}}}}]}');
+  assert.match(await status(page), /The editor can’t open this file/);
   await openText(page, '{"version":4,"order":[]}');
   assert.match(await status(page), /This file uses an older format/);
   assert.equal((await page.tiles())[0], 'Series');
@@ -1067,6 +1071,54 @@ scenario('keeps the changes when a file cannot be opened', {}, async (page, tv) 
   await page.sees('Saved copy opened. It matches the TV’s layout.');
   await page.sees('No changes yet');
   assert.deepEqual(tv.sent, []);
+});
+
+scenario('shows the card opacity hint only for the configured wallpaper and keeps low values editable', {}, async (page, tv) => {
+  const hint = 'For clearer text, raise card opacity or wallpaper dimming.';
+  const slider = page.element('cardOpacityPercent');
+  const isHidden = () => page.evaluate('document.getElementById("card-opacity-hint").hidden');
+  const editOpacity = (opacity, event) => page.evaluate(`(() => {
+    const slider = ${slider};
+    slider.valueAsNumber = ${opacity};
+    slider.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true }));
+  })()`);
+
+  await loaded(page);
+  await page.tap('tab:look');
+  await editOpacity(5, 'input');
+  assert.equal(await isHidden(), true);
+
+  tv.model.base.appearance = {
+    ...tv.model.base.appearance,
+    cardOpacityPercent: 60,
+    wallpaper: { source: 'assets/bright.png', dimPercent: 55 },
+  };
+  await reload(page, tv);
+  await page.tap('tab:look');
+  assert.equal(await isHidden(), true);
+  await editOpacity(20, 'input');
+  await page.sees(hint);
+
+  tv.model.base.appearance.wallpaper.dimPercent = 25;
+  await reload(page, tv);
+  await page.tap('tab:look');
+  await page.sees(hint);
+  assert.equal(await page.evaluate(`${slider}.getAttribute('aria-describedby')`), 'card-opacity-hint');
+  const evidence = process.env.MIRROR_THEME_BROWSER_EVIDENCE;
+  if (evidence) {
+    fs.mkdirSync(evidence, { recursive: true });
+    await page.evaluate('document.getElementById("card-opacity-hint").scrollIntoView({ block: "center" })');
+    const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(evidence, 'card-opacity-hint-phone.png'), Buffer.from(data, 'base64'));
+  }
+  await editOpacity(100, 'input');
+  assert.equal(await isHidden(), true);
+  await editOpacity(0, 'change');
+  await page.sees(hint);
+  await page.tap('review');
+  await page.tap('send');
+  await page.sees('Sent. Check your TV.');
+  assert.equal(JSON.parse(tv.sent[0]).appearance.cardOpacityPercent, 0);
 });
 
 scenario('does not open a copy before the Home screen has loaded', { editorStatus: 500 }, async (page) => {

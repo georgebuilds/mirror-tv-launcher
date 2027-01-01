@@ -369,6 +369,53 @@ class WallpaperJourneyTest {
         waitOnUi("Fresh Home uses the stored value") { reopened.surface.currentAppearance.cardOpacityPercent == 60 }
     }
 
+    @Test fun cardOpacityHintFitsInTheFocusedTvSetting() {
+        val source = HttpSource("https://wallpaper.example.test/contrast/profile.json")
+        val spec = HomeWallpaper("assets/bright.png", 25)
+        configure(source, enabled = false)
+        cache.stage(cacheKey(source, spec), imageBytes("bright"))
+        accept(source, fixture(HomeAppearance(wallpaper = spec, cardOpacityPercent = 60)))
+        val live = openFreshHome().also { home = it }
+        waitOnUi("Bright wallpaper is visible on Home") { wallpaperPixel(live) == BRIGHT }
+        val profile = openProfileFromHome(live)
+        try {
+            seekProfileRowById(profile, R.id.profile_card_opacity)
+            val hint = context.getString(R.string.profile_card_opacity_contrast_hint)
+            lateinit var hintBounds: Rect
+            var hintColor = Color.TRANSPARENT
+            waitOnUi("The whole contrast hint fits inside the focused card") {
+                val row = profile.findViewById<View>(R.id.profile_card_opacity)
+                val note = findVisibleViewByLabel(row, hint) as? TextView ?: return@waitOnUi false
+                val visible = Rect()
+                if (!row.hasFocus() || !note.getGlobalVisibleRect(visible) || visible.height() != note.height ||
+                    note.lineCount !in 1..2 || note.layout.getLineEnd(note.lineCount - 1) != hint.length ||
+                    note.layout.getEllipsisCount(note.lineCount - 1) != 0
+                ) return@waitOnUi false
+                hintBounds = screenBounds(note)
+                hintColor = note.currentTextColor
+                true
+            }
+            val evidence = File(context.filesDir, "theme-evidence").apply { mkdirs() }
+            waitOffUi("The emulator rendered the contrast hint") {
+                val shot = screenshot() ?: return@waitOffUi false
+                try {
+                    if (!hasInk(shot, hintBounds, hintColor)) return@waitOffUi false
+                    save(shot, File(evidence, "card-opacity-hint-tv.png"))
+                    true
+                } finally {
+                    shot.recycle()
+                }
+            }
+            injectKey(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitOnUi("The hint does not interfere with saving the new value") {
+                val row = profile.findViewById<View>(R.id.profile_card_opacity)
+                !profile.isBusy && row.hasFocus() && row.contentDescription.toString().contains("50%")
+            }
+        } finally {
+            finishSafely(profile)
+        }
+    }
+
     @Test fun measuresCardContrastWithoutFadingInkOrArtwork() {
         val width = context.resources.displayMetrics.widthPixels
         val height = context.resources.displayMetrics.heightPixels
@@ -383,12 +430,16 @@ class WallpaperJourneyTest {
         try {
             for (scene in listOf("bright", "dark", "busy")) {
                 val image = checkNotNull(WallpaperDecoder.decode(imageBytes(scene)))
-                val dimming = if (scene == "busy") listOf(55) else listOf(0, 25, 55)
+                val dimming = if (scene == "busy") listOf(55) else listOf(0, 25, 55, 70)
                 try {
                     for (dim in dimming) for (mode in HomeColorMode.entries) for (theme in HomeTheme.entries) {
                         val palette = HomePalette.of(theme, mode)
-                        val opacities = if (dim == 55) listOf(100, 60, 50, 40, 30, 20, 5, 0)
-                            else listOf(100, 90, 80, 70, 60, 50, 40, 20, 5, 0)
+                        val wallpaper = HomeWallpaper("assets/$scene.png", dim)
+                        val opacities = when (dim) {
+                            55 -> listOf(100, 60, 50, 40, 30, 20, 5, 0)
+                            70 -> listOf(100, 80, 60, 40, 20, 0)
+                            else -> listOf(100, 90, 80, 70, 60, 50, 40, 20, 5, 0)
+                        }
                         for (percent in opacities) {
                             val name = "card-opacity-$scene-${theme.value}-${mode.value}-$percent"
                             lateinit var ratios: List<Double>
@@ -396,7 +447,7 @@ class WallpaperJourneyTest {
                                 val surface = HomeView(context)
                                 val appearance = HomeAppearance(
                                     theme, mode, railPosition = RailPosition.RIGHT,
-                                    wallpaper = HomeWallpaper("assets/$scene.png", dim), cardOpacityPercent = percent,
+                                    wallpaper = wallpaper, cardOpacityPercent = percent,
                                     tiles = TileAppearance(shadow = TileShadow.DEEP),
                                 )
                                 surface.setWallpaper(image)
@@ -408,7 +459,9 @@ class WallpaperJourneyTest {
                                 ratios = measureCardSurface(surface, labels, palette, percent, artwork, rendered, withoutInk)
                             }
                             assertTrue("$name with dim $dim focus edge ${ratios.last()}", ratios.last() >= 3.0)
-                            if (dim == 55 && percent >= 60) assertTrue("$name card text $ratios", ratios.dropLast(1).all { it >= 4.5 })
+                            if (!wallpaper.suggestsHigherCardContrast(percent)) {
+                                assertTrue("$name with dim $dim card text $ratios", ratios.dropLast(1).all { it >= 4.5 })
+                            }
                             if (scene == "busy" && (percent == 60 || theme == HomeTheme.HEARTH && mode == HomeColorMode.DARK && percent == 5)) {
                                 save(rendered, File(evidence, "$name.png"))
                             }

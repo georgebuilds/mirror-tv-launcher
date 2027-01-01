@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -13,6 +14,17 @@ class HomeWallpaperTest {
     private val other = HomeWallpaper("assets/office.jpeg", 25)
     private val identity = DeviceIdentity("office", "fixture")
     private val home = HomeProfile(appearance = HomeAppearance(wallpaper = wallpaper))
+
+    @Test fun contrastGuidanceUsesTheConfiguredDimmingBand() {
+        for ((dimming, opacity) in listOf(0 to 100, 24 to 100, 25 to 90, 54 to 90, 55 to 40, 69 to 40)) {
+            val backdrop = wallpaper.copy(dimPercent = dimming)
+            assertTrue(backdrop.suggestsHigherCardContrast(opacity - 1), "$dimming / ${opacity - 1}")
+            assertFalse(backdrop.suggestsHigherCardContrast(opacity), "$dimming / $opacity")
+        }
+        assertFalse(wallpaper.suggestsHigherCardContrast(60))
+        assertFalse(wallpaper.copy(dimPercent = 70).suggestsHigherCardContrast(0))
+        assertFalse(wallpaper.copy(dimPercent = 100).suggestsHigherCardContrast(0))
+    }
 
     @Test fun deviceWallpaperCanInheritReplaceOrClearAndSurvivesExport() {
         val overlay = DeviceOverlay("office", DeviceMatch(tvName = "office"), ProfilePatch.EMPTY)

@@ -224,6 +224,7 @@
     <string name="profile_card_opacity">Card opacity</string>
     <string name="profile_card_opacity_value">%1$d%%</string>
     <string name="profile_card_opacity_saved">Card opacity set to %1$d%%.</string>
+    <string name="profile_card_opacity_contrast_hint">For clearer text, raise card opacity or wallpaper dimming.</string>
     <string name="profile_tile_shadow">Tile shadow</string>
     <string name="profile_tile_labels">Tile labels</string>
     <string name="profile_tile_labels_show">Show</string>

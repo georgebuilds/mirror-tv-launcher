@@ -188,6 +188,7 @@ class ProfileScreen : Activity() {
         val inner: LinearLayout,
         val label: TextView,
         val value: TextView?,
+        val hint: TextView?,
     )
 
     internal data class PhoneEditorBaseline(val layout: LayoutStore.State, val entries: List<EditorEntry>) {
@@ -409,6 +410,7 @@ class ProfileScreen : Activity() {
         onActivate: () -> Unit,
         onStep: ((Int) -> Unit)? = null,
         viewId: Int = View.NO_ID,
+        hintText: String? = null,
     ) {
         val labelView = TextView(this).apply {
             text = label
@@ -430,11 +432,25 @@ class ProfileScreen : Activity() {
                 setPadding(dp(12), dp(4), dp(12), dp(4))
             }
         }
+        val hintView = hintText?.let { value ->
+            TextView(this).apply {
+                text = value
+                textSize = 14f
+                HomeTypography.applyTo(this, menuAppearance.effectiveFont, bold = false)
+                maxLines = 2
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+        }
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(5), dp(14), dp(5))
-            addView(labelView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val labels = if (hintView == null) labelView else LinearLayout(this@ProfileScreen).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(labelView)
+                addView(hintView)
+            }
+            addView(labels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             if (valueView != null) {
                 addView(valueView, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -449,7 +465,8 @@ class ProfileScreen : Activity() {
             isFocusable = true
             isFocusableInTouchMode = true
             isClickable = true
-            contentDescription = if (valueText != null) "$label: $valueText" else label
+            val description = if (valueText != null) "$label: $valueText" else label
+            contentDescription = if (hintText == null) description else "$description. $hintText"
             addView(inner, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -480,7 +497,7 @@ class ProfileScreen : Activity() {
                 }
             }
         }
-        rows[id] = RowBinding(id, card, inner, labelView, valueView)
+        rows[id] = RowBinding(id, card, inner, labelView, valueView, hintView)
         menuContainer.addView(card, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -506,6 +523,7 @@ class ProfileScreen : Activity() {
                 null
             }
             binding.label.setTextColor(if (selected) palette.accentText else palette.text)
+            binding.hint?.setTextColor(if (selected) palette.accentText else palette.secondaryText)
             binding.value?.apply {
                 background = cardDrawable(
                     fill = if (selected) palette.surface else palette.art,
@@ -595,13 +613,17 @@ class ProfileScreen : Activity() {
             onStep = { toggleTileLabels() },
             viewId = R.id.profile_tile_labels,
         )
+        val appearance = currentProfile.appearance
         addMenuRow(
             id = ROW_CARD_OPACITY,
             label = getString(R.string.profile_card_opacity),
-            valueText = getString(R.string.profile_card_opacity_value, currentProfile.appearance.cardOpacityPercent),
+            valueText = getString(R.string.profile_card_opacity_value, appearance.cardOpacityPercent),
             onActivate = { stepCardOpacity(1) },
             onStep = ::stepCardOpacity,
             viewId = R.id.profile_card_opacity,
+            hintText = if (appearance.wallpaper?.suggestsHigherCardContrast(appearance.cardOpacityPercent) == true) {
+                getString(R.string.profile_card_opacity_contrast_hint)
+            } else null,
         )
         if (scheduleEval.clockUnset) {
             menuContainer.addView(TextView(this).apply {

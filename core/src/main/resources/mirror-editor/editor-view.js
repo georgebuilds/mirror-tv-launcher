@@ -1041,15 +1041,27 @@
         'class': 'card-opacity', id: field, type: 'range', min: '0', max: '100', step: '1', value: current,
         'data-focus': field, 'aria-valuetext': value.textContent
       });
+      var hint = el('p', { 'class': 'hint', id: 'card-opacity-hint', text: 'For clearer text, raise card opacity or wallpaper dimming.' });
+      var wallpaper = state.draft.appearance && state.draft.appearance.wallpaper;
+      var guidance = wallpaper && state.model.limits.cardOpacityGuidance.find(function (band) {
+        return (wallpaper.dimPercent ?? Model.DEFAULT_WALLPAPER_DIM_PERCENT) >= band.minDimPercent;
+      });
+      function updateHint(opacity) {
+        hint.hidden = !guidance || opacity >= guidance.minCardOpacityPercent;
+        if (hint.hidden) slider.removeAttribute('aria-describedby');
+        else slider.setAttribute('aria-describedby', hint.id);
+      }
+      updateHint(current);
       slider.addEventListener('input', function () {
         value.textContent = Model.lookName(field, slider.valueAsNumber);
         slider.setAttribute('aria-valuetext', value.textContent);
+        updateHint(slider.valueAsNumber);
       });
       slider.addEventListener('change', function () {
         change(Model.setLook(state.draft, field, slider.valueAsNumber), field);
       });
       return el('div', { 'class': 'group' },
-        el('label', { 'class': 'label', for: field }, 'Card opacity ', value), slider);
+        el('label', { 'class': 'label', for: field }, 'Card opacity ', value), slider, hint);
     }
 
     function themeSwatches() {

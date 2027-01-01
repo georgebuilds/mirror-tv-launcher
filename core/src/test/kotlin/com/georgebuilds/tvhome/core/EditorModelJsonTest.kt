@@ -45,6 +45,7 @@ class EditorModelJsonTest {
         assertTrue(encoded.contains("""{"value":"system","label":"System"}"""))
         assertTrue(encoded.contains("""{"value":"sharp","label":"Sharp","outerDp":0,"innerDp":0}"""))
         assertTrue(encoded.contains("""{"value":"none","label":"None","restDp":0,"focusDp":0}"""))
+        assertTrue(encoded.contains(""""cardOpacityGuidance":[{"minDimPercent":70,"minCardOpacityPercent":0}"""))
         assertTrue(encoded.contains(""""carried":null,"session":{"remainingMs":300000,"capMs":1200000,"devices":0}"""))
     }
 

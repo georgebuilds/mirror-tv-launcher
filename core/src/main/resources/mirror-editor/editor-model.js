@@ -1450,6 +1450,19 @@
     return false;
   }
 
+  function hasPlainAppearancePercents(text) {
+    // JSON.parse discards number spelling. Scan its valid input as strings with optional numeric values.
+    // Consuming whole strings first keeps property-like text inside a string from being interpreted as a key.
+    var property = /("(?:[^"\\]|\\.)*")(?:\s*:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))?/g;
+    var match;
+    while ((match = property.exec(text)) !== null) {
+      if (match[2] === undefined || !/[.eE]/.test(match[2])) continue;
+      var key = JSON.parse(match[1]);
+      if (key === 'cardOpacityPercent' || key === 'dimPercent') return false;
+    }
+    return true;
+  }
+
   /**
    * Reads a saved unified v1 profile copy into a draft.
    * Returns { draft }, or { error: 'format' | 'old' }.
@@ -1463,7 +1476,7 @@
     }
     if (!isObject(file)) return { error: 'format' };
     if (looksLikePreLaunchFormat(file)) return { error: 'old' };
-    if (!isProfile(file)) return { error: 'format' };
+    if (!isProfile(file) || !hasPlainAppearancePercents(text)) return { error: 'format' };
     if (isObject(file.items)) {
       Object.keys(file.items).forEach(function (id) {
         if (isObject(file.items[id]) && typeof file.items[id].label === 'string') {
@@ -1843,6 +1856,7 @@
     look: look,
     lookName: lookName,
     THEME_DEFAULT: THEME_DEFAULT,
+    DEFAULT_WALLPAPER_DIM_PERCENT: DEFAULT_WALLPAPER_DIM_PERCENT,
     effectiveStyle: effectiveStyle,
     setLook: setLook,
     restOf: restOf,

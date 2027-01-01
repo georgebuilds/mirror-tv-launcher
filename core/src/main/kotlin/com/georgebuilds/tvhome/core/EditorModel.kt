@@ -64,6 +64,9 @@ object EditorModelJson {
                 "tileShadows" to TileShadow.entries.map {
                     mapOf("value" to it.value, "label" to it.label, "restDp" to it.restDp, "focusDp" to it.focusDp)
                 },
+                "cardOpacityGuidance" to HomeWallpaper.cardOpacityGuidance.map { (dimming, opacity) ->
+                    mapOf("minDimPercent" to dimming, "minCardOpacityPercent" to opacity)
+                },
             ),
             "carried" to model.carried?.let { carried ->
                 mapOf(
