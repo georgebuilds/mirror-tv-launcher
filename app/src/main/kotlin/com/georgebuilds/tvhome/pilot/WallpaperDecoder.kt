@@ -30,7 +30,6 @@ internal object WallpaperDecoder {
         val (bytes, orientation) = WallpaperEncoding.inspect(encoded) ?: return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("Wallpaper bounds are unavailable.")
         if (!acceptsDimensions(bounds.outWidth, bounds.outHeight)) return null
         val quarterTurn = orientation >= 5
         val width = if (quarterTurn) bounds.outHeight else bounds.outWidth

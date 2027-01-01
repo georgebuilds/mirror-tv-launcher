@@ -2,6 +2,7 @@ package com.georgebuilds.tvhome.pilot
 
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -79,6 +80,47 @@ class WallpaperJourneyTest {
         finishSafely(home)
         HomeSetupPrefs(context).setHidden(setupWasHidden)
         resetAppState()
+    }
+
+    @Test fun aCachedWallpaperWithAnUnreadableHeaderIsReplacedAutomatically() {
+        val valid = encodedImage(16, 16, Bitmap.CompressFormat.JPEG) { it.drawColor(Color.BLUE) }
+        val damaged = valid.copyOf()
+        val frame = (2 until damaged.size - 8).first {
+            damaged[it] == 0xff.toByte() && damaged[it + 1] == 0xc0.toByte()
+        }
+        // Set the frame width to zero without changing segment lengths or the end marker.
+        damaged[frame + 7] = 0
+        damaged[frame + 8] = 0
+        assertTrue("The damaged header is inside a complete container", WallpaperEncoding.inspect(damaged) != null)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(damaged, 0, damaged.size, bounds)
+        assertTrue("The platform cannot read dimensions from this header", bounds.outWidth <= 0)
+
+        SyncJourneyInstrumentedTest.LoopbackSyncFeedServer().use { feed ->
+            val source = HttpSource(feed.url)
+            val spec = HomeWallpaper("assets/damaged-header.jpg")
+            val profile = fixture(HomeAppearance(wallpaper = spec))
+            val key = cacheKey(source, spec)
+            feed.body.set(LayoutProfile.encode(FleetDocument(base = profile)).decodeToString())
+            feed.assets["/${spec.source}"] = valid
+            val gate = SyncJourneyInstrumentedTest.LoopbackSyncFeedServer.AssetGate()
+            feed.holdNextAsset.set(gate)
+            configure(source, enabled = true)
+            accept(source, profile)
+            assertTrue(cache.stage(key, damaged))
+
+            val live = try {
+                val screen = openFreshHome().also { home = it }
+                assertTrue("Home requested a replacement without Sync now", gate.started.await(15, TimeUnit.SECONDS))
+                assertNull("The unreadable entry was removed before the response", cache.image(key))
+                screen
+            } finally {
+                gate.release.countDown()
+            }
+            waitOnUi("Home displayed the replacement from the existing source") {
+                wallpaperPixel(live)?.let { Color.blue(it) > 240 } == true
+            }
+        }
     }
 
     @Test fun manualSyncRefreshesSamePathAndHomeRestartsWithRetainedImageOffline() {
