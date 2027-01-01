@@ -99,12 +99,34 @@ run_instrument_tests() {
     printf '%s\n' "$result" | grep -Eq '^OK \([0-9]+ tests?\)'
 }
 
+run_release_smoke() {
+    release_dir=$PILOT_RELEASE_SMOKE_DIR
+    package=com.georgebuilds.tvhome.pilot
+    if result=$(timeout 45 adb install -r "$release_dir/foss.apk" 2>&1); then
+        echo 'A differently signed APK unexpectedly replaced the debug install.' >&2
+        exit 1
+    fi
+    printf '%s\n' "$result" | grep -F INSTALL_FAILED_UPDATE_INCOMPATIBLE
+
+    timeout 45 adb uninstall "$package"
+    ./scripts/test-tv-settings.sh "$release_dir/foss.apk"
+    echo 'Clean FOSS release install opened Mirror and Device settings.'
+    timeout 45 adb uninstall "$package"
+    ./scripts/test-tv-settings.sh "$release_dir/play.apk"
+    echo 'Clean Play release install opened Mirror and Device settings.'
+    timeout 45 adb uninstall "$package"
+    timeout 45 adb install "$release_dir/older.apk"
+    ./scripts/test-tv-settings.sh "$release_dir/foss.apk"
+    echo 'FOSS release upgraded the lower-version package with the same signer.'
+}
+
 run_shard_smoke() {
     ./scripts/test-tv-settings.sh
     python3 -u scripts/test-tv-app-return.py
     run_instrument_tests
     adb shell pm clear com.georgebuilds.tvhome.pilot
     python3 -u scripts/test-tv-home-button.py
+    if [ -n "${PILOT_RELEASE_SMOKE_DIR:-}" ]; then run_release_smoke; fi
 }
 
 run_shard_lan_foss() {

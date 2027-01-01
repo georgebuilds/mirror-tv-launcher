@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Inspect the packaged manifests, resources and DEX of both flavors across debug and release builds."""
+import argparse
 import os
 import re
 from pathlib import Path
@@ -77,7 +78,13 @@ REQUIRED_BACKUP_EXCLUDES = {
 }
 
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--release-only", action="store_true", help="Inspect just the unsigned release APKs")
+args = parser.parse_args()
+
 for flavor, build_type, apk in VARIANTS:
+    if args.release_only and build_type != "release":
+        continue
     if not apk.is_file():
         raise AssertionError(f"Expected built APK at {apk}")
 

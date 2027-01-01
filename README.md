@@ -27,6 +27,8 @@ On an Android development machine, run as the developer who owns the checkout an
 
 The FOSS development APK is `app/build/outputs/apk/foss/debug/app-foss-debug.apk`. Play debug builds to `app/build/outputs/apk/play/debug/app-play-debug.apk`. Both optimized release APKs are unsigned. To try it on a disposable Android TV emulator, install the debug APK and open **Mirror** from Apps. Opening it this way preserves the emulator’s default Home screen.
 
+See the [GitHub APK release procedure](docs/knowledge/release.md) for reproducible builds, signing, and install compatibility with the private pilot.
+
 See the [pilot design and provenance](docs/knowledge/pilot.md). Report bugs and feedback on [GitHub Issues](https://github.com/georgebuilds/mirror-tv-launcher/issues). Include the TV model, OS version, and the remote sequence that produced the behavior.
 
 ## Orca worktrees
